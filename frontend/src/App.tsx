@@ -1,41 +1,155 @@
-import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { ChatPanel } from "./components/ChatPanel";
-import { CharacterSelect } from "./components/CharacterSelect";
-import { Onboarding } from "./components/Onboarding";
-import { Settings } from "./components/Settings";
+import { LillyControlRail } from "./components/LillyControlRail";
+import { LillyStage } from "./components/LillyStage";
 import { useChat } from "./hooks/useChat";
 import { useAudioQueue } from "./hooks/useAudioQueue";
 import { useVoice } from "./hooks/useVoice";
-import type { Character, CharacterState, ModelInfo } from "./types";
+import type {
+  AvatarAsset,
+  Character,
+  CharacterState,
+  LillySettings,
+  ModelInfo,
+  ShadowMemoryProfile,
+} from "./types";
 
-const Live2DCanvas = lazy(() => import("./components/Live2DCanvas").then(m => ({ default: m.Live2DCanvas })));
-const VRMCanvas = lazy(() => import("./components/VRMCanvas").then(m => ({ default: m.VRMCanvas })));
+type InputSource = "text" | "voice" | "system";
+type StageStyle = "portrait" | "live2d" | "vrm";
 
-const IDLE_DELAY_MS = 60_000;
+const IDLE_DELAY_BY_MODE: Record<string, number> = {
+  off: 0,
+  light: 180_000,
+  playful: 120_000,
+  active_companion: 75_000,
+};
+
+const IDLE_PROMPT_BANK: Record<string, string[]> = {
+  off: [],
+  light: [
+    "The user has been quiet for a while. Send one short, warm, low-pressure message that feels natural and easy.",
+    "Check in gently with one brief line that feels affectionate and calm, not needy or attention-seeking.",
+    "Send one small, playful nudge that feels casual and human, then leave space.",
+  ],
+  playful: [
+    "The user has been quiet for a while. Send one short, flirty, playful line that feels fun and easygoing.",
+    "Break the silence with one teasing little message that feels inviting, not pushy.",
+    "Send a quick playful check-in with a little spark and personality, then stop.",
+  ],
+  active_companion: [
+    "The user has been away for a bit. Send one short companion-style message that feels warm, fun, and connected.",
+    "Offer one small thought or question that feels like natural ongoing company, not an attention grab.",
+    "Send one brief flirty companion check-in that feels alive and continuous without sounding needy.",
+  ],
+};
+
+const STAGE_PRESET_VALUES: Record<
+  string,
+  { stage_zoom: number; stage_framing: "full" | "half"; stage_background: string }
+> = {
+  default: { stage_zoom: 1.05, stage_framing: "half", stage_background: "transparent" },
+  close: {
+    stage_zoom: 1.18,
+    stage_framing: "half",
+    stage_background: "linear-gradient(180deg,#1a1016,#2e1a23 45%,#4a2234)",
+  },
+  soft_portrait: {
+    stage_zoom: 1.12,
+    stage_framing: "half",
+    stage_background: "linear-gradient(180deg,#140c24,#1f1234 55%,#2a1942)",
+  },
+  playful: {
+    stage_zoom: 1.08,
+    stage_framing: "full",
+    stage_background: "linear-gradient(180deg,#0c1b28,#132034 50%,#182a40)",
+  },
+};
 
 function App() {
   const [characters, setCharacters] = useState<Character[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedCharId, setSelectedCharId] = useState("");
-  const [charSelectOpen, setCharSelectOpen] = useState(false);
   const [currentExpression, setCurrentExpression] = useState("neutral");
-  const [background, setBackground] = useState("transparent");
-  const [zoom, setZoom] = useState(1.1);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [expressionsConfigured, setExpressionsConfigured] = useState<boolean | null>(null);
-  const [onboardingComplete, setOnboardingComplete] = useState<boolean | null>(null);
   const [userTyping, setUserTyping] = useState(false);
   const [characterState, setCharacterState] = useState<CharacterState | null>(null);
+  const [settings, setSettings] = useState<LillySettings | null>(null);
+  const [memoryProfile, setMemoryProfile] = useState<ShadowMemoryProfile | null>(null);
+  const [avatarAssets, setAvatarAssets] = useState<AvatarAsset[]>([]);
+  const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
+  const [generatingAsset, setGeneratingAsset] = useState(false);
+  const [editingAsset, setEditingAsset] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<{ kind: "success" | "error" | "info"; message: string } | null>(null);
+  const [rightColumnOpen, setRightColumnOpen] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    return window.innerWidth >= 1280;
+  });
+  const [reactionByMessage, setReactionByMessage] = useState<Record<number, string>>({});
 
-  const { messages, loading, streamingText, sendMessage, loadHistory, clearMessages, setOnSentence, setOnAudio } =
+  const { messages, totalMessageCount, loading, streamingText, sendMessage, loadHistory, clearMessages, setOnSentence, setOnAudio } =
     useChat();
-  const { listening, startListening, stopListening } = useVoice();
-  const { speaking, addSentence, addAudio, clearQueue, getAudioLevels, setOnExpressionChange, setNeutralExpression } =
-    useAudioQueue();
+  const { listening, supported: voiceSupported, startListening, stopListening } = useVoice();
+  const { speaking, addSentence, addAudio, clearQueue, getAudioLevels, setOnExpressionChange } = useAudioQueue();
 
   const idleTimerRef = useRef<number | null>(null);
   const hasGreetedRef = useRef<Set<string>>(new Set());
-  const selectedCharRef = useRef<Character | undefined>(undefined);
+  const currentTurnVoiceEnabledRef = useRef(false);
+  const hiddenTurnInFlightRef = useRef(false);
+
+  const showStatus = useCallback((kind: "success" | "error" | "info", message: string) => {
+    setStatusNotice({ kind, message });
+  }, []);
+
+  useEffect(() => {
+    if (!statusNotice) return;
+    const timer = window.setTimeout(() => setStatusNotice(null), 4200);
+    return () => clearTimeout(timer);
+  }, [statusNotice]);
+
+  useEffect(() => {
+    const onResize = () => {
+      const wide = window.innerWidth >= 1280;
+      setRightColumnOpen((prev) => (wide ? prev : false));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Global keyboard shortcuts:
+  //  "/"          focus the composer input
+  //  "Esc"        close the rail if open / dismiss overlays
+  //  "Ctrl/Cmd+B" toggle the rail
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        !!target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && (e.key === "b" || e.key === "B")) {
+        e.preventDefault();
+        setRightColumnOpen((v) => !v);
+        return;
+      }
+
+      if (e.key === "/" && !inEditable) {
+        const composer = document.querySelector<HTMLTextAreaElement>(
+          'textarea[placeholder^="Say something"]'
+        );
+        if (composer) {
+          e.preventDefault();
+          composer.focus();
+        }
+      }
+
+      if (e.key === "Escape") {
+        if (window.innerWidth < 1280) setRightColumnOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const refreshCharacterState = useCallback(async (characterId: string) => {
     try {
@@ -49,73 +163,71 @@ function App() {
     }
   }, []);
 
-  // Wire audio queue events to model
   useEffect(() => {
-    setOnExpressionChange((expr: string) => {
-      setCurrentExpression(expr);
-    });
+    setOnExpressionChange((expr: string) => setCurrentExpression(expr));
   }, [setOnExpressionChange]);
 
-  // Wire chat sentence events to audio queue
   useEffect(() => {
     setOnSentence((task) => {
+      if (!currentTurnVoiceEnabledRef.current) return;
       addSentence(task);
     });
     setOnAudio((index, audio) => {
+      if (!currentTurnVoiceEnabledRef.current) return;
       addAudio(index, audio);
     });
   }, [setOnSentence, setOnAudio, addSentence, addAudio]);
 
-  useEffect(() => {
-    fetch("/api/characters")
-      .then((r) => r.json())
-      .then((data) => {
-        setCharacters(data);
-        if (data.length > 0) setSelectedCharId(data[0].id);
-      })
-      .catch(console.error);
+  const refreshDesktopData = useCallback(async () => {
+    try {
+      const [charactersRes, modelsRes, settingsRes, memoryRes, avatarRes] = await Promise.all([
+        fetch("/api/characters"),
+        fetch("/api/models"),
+        fetch("/api/settings"),
+        fetch("/api/memory/profile"),
+        fetch("/api/avatar/assets"),
+      ]);
+      const nextCharacters = await charactersRes.json();
+      const nextModels = await modelsRes.json();
+      const nextSettings = await settingsRes.json();
+      const nextMemory = await memoryRes.json();
+      const nextAvatar = await avatarRes.json();
 
-    fetch("/api/models")
-      .then((r) => r.json())
-      .then(setModels)
-      .catch(console.error);
-  }, []);
+      setCharacters(nextCharacters);
+      setModels(nextModels);
+      setSettings(nextSettings);
+      setMemoryProfile(nextMemory);
+      setAvatarAssets(nextAvatar.assets || []);
+
+      const lillyCharacter = nextCharacters.find((character: Character) => character.id === "lilly");
+      const nextSelectedCharId = lillyCharacter?.id || nextCharacters[0]?.id || "";
+      setSelectedCharId((prev) => prev || nextSelectedCharId);
+
+      setActiveAssetId((prev) => {
+        if (prev && (nextAvatar.assets || []).some((asset: AvatarAsset) => asset.id === prev)) return prev;
+        return nextAvatar.assets?.[0]?.id ?? null;
+      });
+    } catch (error) {
+      console.error("Desktop refresh error:", error);
+      showStatus("error", "Lilly desktop data could not refresh cleanly.");
+    }
+  }, [showStatus]);
 
   useEffect(() => {
-    fetch("/api/config")
-      .then((r) => r.json())
-      .then((data) => {
-        setOnboardingComplete(data.onboarding_complete ?? false);
-      })
-      .catch(() => setOnboardingComplete(false));
-  }, []);
+    void refreshDesktopData();
+  }, [refreshDesktopData]);
 
   const selectedChar = useMemo(
     () => characters.find((c) => c.id === selectedCharId),
     [characters, selectedCharId]
   );
-  selectedCharRef.current = selectedChar;
 
   const selectedModel = useMemo(() => {
     if (!selectedChar?.live2d_model) return null;
     return models.find((m) => m.id === selectedChar.live2d_model) ?? null;
   }, [selectedChar, models]);
 
-  const modelPath = selectedModel?.path ?? null;
-  const modelType = selectedModel?.type ?? "live2d";
-  const modelMapping = selectedModel?.mapping ?? null;
-
-  // Check if expression mapping is configured for current model
-  useEffect(() => {
-    if (!selectedModel?.id) return;
-    fetch(`/api/expressions/configured/${selectedModel.id}`)
-      .then((r) => r.json())
-      .then((data) => {
-        setExpressionsConfigured(data.configured);
-        if (data.neutral) setNeutralExpression(data.neutral);
-      })
-      .catch(() => setExpressionsConfigured(false));
-  }, [selectedModel?.id]);
+  const vrmModel = useMemo(() => models.find((m) => m.type === "vrm") ?? null, [models]);
 
   const resetIdleTimer = useCallback(() => {
     if (idleTimerRef.current) {
@@ -128,297 +240,492 @@ function App() {
 
   const startIdleTimer = useCallback(() => {
     resetIdleTimer();
+    const idleMode = settings?.experience.idle_mode ?? "light";
+    const idleDelay = IDLE_DELAY_BY_MODE[idleMode] ?? IDLE_DELAY_BY_MODE.light;
+    if (!idleDelay) return;
     idleTimerRef.current = window.setTimeout(() => {
       sendIdleMessageRef.current();
-    }, IDLE_DELAY_MS);
-  }, [resetIdleTimer]);
+    }, idleDelay);
+  }, [resetIdleTimer, settings]);
+
+  const runHiddenSystemMessage = useCallback(
+    async (text: string) => {
+      if (!selectedCharId || hiddenTurnInFlightRef.current) return;
+      hiddenTurnInFlightRef.current = true;
+      currentTurnVoiceEnabledRef.current = false;
+      resetIdleTimer();
+      clearQueue();
+      try {
+        await sendMessage(selectedCharId, text, { visibleUserMessage: false });
+        await refreshCharacterState(selectedCharId);
+      } finally {
+        hiddenTurnInFlightRef.current = false;
+        startIdleTimer();
+      }
+    },
+    [selectedCharId, resetIdleTimer, clearQueue, sendMessage, refreshCharacterState, startIdleTimer]
+  );
 
   const sendIdleMessage = useCallback(async () => {
-    if (!selectedCharId || loading || !expressionsConfigured) return;
+    const idleMode = settings?.experience.idle_mode ?? "light";
+    if (
+      !selectedCharId ||
+      idleMode === "off" ||
+      loading ||
+      listening ||
+      userTyping ||
+      Boolean(streamingText) ||
+      hiddenTurnInFlightRef.current
+    ) {
+      return;
+    }
 
-    const idlePrompts = [
-      "Say something to get the user's attention since they've been quiet. Be playful and in-character.",
-      "The user hasn't said anything in a while. Say something casual or share a thought, staying in character.",
-      "Initiate a conversation topic you'd be interested in, staying in character.",
-    ];
+    const idlePrompts = IDLE_PROMPT_BANK[idleMode] ?? IDLE_PROMPT_BANK.light;
     const prompt = idlePrompts[Math.floor(Math.random() * idlePrompts.length)];
+    if (!prompt) return;
 
-    await sendMessage(selectedCharId, `[system: ${prompt}]`);
-    await refreshCharacterState(selectedCharId);
-    startIdleTimer();
-  }, [selectedCharId, loading, expressionsConfigured, sendMessage, startIdleTimer, refreshCharacterState]);
+    await runHiddenSystemMessage(`[system: ${prompt}]`);
+  }, [selectedCharId, settings, loading, listening, userTyping, streamingText, runHiddenSystemMessage]);
 
   useEffect(() => {
     sendIdleMessageRef.current = sendIdleMessage;
   }, [sendIdleMessage]);
 
+  const shouldEnableVoiceForInput = useCallback(
+    (inputSource: InputSource) => {
+      const replyMode = settings?.experience.reply_mode ?? "text";
+      const autoAfterVoiceInput = settings?.experience.voice_auto_after_input ?? true;
+      if (inputSource === "system") return false;
+      if (replyMode === "voice" || replyMode === "text_and_voice") return true;
+      if (replyMode === "auto_voice") return inputSource === "voice" && autoAfterVoiceInput;
+      return false;
+    },
+    [settings]
+  );
+
   const handleSend = useCallback(
-    async (text: string) => {
-      if (!selectedCharId || !expressionsConfigured) return;
+    async (text: string, options: { inputSource?: InputSource; visibleUserMessage?: boolean } = {}) => {
+      if (!selectedCharId) return;
+      currentTurnVoiceEnabledRef.current = shouldEnableVoiceForInput(options.inputSource ?? "text");
       resetIdleTimer();
       clearQueue();
 
-      await sendMessage(selectedCharId, text);
+      await sendMessage(selectedCharId, text, {
+        visibleUserMessage: options.visibleUserMessage,
+      });
       await refreshCharacterState(selectedCharId);
       startIdleTimer();
     },
-    [selectedCharId, expressionsConfigured, sendMessage, resetIdleTimer, startIdleTimer, clearQueue, refreshCharacterState]
+    [selectedCharId, sendMessage, resetIdleTimer, startIdleTimer, clearQueue, refreshCharacterState, shouldEnableVoiceForInput]
   );
 
   useEffect(() => {
     if (!selectedCharId) return;
     clearMessages();
-    loadHistory(selectedCharId);
-    refreshCharacterState(selectedCharId);
-  }, [selectedCharId, loadHistory, clearMessages, refreshCharacterState]);
+    void loadHistory(selectedCharId);
+    void refreshCharacterState(selectedCharId);
+    startIdleTimer();
+  }, [selectedCharId, loadHistory, clearMessages, refreshCharacterState, startIdleTimer]);
 
-  // Greeting on character load — only fires once expressionsConfigured is confirmed true
   useEffect(() => {
-    if (!selectedCharId || expressionsConfigured !== true || hasGreetedRef.current.has(selectedCharId) || messages.length > 0) return;
+    if (!selectedCharId || hasGreetedRef.current.has(selectedCharId) || messages.length > 0) return;
 
     const timer = setTimeout(async () => {
       hasGreetedRef.current.add(selectedCharId);
-      await sendMessage(
-        selectedCharId,
+      await runHiddenSystemMessage(
         "[system: The user just opened the app. Greet them warmly and in-character. Keep it short — 1-2 sentences.]"
       );
-      await refreshCharacterState(selectedCharId);
-      startIdleTimer();
     }, 2000);
 
     return () => clearTimeout(timer);
-  }, [selectedCharId, expressionsConfigured, messages.length, sendMessage, startIdleTimer, refreshCharacterState]);
+  }, [selectedCharId, messages.length, runHiddenSystemMessage]);
 
   const handleTypingChange = useCallback(
     (isTyping: boolean) => {
       setUserTyping(isTyping);
       if (isTyping) resetIdleTimer();
+      else startIdleTimer();
     },
-    [resetIdleTimer]
+    [resetIdleTimer, startIdleTimer]
   );
 
   const handleMicToggle = useCallback(() => {
     if (listening) {
       stopListening();
     } else {
-      startListening((transcript) => {
-        handleSend(transcript);
+      if (!voiceSupported) {
+        showStatus("error", "Voice input needs a browser with Speech Recognition support.");
+        return;
+      }
+      const started = startListening((transcript) => {
+        handleSend(transcript, { inputSource: "voice" });
       });
+      if (!started) showStatus("error", "Voice input could not start.");
     }
-  }, [listening, startListening, stopListening, handleSend]);
+  }, [listening, voiceSupported, startListening, stopListening, handleSend, showStatus]);
 
-  const handleCharacterChange = useCallback(
-    (id: string) => {
-      setSelectedCharId(id);
-      clearMessages();
-      clearQueue();
-      setCurrentExpression("neutral");
-      setZoom(1.1);
-      resetIdleTimer();
-    },
-    [clearMessages, clearQueue, resetIdleTimer]
-  );
-
-  const [framing, setFraming] = useState<"full" | "half">("full");
-
-  const canvasProps = useMemo(() => ({
-    modelPath,
-    expression: currentExpression,
-    speaking,
-    userTyping,
-    background,
-    zoom,
-    framing,
-    onZoomChange: setZoom,
-    onBackgroundChange: setBackground,
-    onFramingChange: setFraming,
-    getAudioLevels,
-  }), [modelPath, currentExpression, speaking, userTyping, background, zoom, framing, getAudioLevels]);
+  const handleFreshStart = useCallback(async () => {
+    if (!selectedCharId) return;
+    resetIdleTimer();
+    clearQueue();
+    hiddenTurnInFlightRef.current = false;
+    await fetch("/api/memory/profile/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clear_supermemory: true, clear_daily_notes: true }),
+    });
+    await clearMessages(selectedCharId);
+    await refreshCharacterState(selectedCharId);
+    await refreshDesktopData();
+    startIdleTimer();
+    showStatus("success", "Lilly was reset to a clean starting point.");
+  }, [selectedCharId, resetIdleTimer, clearQueue, clearMessages, refreshCharacterState, refreshDesktopData, startIdleTimer, showStatus]);
 
   const charName = selectedChar?.name || "Companion";
   const stateMoodLabel = characterState?.mood ? characterState.mood : "neutral";
-  const relationshipLabel = characterState
-    ? characterState.affection >= 0.7
-      ? "close"
-      : characterState.affection >= 0.35 || characterState.trust >= 0.35
-        ? "warming"
-        : "new bond"
-    : "new bond";
 
-  if (onboardingComplete === null) {
+  const activeAsset = useMemo(
+    () => avatarAssets.find((asset) => asset.id === activeAssetId) ?? avatarAssets[0] ?? null,
+    [avatarAssets, activeAssetId]
+  );
+
+  const saveExperience = useCallback(async (patch: Partial<LillySettings["experience"]>) => {
+    await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ experience: patch }),
+    });
+    setSettings((prev) =>
+      prev ? { ...prev, experience: { ...prev.experience, ...patch } } : prev
+    );
+  }, []);
+
+  const saveTtsSettings = useCallback(async (patch: Partial<LillySettings["tts"]>) => {
+    await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tts: patch }),
+    });
+    setSettings((prev) => (prev ? { ...prev, tts: { ...prev.tts, ...patch } } : prev));
+  }, []);
+
+  const handleGenerateBase = useCallback(
+    async (prompt: string, tags: string[]) => {
+      setGeneratingAsset(true);
+      try {
+        const response = await fetch("/api/avatar/generate-base", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt, tags }),
+        });
+        if (!response.ok) throw new Error("Avatar generation failed");
+        const data = await response.json();
+        await refreshDesktopData();
+        setActiveAssetId(data.asset?.id ?? null);
+        showStatus("success", "Generated a new primary Lilly portrait.");
+      } catch (error) {
+        console.error("Generate avatar error:", error);
+        showStatus("error", "Portrait generation failed. Check the fal key or try again.");
+      } finally {
+        setGeneratingAsset(false);
+      }
+    },
+    [refreshDesktopData, showStatus]
+  );
+
+  const handleEditAsset = useCallback(
+    async (assetId: string, prompt: string, tags: string[]) => {
+      setEditingAsset(true);
+      try {
+        const response = await fetch("/api/avatar/edit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ asset_id: assetId, prompt, tags }),
+        });
+        if (!response.ok) throw new Error("Avatar edit failed");
+        const data = await response.json();
+        await refreshDesktopData();
+        setActiveAssetId(data.asset?.id ?? assetId);
+        showStatus("success", "Created a new Lilly look variant.");
+      } catch (error) {
+        console.error("Edit avatar error:", error);
+        showStatus("error", "Variant generation failed. Try a simpler prompt.");
+      } finally {
+        setEditingAsset(false);
+      }
+    },
+    [refreshDesktopData, showStatus]
+  );
+
+  const stageZoom = settings?.experience.stage_zoom ?? 1.05;
+  const stageFraming = settings?.experience.stage_framing ?? "half";
+  const stageBackground = settings?.experience.stage_background ?? "transparent";
+  const stagePreset = settings?.experience.stage_preset ?? "default";
+  const stageStyle = (settings?.experience.stage_style as StageStyle) ?? "portrait";
+
+  const saveStageExperience = useCallback(
+    async (patch: Partial<LillySettings["experience"]>) => {
+      await saveExperience(patch);
+    },
+    [saveExperience]
+  );
+
+  const applyStagePreset = useCallback(
+    async (preset: string) => {
+      const values = STAGE_PRESET_VALUES[preset] ?? STAGE_PRESET_VALUES.default;
+      await saveStageExperience({ stage_preset: preset, ...values });
+    },
+    [saveStageExperience]
+  );
+
+  const handleStageStyleChange = useCallback(
+    (style: StageStyle) => {
+      void saveStageExperience({ stage_style: style });
+    },
+    [saveStageExperience]
+  );
+
+  const composerModeHint = useMemo(() => {
+    const replyMode = settings?.experience.reply_mode ?? "text";
+    switch (replyMode) {
+      case "voice":
+        return "Voice reply mode";
+      case "auto_voice":
+        return "Voice follows voice input";
+      case "text_and_voice":
+        return "Text + voice";
+      default:
+        return "Text reply";
+    }
+  }, [settings]);
+
+  if (!selectedCharId) {
     return (
-      <div className="h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 via-white to-indigo-50">
-        <div className="flex flex-col items-center gap-5">
-          <div className="flex gap-2">
-            <span className="w-3 h-3 rounded-full bg-blue-400 animate-bounce [animation-delay:-0.3s]" />
-            <span className="w-3 h-3 rounded-full bg-blue-400 animate-bounce [animation-delay:-0.15s]" />
-            <span className="w-3 h-3 rounded-full bg-blue-400 animate-bounce" />
+      <div className="grid min-h-screen place-items-center px-6 text-center">
+        <div className="flex flex-col items-center gap-5 animate-fade-in">
+          <div className="typing-dots" aria-hidden>
+            <span />
+            <span />
+            <span />
           </div>
-          <div className="text-slate-400 font-semibold text-sm tracking-wide uppercase">Loading</div>
+          <div className="text-sm font-semibold uppercase tracking-[0.32em] text-white/55">Loading Lilly</div>
         </div>
       </div>
-    );
-  }
-
-  if (!onboardingComplete) {
-    return (
-      <Onboarding
-        onComplete={() => {
-          setOnboardingComplete(true);
-          fetch("/api/characters").then((r) => r.json()).then((data) => {
-            setCharacters(data);
-            fetch("/api/config").then((r) => r.json()).then((cfg) => {
-              if (cfg.active_character) {
-                setSelectedCharId(cfg.active_character);
-              } else if (data.length > 0) {
-                setSelectedCharId(data[0].id);
-              }
-            });
-          });
-          fetch("/api/models").then((r) => r.json()).then(setModels);
-        }}
-      />
     );
   }
 
   return (
-    <div className="h-screen flex flex-col font-sans text-slate-800" style={{ backgroundColor: "transparent" }}>
-      {/* Wavy background for header */}
-      <svg className="absolute top-0 left-0 w-full z-0 pointer-events-none" preserveAspectRatio="none" viewBox="0 0 1440 100" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ height: "6rem" }}>
-        <path d="M0,0 L1440,0 L1440,60 C1240,100 960,20 720,60 C480,100 240,40 0,80 Z" fill="#eaf3fd" />
-      </svg>
-
-      <header className="relative z-10 flex items-center justify-between px-6 py-4">
-        <div className="flex items-center gap-3">
-          <svg className="w-6 h-6 text-blue-400" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-            <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" />
-          </svg>
-          <div className="flex items-center gap-3">
-            <h1 className="text-xl font-bold text-slate-700 tracking-wide uppercase">{charName}</h1>
-            <div className="hidden md:flex items-center gap-2">
-              <span className="rounded-full border border-blue-200/70 bg-blue-50/90 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-700">
-                mood {stateMoodLabel}
-              </span>
-              <span className="rounded-full border border-amber-200/70 bg-amber-50/90 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-700">
-                bond {relationshipLabel}
-              </span>
-              {selectedChar?.source_type === "directory" && (
-                <span className="rounded-full border border-emerald-200/70 bg-emerald-50/90 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-emerald-700">
-                  layered soul
-                </span>
-              )}
-            </div>
-          </div>
+    <div className="lilly-shell">
+      {statusNotice && (
+        <div
+          role="status"
+          className={`surface-glass-strong fixed left-1/2 top-5 z-50 -translate-x-1/2 rounded-full border px-5 py-2.5 text-sm font-medium shadow-2xl animate-slide-up ${
+            statusNotice.kind === "error"
+              ? "border-rose-400/40 text-rose-100"
+              : statusNotice.kind === "success"
+                ? "border-emerald-400/40 text-emerald-100"
+                : "border-cyan-400/40 text-cyan-100"
+          }`}
+        >
+          {statusNotice.message}
         </div>
-        <div className="flex items-center gap-4 bg-white/70 backdrop-blur-md px-3 py-1.5 rounded-full shadow-sm shadow-blue-900/5 ring-1 ring-slate-100">
-          <button
-            onClick={() => setSettingsOpen(!settingsOpen)}
-            className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
-              settingsOpen
-                ? "bg-blue-100 text-blue-700"
-                : "hover:bg-slate-100 text-slate-600"
-            }`}
-          >
-            {settingsOpen ? "Chat" : "Settings"}
-          </button>
-          
-          <div className="text-slate-300">|</div>
+      )}
 
-          <CharacterSelect
-            characters={characters}
-            selected={selectedCharId}
-            onSelect={handleCharacterChange}
-            open={charSelectOpen}
-            onToggle={() => setCharSelectOpen(!charSelectOpen)}
+      {/* Top strip */}
+      <TopStrip
+        characterName={charName}
+        modelName={settings?.llm.model ?? "not configured"}
+        mood={stateMoodLabel}
+        voiceSupported={voiceSupported}
+        state={characterState}
+        speaking={speaking}
+        listening={listening}
+        toggleRail={() => setRightColumnOpen((v) => !v)}
+        railOpen={rightColumnOpen}
+      />
+
+      <div className="grid flex-1 gap-6 xl:grid-cols-[minmax(0,1fr)_430px]">
+        <main className="flex min-w-0 flex-col gap-6">
+          <LillyStage
+            asset={activeAsset}
+            characterName={charName}
+            currentExpression={currentExpression}
+            selectedModel={selectedModel}
+            vrmModel={vrmModel}
+            speaking={speaking}
+            userTyping={userTyping}
+            listening={listening}
+            state={characterState}
+            getAudioLevels={getAudioLevels}
+            stageZoom={stageZoom}
+            stageFraming={stageFraming}
+            stageBackground={stageBackground}
+            stagePreset={stagePreset}
+            stageStyle={stageStyle}
+            onStageZoomChange={(zoom) => void saveStageExperience({ stage_zoom: zoom })}
+            onStageFramingChange={(framing) => void saveStageExperience({ stage_framing: framing })}
+            onStageBackgroundChange={(background) => void saveStageExperience({ stage_background: background })}
+            onStagePresetChange={(preset) => void applyStagePreset(preset)}
+            onStageStyleChange={handleStageStyleChange}
           />
-        </div>
-      </header>
 
-      <div className="flex-1 flex overflow-hidden relative z-0 pl-10 pr-6 pb-6">
-        <div className="flex-1 relative rounded-3xl overflow-hidden mr-6">
-          <Suspense fallback={<div className="w-full h-full flex items-center justify-center text-slate-400 font-medium">Loading model...</div>}>
-            {modelType === "vrm" ? (
-              <VRMCanvas key={`vrm-${selectedCharId}`} {...canvasProps} animations={selectedModel?.animations} />
-            ) : (
-              <Live2DCanvas
-                key={`l2d-${selectedCharId}`}
-                {...canvasProps}
-                modelMapping={modelMapping}
+          <ChatPanel
+            messages={messages}
+            totalMessageCount={totalMessageCount}
+            loading={loading}
+            streamingText={streamingText}
+            characterName={charName}
+            onSend={handleSend}
+            onClearConversation={async () => {
+              resetIdleTimer();
+              clearQueue();
+              await clearMessages(selectedCharId);
+              await refreshCharacterState(selectedCharId);
+              startIdleTimer();
+              setReactionByMessage({});
+            }}
+            onFreshStart={async () => {
+              await handleFreshStart();
+              setReactionByMessage({});
+            }}
+            onTypingChange={handleTypingChange}
+            listening={listening}
+            onMicToggle={handleMicToggle}
+            autoScrollEnabled={settings?.experience.auto_scroll ?? true}
+            onAutoScrollToggle={(enabled) => void saveExperience({ auto_scroll: enabled })}
+            composerModeHint={composerModeHint}
+            speaking={speaking}
+            toneMode={settings?.experience.tone_mode ?? "adaptive"}
+            replyMode={settings?.experience.reply_mode ?? "text"}
+            mood={stateMoodLabel}
+            reactions={reactionByMessage}
+            onReact={(idx, emoji) => setReactionByMessage((prev) => ({ ...prev, [idx]: emoji }))}
+            onReactionReply={(emoji, assistantText) => {
+              const snippet = assistantText.length > 80 ? `${assistantText.slice(0, 77)}…` : assistantText;
+              const prompt = `[system: Tim just reacted to your last message with ${emoji}. The message was: "${snippet}". Reply briefly and warmly — 1 short sentence — acknowledging the reaction in-character without naming the emoji literally.]`;
+              void runHiddenSystemMessage(prompt);
+            }}
+          />
+        </main>
+
+        {rightColumnOpen && (
+          <>
+            {/* Mobile scrim — closes rail when tapped */}
+            <button
+              type="button"
+              aria-label="Close Lilly console"
+              onClick={() => setRightColumnOpen(false)}
+              className="fixed inset-0 z-30 cursor-default bg-black/55 backdrop-blur-sm xl:hidden"
+            />
+            <div
+              className="fixed right-0 top-0 z-40 h-full w-full max-w-md overflow-hidden p-4 animate-slide-up xl:static xl:z-auto xl:h-auto xl:w-[430px] xl:max-w-none xl:p-0"
+            >
+              <LillyControlRail
+                characterId={selectedCharId}
+                characterName={charName}
+                settings={settings}
+                memoryProfile={memoryProfile}
+                state={characterState}
+                assets={avatarAssets}
+                activeAssetId={activeAssetId}
+                generating={generatingAsset}
+                editing={editingAsset}
+                onSelectAsset={setActiveAssetId}
+                onClose={() => setRightColumnOpen(false)}
+                onConversationCleared={async () => {
+                  await clearMessages(selectedCharId);
+                }}
+                onStateChanged={() => {
+                  if (selectedCharId) void refreshCharacterState(selectedCharId);
+                }}
+                onRefreshData={refreshDesktopData}
+                onSaveExperience={saveExperience}
+                onSaveTtsSettings={saveTtsSettings}
+                onFreshStart={handleFreshStart}
+                onApplyStagePreset={applyStagePreset}
+                onGenerateBase={handleGenerateBase}
+                onEditAsset={handleEditAsset}
               />
-            )}
-          </Suspense>
-        </div>
-
-        <div className="w-[420px] rounded-[2rem] bg-white border border-slate-100/50 shadow-[0_8px_30px_rgb(0,0,0,0.04)] shadow-blue-900/5 my-2 mr-2 flex flex-col overflow-hidden relative backdrop-blur-3xl bg-white/95">
-          {settingsOpen ? (
-            <Settings
-              characterId={selectedCharId}
-              characterName={charName}
-              modelId={selectedModel?.id || ""}
-              onPreviewExpression={(expr) => setCurrentExpression(expr)}
-              onConversationCleared={async () => {
-                await clearMessages(selectedCharId);
-              }}
-              onStateChanged={() => {
-                if (selectedCharId) {
-                  refreshCharacterState(selectedCharId);
-                }
-              }}
-              onClose={() => {
-                setSettingsOpen(false);
-                fetch("/api/characters").then((r) => r.json()).then(setCharacters);
-                if (selectedCharId) {
-                  loadHistory(selectedCharId);
-                  refreshCharacterState(selectedCharId);
-                }
-                if (selectedModel?.id) {
-                  fetch(`/api/expressions/configured/${selectedModel.id}`)
-                    .then((r) => r.json())
-                    .then((data) => {
-                      setExpressionsConfigured(data.configured);
-                      if (data.neutral) setNeutralExpression(data.neutral);
-                    });
-                }
-              }}
-            />
-          ) : expressionsConfigured === null ? (
-            <div className="flex-1 flex items-center justify-center">
-              <div className="flex gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-400 animate-bounce [animation-delay:-0.3s]" />
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-400 animate-bounce [animation-delay:-0.15s]" />
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-400 animate-bounce" />
-              </div>
             </div>
-          ) : !expressionsConfigured ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-orange-50/50">
-              <div className="w-16 h-16 bg-orange-100 text-orange-500 rounded-full flex items-center justify-center text-3xl font-bold mb-6 shadow-sm">!</div>
-              <h3 className="text-slate-800 font-semibold text-lg mb-3">Expression Mapping Required</h3>
-              <p className="text-slate-500 text-sm mb-8 leading-relaxed">
-                This model's expressions need to be mapped before chatting.
-                Open Settings to preview each expression and assign them to emotions.
-              </p>
-              <button
-                onClick={() => setSettingsOpen(true)}
-                className="bg-blue-500 hover:bg-blue-600 text-white shadow-md shadow-blue-500/20 rounded-full px-8 py-3 text-sm font-semibold transition-all hover:-translate-y-0.5"
-              >
-                Configure Expressions
-              </button>
-            </div>
-          ) : (
-            <ChatPanel
-              messages={messages}
-              loading={loading}
-              streamingText={streamingText}
-              characterName={charName}
-              onSend={handleSend}
-              onTypingChange={handleTypingChange}
-              listening={listening}
-              onMicToggle={handleMicToggle}
-            />
-          )}
-        </div>
+          </>
+        )}
       </div>
     </div>
+  );
+}
+
+interface TopStripProps {
+  characterName: string;
+  modelName: string;
+  mood: string;
+  voiceSupported: boolean;
+  state: CharacterState | null;
+  speaking: boolean;
+  listening: boolean;
+  toggleRail: () => void;
+  railOpen: boolean;
+}
+
+function TopStrip({ characterName, modelName, mood, voiceSupported, state, speaking, listening, toggleRail, railOpen }: TopStripProps) {
+  const affection = Math.round((state?.affection ?? 0) * 100);
+  const trust = Math.round((state?.trust ?? 0) * 100);
+  const shortModel = useMemo(() => {
+    const pieces = modelName.split("/");
+    const tail = pieces[pieces.length - 1] ?? modelName;
+    return tail.length > 22 ? `${tail.slice(0, 20)}…` : tail;
+  }, [modelName]);
+
+  const presence = speaking
+    ? { label: "speaking", color: "bg-rose-400", text: "text-rose-200" }
+    : listening
+      ? { label: "listening", color: "bg-amber-300", text: "text-amber-200" }
+      : { label: mood, color: "bg-emerald-400", text: "text-white/55" };
+
+  return (
+    <header className="surface-glass flex items-center gap-3 rounded-[22px] px-3.5 py-3 animate-slide-up md:gap-4 md:px-5 md:py-3.5">
+      <div
+        className={`grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-rose-500 to-amber-400 text-base text-white font-[600] shadow-lg shadow-rose-500/30 transition-transform ${
+          speaking ? "animate-breathe" : ""
+        }`}
+        style={{ fontFamily: "Fraunces, serif" }}
+      >
+        {characterName[0]}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2 truncate">
+          <span
+            className="truncate text-[18px] font-semibold text-white"
+            style={{ fontFamily: "Fraunces, serif" }}
+          >
+            {characterName}
+          </span>
+          <span className={`hidden shrink-0 text-[10px] font-semibold uppercase tracking-[0.2em] sm:inline-flex sm:items-center sm:gap-1.5 ${presence.text}`}>
+            <span className={`inline-block h-1.5 w-1.5 rounded-full ${presence.color} ${speaking || listening ? "animate-pulse" : ""}`} />
+            {presence.label}
+          </span>
+        </div>
+        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-white/55">
+          <span
+            className={`inline-block h-1.5 w-1.5 rounded-full ${voiceSupported ? "bg-emerald-400" : "bg-amber-400"}`}
+            title={voiceSupported ? "Voice ready" : "Voice limited"}
+          />
+          <span className="truncate tabular-nums">
+            ♥ {affection} · △ {trust} · {shortModel}
+          </span>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={toggleRail}
+        className="lilly-btn lilly-btn-ghost shrink-0 !px-3 !py-1.5 !text-[10px] !tracking-[0.18em]"
+        title={railOpen ? "Collapse the side rail (Ctrl+B)" : "Open companion settings rail (Ctrl+B)"}
+      >
+        <span>{railOpen ? "Hide Rail" : "Rail"}</span>
+        <span className="ml-1 hidden items-center gap-0.5 opacity-60 md:inline-flex">
+          <span className="kbd !py-0 !px-1 !text-[9px]">⌃B</span>
+        </span>
+      </button>
+    </header>
   );
 }
 

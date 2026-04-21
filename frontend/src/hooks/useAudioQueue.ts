@@ -17,6 +17,7 @@ export function useAudioQueue() {
   const entriesRef = useRef<Map<number, QueueEntry>>(new Map());
   const nextToPlayRef = useRef(0);
   const playingRef = useRef(false);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const onExpressionChangeRef = useRef<((expr: string) => void) | null>(null);
   const neutralExpressionRef = useRef("neutral");
   const { connectAudio, getAudioLevels, disconnect } = useAudioAnalyser();
@@ -43,6 +44,7 @@ export function useAudioQueue() {
 
         const audio = new Audio(blobUrl);
         audio.crossOrigin = "anonymous";
+        activeAudioRef.current = audio;
 
         const cleanup = () => {
           disconnectRef.current();
@@ -50,6 +52,9 @@ export function useAudioQueue() {
           audio.oncanplay = null;
           audio.onended = null;
           audio.onerror = null;
+          if (activeAudioRef.current === audio) {
+            activeAudioRef.current = null;
+          }
           audio.src = "";
           audio.load(); // Release internal audio resources
         };
@@ -149,6 +154,13 @@ export function useAudioQueue() {
     nextToPlayRef.current = 0;
     playingRef.current = false;
     setSpeaking(false);
+    if (activeAudioRef.current) {
+      try { activeAudioRef.current.pause(); } catch { /* best-effort pause */ }
+      try { activeAudioRef.current.currentTime = 0; } catch { /* best-effort seek reset */ }
+      activeAudioRef.current = null;
+    }
+    disconnectRef.current();
+    onExpressionChangeRef.current?.(neutralExpressionRef.current);
   }, []);
 
   const setOnExpressionChange = useCallback((cb: (expr: string) => void) => {

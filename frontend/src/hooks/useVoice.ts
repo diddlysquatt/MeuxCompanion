@@ -1,22 +1,25 @@
 import { useState, useCallback, useRef } from "react";
 import { useAudioAnalyser } from "./useAudioAnalyser";
+import type { SpeechRecognitionEvent, SpeechRecognitionInstance } from "../speech";
+
+function getSpeechRecognitionConstructor() {
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
 
 export function useVoice() {
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [ttsLoading, setTtsLoading] = useState(false);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const recognitionRef = useRef<any>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const { connectAudio, getAudioLevels, disconnect } = useAudioAnalyser();
 
   const startListening = useCallback(
     (onResult: (text: string) => void) => {
-      const SpeechRecognition =
-        window.SpeechRecognition || window.webkitSpeechRecognition;
+      const SpeechRecognition = getSpeechRecognitionConstructor();
       if (!SpeechRecognition) {
         console.error("Speech recognition not supported");
-        return;
+        return false;
       }
 
       const recognition = new SpeechRecognition();
@@ -24,7 +27,7 @@ export function useVoice() {
       recognition.interimResults = false;
       recognition.lang = "en-US";
 
-      recognition.onresult = (event: any) => {
+      recognition.onresult = (event: SpeechRecognitionEvent) => {
         const transcript = event.results[0][0].transcript;
         onResult(transcript);
         setListening(false);
@@ -41,6 +44,7 @@ export function useVoice() {
       recognitionRef.current = recognition;
       recognition.start();
       setListening(true);
+      return true;
     },
     []
   );
@@ -123,6 +127,7 @@ export function useVoice() {
   );
 
   return {
+    supported: typeof window !== "undefined" ? Boolean(getSpeechRecognitionConstructor()) : false,
     listening,
     speaking,
     ttsLoading,

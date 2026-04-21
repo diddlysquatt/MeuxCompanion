@@ -31,6 +31,13 @@ def get_session_path(character_id: str, user_id: str | None = None) -> Path:
     return session_dir / f"{character_id}.jsonl"
 
 
+def _get_remote_session_path(character_id: str, user_id: str | None = None) -> Path:
+    resolved_user_id = user_id or get_default_user_id()
+    remote_dir = DATA_DIR / "users" / resolved_user_id / "remote_sessions"
+    remote_dir.mkdir(parents=True, exist_ok=True)
+    return remote_dir / f"{character_id}.json"
+
+
 def load_session_history(
     character_id: str,
     user_id: str | None = None,
@@ -95,3 +102,48 @@ def clear_session_history(character_id: str = "", user_id: str | None = None) ->
 
         for session_file in session_dir.glob("*.jsonl"):
             session_file.unlink()
+
+
+def get_remote_session_version(character_id: str, user_id: str | None = None) -> int:
+    path = _get_remote_session_path(character_id, user_id)
+    if not path.exists():
+        return 0
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return 0
+
+    version = payload.get("version", 0)
+    return int(version) if isinstance(version, int) or str(version).isdigit() else 0
+
+
+def rotate_remote_session(character_id: str = "", user_id: str | None = None) -> None:
+    resolved_user_id = user_id or get_default_user_id()
+    remote_dir = DATA_DIR / "users" / resolved_user_id / "remote_sessions"
+    remote_dir.mkdir(parents=True, exist_ok=True)
+
+    def _bump(path: Path) -> None:
+        current = get_remote_session_version(path.stem, resolved_user_id)
+        payload = {
+            "version": current + 1,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    with _SESSION_LOCK:
+        if character_id:
+            _bump(_get_remote_session_path(character_id, resolved_user_id))
+            return
+
+        existing = list(remote_dir.glob("*.json"))
+        if not existing:
+            return
+        for path in existing:
+            _bump(path)
+
+
+def build_remote_session_id(prefix: str, character_id: str, user_id: str | None = None) -> str:
+    resolved_user_id = user_id or get_default_user_id()
+    version = get_remote_session_version(character_id, resolved_user_id)
+    return f"{_slugify(prefix)}-{_slugify(character_id)}-{resolved_user_id}-v{version}"

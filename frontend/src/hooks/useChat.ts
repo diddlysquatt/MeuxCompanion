@@ -2,17 +2,34 @@ import { useState, useCallback, useRef } from "react";
 import type { ChatMessage } from "../types";
 import type { SentenceTask } from "./useAudioQueue";
 
+interface SendMessageOptions {
+  visibleUserMessage?: boolean;
+}
+
+const MAX_VISIBLE_MESSAGES = 40;
+
+function trimVisibleMessages(messages: ChatMessage[]): ChatMessage[] {
+  if (messages.length <= MAX_VISIBLE_MESSAGES) {
+    return messages;
+  }
+  return messages.slice(-MAX_VISIBLE_MESSAGES);
+}
+
 export function useChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingText, setStreamingText] = useState("");
+  const [totalMessageCount, setTotalMessageCount] = useState(0);
   const onSentenceRef = useRef<((task: SentenceTask) => void) | null>(null);
   const onAudioRef = useRef<((index: number, audio: string) => void) | null>(null);
 
   const sendMessage = useCallback(
-    async (characterId: string, text: string) => {
-      const userMsg: ChatMessage = { role: "user", text };
-      setMessages((prev) => [...prev, userMsg]);
+    async (characterId: string, text: string, options: SendMessageOptions = {}) => {
+      if (options.visibleUserMessage ?? true) {
+        const userMsg: ChatMessage = { role: "user", text };
+        setMessages((prev) => trimVisibleMessages([...prev, userMsg]));
+        setTotalMessageCount((prev) => prev + 1);
+      }
       setLoading(true);
       setStreamingText("");
 
@@ -31,6 +48,8 @@ export function useChat() {
         const decoder = new TextDecoder();
         let displayText = "";
         let lastExpression = "neutral";
+        let responseMode = "playful";
+        let turnKind = "casual";
         let buffer = "";
 
         while (true) {
@@ -48,7 +67,10 @@ export function useChat() {
             try {
               const data = JSON.parse(dataStr);
 
-              if (data.type === "text") {
+              if (data.type === "meta") {
+                responseMode = data.response_mode?.style ?? responseMode;
+                turnKind = data.response_mode?.turn_kind ?? turnKind;
+              } else if (data.type === "text") {
                 // Streaming text for display (raw from LLM, may contain tags)
                 displayText += data.text;
                 // Strip expression tags for display
@@ -82,8 +104,11 @@ export function useChat() {
           role: "assistant",
           text: cleanFull,
           expression: lastExpression,
+          responseMode,
+          turnKind,
         };
-        setMessages((prev) => [...prev, assistantMsg]);
+        setMessages((prev) => trimVisibleMessages([...prev, assistantMsg]));
+        setTotalMessageCount((prev) => prev + 1);
         setStreamingText("");
         return assistantMsg;
       } catch (err) {
@@ -92,8 +117,11 @@ export function useChat() {
           role: "assistant",
           text: "Sorry, I couldn't respond right now...",
           expression: "neutral",
+          responseMode: "grounding",
+          turnKind: "task",
         };
-        setMessages((prev) => [...prev, errorMsg]);
+        setMessages((prev) => trimVisibleMessages([...prev, errorMsg]));
+        setTotalMessageCount((prev) => prev + 1);
         setStreamingText("");
         return errorMsg;
       } finally {
@@ -105,7 +133,7 @@ export function useChat() {
 
   const loadHistory = useCallback(async (characterId: string) => {
     try {
-      const res = await fetch(`/api/chat/history/${characterId}`);
+      const res = await fetch(`/api/chat/history/${characterId}?limit=24`);
       if (!res.ok) throw new Error("Failed to load chat history");
       const data = await res.json();
       const restored: ChatMessage[] = (data.messages || [])
@@ -114,12 +142,14 @@ export function useChat() {
           role: msg.role,
           text: msg.content,
         }));
-      setMessages(restored);
+      setMessages(trimVisibleMessages(restored));
+      setTotalMessageCount(restored.length);
       setStreamingText("");
       return restored;
     } catch (err) {
       console.error("History load error:", err);
       setMessages([]);
+      setTotalMessageCount(0);
       setStreamingText("");
       return [];
     }
@@ -136,6 +166,7 @@ export function useChat() {
       }
     }
     setMessages([]);
+    setTotalMessageCount(0);
     setStreamingText("");
   }, []);
 
@@ -147,5 +178,15 @@ export function useChat() {
     onAudioRef.current = cb;
   }, []);
 
-  return { messages, loading, streamingText, sendMessage, loadHistory, clearMessages, setOnSentence, setOnAudio };
+  return {
+    messages,
+    totalMessageCount,
+    loading,
+    streamingText,
+    sendMessage,
+    loadHistory,
+    clearMessages,
+    setOnSentence,
+    setOnAudio,
+  };
 }

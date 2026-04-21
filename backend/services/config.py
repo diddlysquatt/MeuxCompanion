@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 CONFIG_PATH = Path(__file__).parent.parent.parent / "config.json"
 
@@ -66,25 +66,72 @@ DEFAULT_CONFIG = {
     "tts_providers": {},
     "active_character": "",
     "onboarding_complete": False,
+    "experience": {
+        "mode": "lilly_desktop",
+        "reply_mode": "text",
+        "tone_mode": "adaptive",
+        "idle_mode": "light",
+        "stage_preset": "default",
+        "auto_scroll": True,
+        "voice_auto_after_input": True,
+        "stage_style": "centered",
+        "stage_zoom": 1.05,
+        "stage_framing": "half",
+        "stage_background": "transparent",
+    },
+    "openclaw": {
+        "enabled": True,
+        "gateway_url": "http://127.0.0.1:18789",
+        "gateway_token": None,
+        "agent_id": "main",
+        "session_user": "lilly-desktop",
+        "message_channel": "desktop-lilly",
+    },
+    "supermemory": {
+        "enabled": True,
+        "api_key": None,
+        "container_tag": "lilly_companion",
+        "shadow_sync": True,
+    },
+    "avatar": {
+        "default_model": "fal-ai/ideogram/character",
+        "edit_model": "fal-ai/flux-pro/kontext",
+        "fallback_models": [
+            "fal-ai/ideogram/character/edit",
+            "fal-ai/recraft-v3",
+        ],
+        "fal_api_key": None,
+        "asset_dir": "data/avatar_assets/lilly",
+    },
 }
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = {**base}
+    for key, value in override.items():
+        current = merged.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = _deep_merge(current, value)
+        else:
+            merged[key] = value
+    return merged
 
 
 def load_config() -> dict:
     """Load config from disk. Returns default if file missing or invalid."""
     if not CONFIG_PATH.exists():
-        return {**DEFAULT_CONFIG}
+        return json.loads(json.dumps(DEFAULT_CONFIG))
     try:
         data = json.loads(CONFIG_PATH.read_text())
-        merged = {**DEFAULT_CONFIG}
-        for key in DEFAULT_CONFIG:
-            if key in data:
-                if isinstance(DEFAULT_CONFIG[key], dict) and isinstance(data[key], dict):
-                    merged[key] = {**DEFAULT_CONFIG[key], **data[key]}
-                else:
-                    merged[key] = data[key]
+        merged = json.loads(json.dumps(DEFAULT_CONFIG))
+        for key, value in data.items():
+            if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+                merged[key] = _deep_merge(merged[key], value)
+            else:
+                merged[key] = value
         return merged
     except (json.JSONDecodeError, OSError):
-        return {**DEFAULT_CONFIG}
+        return json.loads(json.dumps(DEFAULT_CONFIG))
 
 
 def save_config(config: dict) -> None:
@@ -127,6 +174,17 @@ def mask_config(config: dict) -> dict:
                 pdata["api_key"] = key[:4] + "..." + key[-4:]
             elif key:
                 pdata["api_key"] = "***"
+
+    for section, key_name in (
+        ("openclaw", "gateway_token"),
+        ("supermemory", "api_key"),
+        ("avatar", "fal_api_key"),
+    ):
+        value = masked.get(section, {}).get(key_name)
+        if value and isinstance(value, str) and len(value) > 8:
+            masked[section][key_name] = value[:4] + "..." + value[-4:]
+        elif value:
+            masked[section][key_name] = "***"
     return masked
 
 

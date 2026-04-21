@@ -9,15 +9,21 @@ from queue import Queue, Empty
 from backend.services.llm import chat_stream
 from backend.services.tts import generate_tts_auto
 from backend.services.character import load_character
+from backend.services.companion_feel import resolve_response_mode
+from backend.services.config import load_config
 from backend.services.expressions import GLOBAL_EXPRESSIONS, resolve_expression
 from backend.services.memory_engine import remember_exchange
+from backend.services.openclaw_gateway import stream_chat_completion
 from backend.services.prompt_builder import build_chat_prompt
 from backend.services.session_store import (
     append_session_message,
     clear_session_history,
     load_session_history,
+    rotate_remote_session,
 )
-from backend.services.state_store import update_character_state_from_exchange
+from backend.services.shadow_memory import append_daily_conversation_note
+from backend.services.state_store import load_character_state, update_character_state_from_exchange
+from backend.services.supermemory_client import store_conversation_memory
 from backend.utils.emotion import _validate_expression
 
 router = APIRouter()
@@ -51,7 +57,12 @@ def get_history(character_id: str, limit: int = 50):
     character = load_character(character_id)
     if not character:
         raise HTTPException(status_code=404, detail="Character not found")
-    return {"character_id": character_id, "messages": load_session_history(character_id, limit=limit)}
+    messages = [
+        message
+        for message in load_session_history(character_id, limit=limit)
+        if str(message.get("content", "")).strip()
+    ]
+    return {"character_id": character_id, "messages": messages}
 
 
 @router.post("/api/chat/stream")
@@ -59,11 +70,26 @@ def stream_message(req: ChatRequest):
     if not load_character(req.character_id):
         raise HTTPException(status_code=404, detail="Character not found")
 
-    prompt = build_chat_prompt(req.character_id, req.message)
-    character = prompt["character"]
-    messages = prompt["messages"]
+    character = load_character(req.character_id)
+    if not character:
+        raise HTTPException(status_code=404, detail="Character not found")
+
+    prompt = None
+    messages = None
+    if req.character_id != "lilly":
+        prompt = build_chat_prompt(req.character_id, req.message)
+        character = prompt["character"]
+        messages = prompt["messages"]
     model_id = character.get("live2d_model", "")
-    append_session_message(req.character_id, "user", req.message)
+    is_internal_system_message = req.message.strip().startswith("[system:")
+    tone_mode = load_config().get("experience", {}).get("tone_mode", "adaptive")
+    response_mode = resolve_response_mode(
+        req.message,
+        relationship_state=load_character_state(req.character_id),
+        tone_preference=tone_mode if req.character_id == "lilly" else "adaptive",
+    )
+    if not is_internal_system_message:
+        append_session_message(req.character_id, "user", req.message)
 
     available = GLOBAL_EXPRESSIONS
 
@@ -119,44 +145,57 @@ def stream_message(req: ChatRequest):
         def llm_worker():
             """Stream LLM tokens, extract sentences on expression boundaries."""
             buffer = ""
+            try:
+                emit(
+                    f"data: {json.dumps({'type': 'meta', 'response_mode': response_mode})}\n\n"
+                )
+                chunk_source = stream_chat_completion(req.character_id, req.message)
+                if req.character_id != "lilly" and messages is not None:
+                    chunk_source = chat_stream(messages)
 
-            for chunk in chat_stream(messages):
-                buffer += chunk
-                buffer = CLOSING_TAG.sub('', buffer)
+                for chunk in chunk_source:
+                    buffer += chunk
+                    buffer = CLOSING_TAG.sub('', buffer)
 
-                # Send raw text for live display
-                emit(f"data: {json.dumps({'type': 'text', 'text': chunk})}\n\n")
+                    # Send raw text for live display
+                    emit(f"data: {json.dumps({'type': 'text', 'text': chunk})}\n\n")
 
-                # Check for expression tags — each one starts a new segment
-                while True:
-                    match = EXPR_TAG.search(buffer)
-                    if not match:
-                        break
+                    # Check for expression tags — each one starts a new segment
+                    while True:
+                        match = EXPR_TAG.search(buffer)
+                        if not match:
+                            break
 
-                    before = buffer[:match.start()].strip()
-                    new_expr = _validate_expression(match.group(1).strip(), available)
-                    buffer = buffer[match.end():]
+                        before = buffer[:match.start()].strip()
+                        new_expr = _validate_expression(match.group(1).strip(), available)
+                        buffer = buffer[match.end():]
 
-                    # Flush previous segment
-                    combined = (pending_text[0] + " " + before).strip()
-                    if combined:
-                        process_segment(combined, current_expression[0])
+                        # Flush previous segment
+                        combined = (pending_text[0] + " " + before).strip()
+                        if combined:
+                            process_segment(combined, current_expression[0])
+                        pending_text[0] = ""
+                        current_expression[0] = new_expr
+
+                    pending_text[0] += buffer
+                    buffer = ""
+            except Exception as exc:
+                print(f"Chat stream interrupted: {exc}")
+                partial = pending_text[0].strip()
+                if partial:
+                    process_segment(partial, current_expression[0])
                     pending_text[0] = ""
-                    current_expression[0] = new_expr
+                process_segment("Sorry, the connection dropped before I could finish that reply.", current_expression[0])
+            finally:
+                final = pending_text[0].strip()
+                if final:
+                    process_segment(final, current_expression[0])
 
-                pending_text[0] += buffer
-                buffer = ""
+                llm_done.set()
 
-            # Flush final segment
-            final = pending_text[0].strip()
-            if final:
-                process_segment(final, current_expression[0])
-
-            llm_done.set()
-
-            # If no TTS threads are running, signal done immediately
-            if tts_thread_count[0] <= 0:
-                emit(None)
+                # If no TTS threads are running, signal done immediately
+                if tts_thread_count[0] <= 0:
+                    emit(None)
 
         # Start LLM streaming in a background thread
         llm_thread = threading.Thread(target=llm_worker, daemon=True)
@@ -173,9 +212,25 @@ def stream_message(req: ChatRequest):
                 break
 
         assistant_text = " ".join(all_clean_text)
-        append_session_message(req.character_id, "assistant", assistant_text)
-        remember_exchange(req.character_id, req.message, assistant_text)
-        update_character_state_from_exchange(req.character_id, req.message, assistant_text)
+        if not assistant_text.strip():
+            assistant_text = "Sorry, I couldn't get that response through cleanly. Try again."
+            yield f"data: {json.dumps({'type': 'sentence', 'index': sentence_index_counter[0], 'expression': map_expr(current_expression[0]), 'text': assistant_text})}\n\n"
+        if not is_internal_system_message:
+            if assistant_text.strip():
+                append_session_message(req.character_id, "assistant", assistant_text)
+            remember_exchange(req.character_id, req.message, assistant_text)
+            if req.character_id == "lilly":
+                append_daily_conversation_note(req.message, assistant_text)
+            try:
+                store_conversation_memory(
+                    req.message,
+                    assistant_text,
+                    character_id=req.character_id,
+                    tags=["desktop_chat", req.character_id],
+                )
+            except Exception as exc:
+                print(f"Supermemory capture failed: {exc}")
+            update_character_state_from_exchange(req.character_id, req.message, assistant_text)
         yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
     return StreamingResponse(generate(), media_type="text/event-stream")
@@ -184,4 +239,5 @@ def stream_message(req: ChatRequest):
 @router.post("/api/chat/clear")
 def clear_history(character_id: str = ""):
     clear_session_history(character_id=character_id)
+    rotate_remote_session(character_id=character_id)
     return {"status": "ok"}

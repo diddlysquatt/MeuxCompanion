@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import yaml
 from pathlib import Path
@@ -7,6 +8,7 @@ ROOT_DIR = Path(__file__).parent.parent.parent
 CHARACTERS_DIR = ROOT_DIR / "characters"
 MODELS_DIR = ROOT_DIR / "models" / "live2d"
 VRM_MODELS_DIR = ROOT_DIR / "models" / "vrm"
+DEFAULT_OPENCLAW_WORKSPACE = Path(r"\\wsl.localhost\Ubuntu\home\timse\.openclaw-telegram\workspace")
 
 # Standard VRM blend shape expressions
 VRM_EXPRESSIONS = ["happy", "angry", "sad", "relaxed", "surprised"]
@@ -57,6 +59,36 @@ def _iter_character_sources() -> list[tuple[str, Path, str]]:
         sources.append((md_file.stem, md_file, "markdown"))
 
     return sorted(sources, key=lambda item: item[0])
+
+
+def _get_openclaw_workspace() -> Path:
+    override = os.getenv("LILLY_OPENCLAW_WORKSPACE", "").strip()
+    if override:
+        return Path(override)
+    return DEFAULT_OPENCLAW_WORKSPACE
+
+
+def _get_lilly_persona_path() -> Path:
+    return _get_openclaw_workspace() / "personas" / "lilly.md"
+
+
+def _load_lilly_overlay() -> dict | None:
+    persona_path = _get_lilly_persona_path()
+    if not persona_path.exists():
+        return None
+
+    body = persona_path.read_text(encoding="utf-8").strip()
+    return {
+        "id": "lilly",
+        "name": "Lilly",
+        "live2d_model": "haru",
+        "voice": "alloy",
+        "default_emotion": "neutral",
+        "system_prompt": body,
+        "prompt_sections": {"legacy": body},
+        "source_type": "directory",
+        "raw_content": body,
+    }
 
 
 def _build_prompt_sections_body(prompt_sections: dict[str, str]) -> str:
@@ -142,6 +174,20 @@ def list_characters() -> list[dict]:
             "default_emotion": character["default_emotion"],
             "source_type": character["source_type"],
         })
+
+    lilly_overlay = _load_lilly_overlay()
+    if lilly_overlay and not any(character["id"] == "lilly" for character in characters):
+        characters.insert(
+            0,
+            {
+                "id": lilly_overlay["id"],
+                "name": lilly_overlay["name"],
+                "live2d_model": lilly_overlay["live2d_model"],
+                "voice": lilly_overlay["voice"],
+                "default_emotion": lilly_overlay["default_emotion"],
+                "source_type": lilly_overlay["source_type"],
+            },
+        )
     return characters
 
 
@@ -170,6 +216,11 @@ def _get_character_signature(path: Path, source_type: str) -> tuple[tuple[str, i
 
 def load_character(character_id: str) -> dict | None:
     """Load a character by ID (cached, invalidated on file change)."""
+    if character_id == "lilly":
+        overlay = _load_lilly_overlay()
+        if overlay:
+            return overlay
+
     source = next((item for item in _iter_character_sources() if item[0] == character_id), None)
     if not source:
         return None

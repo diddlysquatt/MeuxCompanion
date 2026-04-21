@@ -14,8 +14,9 @@ from backend.api.characters import router as characters_router
 from backend.api.expressions import router as expressions_router
 from backend.api.config import router as config_router
 from backend.api.memory import router as memory_router
+from backend.api.avatar import router as avatar_router
 
-app = FastAPI(title="MeuxCompanion")
+app = FastAPI(title="Lilly Desktop Companion")
 
 # CORS for dev mode (React on port 5173)
 app.add_middleware(
@@ -32,6 +33,7 @@ app.include_router(characters_router)
 app.include_router(expressions_router)
 app.include_router(config_router)
 app.include_router(memory_router)
+app.include_router(avatar_router)
 
 # Serve Live2D models as static files
 models_dir = Path(__file__).parent / "models" / "live2d"
@@ -45,6 +47,10 @@ if vrm_dir.exists():
 
 # Serve built frontend in production
 frontend_dist = Path(__file__).parent / "frontend" / "dist"
+generated_avatar_dir = Path(__file__).parent / "data" / "avatar_assets" / "lilly"
+generated_avatar_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/generated/avatar", StaticFiles(directory=str(generated_avatar_dir)), name="generated-avatar")
+
 if frontend_dist.exists():
     app.mount("/assets", StaticFiles(directory=str(frontend_dist / "assets")), name="assets")
 

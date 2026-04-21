@@ -47,3 +47,7 @@ models/expression_mappings/*.json
 .env
 .env.local
 config.json
+
+# Runtime artifacts
+runtime-logs/
+tests/__pycache__/

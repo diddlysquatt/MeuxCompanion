@@ -18,6 +18,10 @@ class ConfigUpdate(BaseModel):
     tts: Optional[dict] = None
     active_character: Optional[str] = None
     onboarding_complete: Optional[bool] = None
+    experience: Optional[dict] = None
+    openclaw: Optional[dict] = None
+    supermemory: Optional[dict] = None
+    avatar: Optional[dict] = None
 
 
 class TestLLMRequest(BaseModel):
@@ -43,6 +47,16 @@ def update_config(body: ConfigUpdate):
             config[key] = value
     save_config(config)
     return {"ok": True}
+
+
+@router.get("/api/settings")
+def get_settings():
+    return mask_config(load_config())
+
+
+@router.post("/api/settings")
+def update_settings(body: ConfigUpdate):
+    return update_config(body)
 
 
 @router.get("/api/config/presets")

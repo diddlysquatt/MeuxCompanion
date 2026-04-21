@@ -23,7 +23,7 @@ export function useAudioAnalyser() {
 
     // Clean up previous source (but keep context + analyser)
     if (sourceRef.current) {
-      try { sourceRef.current.disconnect(); } catch {}
+      try { sourceRef.current.disconnect(); } catch { /* best-effort disconnect */ }
       sourceRef.current = null;
     }
 
@@ -107,7 +107,7 @@ export function useAudioAnalyser() {
 
   const disconnect = useCallback(() => {
     if (sourceRef.current) {
-      try { sourceRef.current.disconnect(); } catch {}
+      try { sourceRef.current.disconnect(); } catch { /* best-effort disconnect */ }
       sourceRef.current = null;
     }
     connectedElementRef.current = null;

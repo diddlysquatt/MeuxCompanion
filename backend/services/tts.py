@@ -176,12 +176,12 @@ ELEVENLABS_VOICES = {
 }
 
 OPENAI_TTS_VOICES = {
-    "alloy": "Alloy",
-    "echo": "Echo",
-    "fable": "Fable",
-    "onyx": "Onyx",
-    "nova": "Nova",
-    "shimmer": "Shimmer",
+    "alloy": "Alloy - balanced",
+    "echo": "Echo - crisp",
+    "fable": "Fable - expressive",
+    "onyx": "Onyx - deeper",
+    "nova": "Nova - warm",
+    "shimmer": "Shimmer - airy",
 }
 
 

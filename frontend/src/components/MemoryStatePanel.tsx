@@ -14,42 +14,22 @@ type MemoryResponse = {
   memories: MemoryRecord[];
 };
 
-const sectionCardClass =
-  "rounded-[1.75rem] border border-slate-200/70 bg-white px-5 py-5 shadow-[0_10px_30px_rgba(15,23,42,0.05)]";
-
-function meterTone(value: number): string {
-  if (value >= 0.7) return "from-emerald-400 to-teal-500";
-  if (value >= 0.35) return "from-amber-400 to-orange-500";
-  return "from-slate-300 to-slate-400";
-}
-
-function MoodOrb({ mood }: { mood: string }) {
-  const moodStyles: Record<string, string> = {
-    warm: "bg-gradient-to-br from-rose-200 via-orange-100 to-amber-100 text-rose-700 border-rose-200",
-    concerned: "bg-gradient-to-br from-blue-100 via-slate-100 to-indigo-100 text-blue-700 border-blue-200",
-    neutral: "bg-gradient-to-br from-slate-100 via-white to-slate-50 text-slate-600 border-slate-200",
-  };
-
-  return (
-    <div
-      className={`flex h-20 w-20 items-center justify-center rounded-[1.5rem] border text-center text-[11px] font-bold uppercase tracking-[0.24em] ${moodStyles[mood] || moodStyles.neutral}`}
-    >
-      {mood}
-    </div>
-  );
+function meterGradient(value: number) {
+  if (value >= 0.7) return "from-emerald-400 to-cyan-400";
+  if (value >= 0.35) return "from-amber-400 to-rose-400";
+  return "from-white/20 to-white/30";
 }
 
 function StateMeter({ label, value }: { label: string; value: number }) {
   const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
-
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-500">
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.22em] text-white/55">
         <span>{label}</span>
-        <span>{pct}%</span>
+        <span className="text-white/80 tabular-nums">{pct}%</span>
       </div>
-      <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
-        <div className={`h-full rounded-full bg-gradient-to-r ${meterTone(value)}`} style={{ width: `${pct}%` }} />
+      <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
+        <div className={`h-full rounded-full bg-gradient-to-r ${meterGradient(value)}`} style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
@@ -62,7 +42,7 @@ export function MemoryStatePanel({ characterId, characterName, onConversationCle
   const [results, setResults] = useState<MemoryRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [busyAction, setBusyAction] = useState<null | "memories" | "state" | "conversation">(null);
+  const [busyAction, setBusyAction] = useState<null | "memories" | "state" | "conversation" | "profile">(null);
 
   const refresh = useCallback(async () => {
     if (!characterId) return;
@@ -144,6 +124,29 @@ export function MemoryStatePanel({ characterId, characterName, onConversationCle
     }
   }, [characterId, onConversationCleared]);
 
+  const resetFullProfile = useCallback(async () => {
+    if (characterId !== "lilly") return;
+    setBusyAction("profile");
+    try {
+      await fetch("/api/memory/profile/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clear_supermemory: true,
+          clear_daily_notes: true,
+          clear_local_memories: true,
+          reset_local_state: true,
+          clear_conversation: true,
+        }),
+      });
+      await refresh();
+      onStateChanged?.();
+      await onConversationCleared?.();
+    } finally {
+      setBusyAction(null);
+    }
+  }, [characterId, onConversationCleared, onStateChanged, refresh]);
+
   const groupedMemoryLabel = useMemo(() => {
     const counts = memories.reduce<Record<string, number>>((acc, item) => {
       acc[item.type] = (acc[item.type] || 0) + 1;
@@ -157,162 +160,144 @@ export function MemoryStatePanel({ characterId, characterName, onConversationCle
   }, [memories]);
 
   if (!characterId) {
-    return (
-      <div className="p-6 text-sm text-slate-400">
-        Select a character to inspect memory and relational state.
-      </div>
-    );
+    return <div className="p-4 text-xs text-white/50">Select a character to inspect memory.</div>;
   }
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
-      <div className="mb-6 rounded-[2rem] border border-slate-200/70 bg-[radial-gradient(circle_at_top_left,_rgba(254,226,226,0.9),_rgba(255,255,255,1)_38%,_rgba(219,234,254,0.95)_100%)] px-5 py-5 shadow-[0_14px_40px_rgba(15,23,42,0.05)]">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.26em] text-slate-500">Companion Memory Core</div>
-            <h3 className="mt-2 text-2xl font-bold tracking-tight text-slate-800">{characterName}</h3>
-            <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-500">
-              Inspect what the backend remembers, how the relationship is evolving, and reset layers when you want a clean slate.
-            </p>
-          </div>
-          <button
-            onClick={refresh}
-            disabled={loading}
-            className="rounded-full border border-white/90 bg-white/90 px-4 py-2 text-[12px] font-semibold uppercase tracking-[0.22em] text-slate-600 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md"
-          >
-            {loading ? "Refreshing" : "Refresh"}
-          </button>
+    <div className="space-y-4 text-sm">
+      <div className="flex items-center justify-between">
+        <div>
+          <div className="section-label">Memory Core · {characterName}</div>
+          {groupedMemoryLabel && (
+            <div className="mt-1 text-[11px] text-white/50">{groupedMemoryLabel}</div>
+          )}
         </div>
-        {groupedMemoryLabel && (
-          <div className="mt-5 rounded-2xl border border-white/80 bg-white/80 px-4 py-3 text-xs font-medium text-slate-500 shadow-sm">
-            {groupedMemoryLabel}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={loading}
+          className="lilly-btn lilly-btn-ghost !px-3 !py-1.5 !text-[10px] !tracking-[0.18em]"
+        >
+          {loading ? "..." : "↻"}
+        </button>
       </div>
 
-      <div className="space-y-5">
-        <section className={sectionCardClass}>
-          <div className="mb-5 flex items-center justify-between">
-            <div>
-              <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-500">Relational State</div>
-              <h4 className="mt-2 text-lg font-bold text-slate-800">Persistent emotional baseline</h4>
-            </div>
-            <MoodOrb mood={state?.mood || "neutral"} />
-          </div>
+      <div className="lilly-card space-y-3">
+        <div className="section-label">Relational State</div>
+        <StateMeter label="Trust" value={state?.trust ?? 0} />
+        <StateMeter label="Affection" value={state?.affection ?? 0} />
+        <StateMeter label="Energy" value={state?.energy ?? 0.5} />
+        <div className="rounded-xl bg-white/[0.02] px-3 py-2.5 text-xs leading-relaxed text-white/70">
+          {state?.relationship_summary || "The relationship is still forming."}
+        </div>
+        <button
+          type="button"
+          onClick={resetState}
+          disabled={busyAction !== null}
+          className="lilly-btn w-full !text-amber-200 !border-amber-400/30 hover:!bg-amber-500/10 !text-[10px] !tracking-[0.18em]"
+        >
+          {busyAction === "state" ? "Resetting..." : "Reset State"}
+        </button>
+      </div>
 
-          <div className="space-y-4">
-            <StateMeter label="Trust" value={state?.trust ?? 0} />
-            <StateMeter label="Affection" value={state?.affection ?? 0} />
-            <StateMeter label="Energy" value={state?.energy ?? 0.7} />
-          </div>
-
-          <div className="mt-5 rounded-[1.5rem] bg-slate-50 px-4 py-4 text-sm leading-relaxed text-slate-600">
-            {state?.relationship_summary || "The relationship is still forming. Interactions will shape how the companion responds over time."}
-          </div>
-
+      <div className="lilly-card space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="section-label">Memory Search</div>
+          <span className="lilly-pill">{memories.length} entries</span>
+        </div>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && void handleSearch()}
+            placeholder="Preferences, facts, beats..."
+            className="lilly-input"
+          />
           <button
-            onClick={resetState}
-            disabled={busyAction !== null}
-            className="mt-5 w-full rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] font-semibold uppercase tracking-[0.18em] text-amber-700 transition-all hover:bg-amber-100 disabled:opacity-50"
+            type="button"
+            onClick={() => void handleSearch()}
+            disabled={searching}
+            className="lilly-btn lilly-btn-primary !px-4 !py-2"
           >
-            {busyAction === "state" ? "Resetting State..." : "Reset State"}
+            {searching ? "..." : "Find"}
           </button>
-        </section>
+        </div>
 
-        <section className={sectionCardClass}>
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-500">Memory Search</div>
-              <h4 className="mt-2 text-lg font-bold text-slate-800">Probe the local archive</h4>
-            </div>
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-              {memories.length} entries
-            </span>
-          </div>
-
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search for preferences, facts, or relationship beats..."
-              className="flex-1 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-[14px] text-slate-700 outline-none transition-all placeholder:text-slate-400 focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
-            />
-            <button
-              onClick={handleSearch}
-              disabled={searching}
-              className="rounded-2xl bg-slate-800 px-4 py-3 text-[12px] font-semibold uppercase tracking-[0.2em] text-white transition-all hover:-translate-y-0.5 hover:bg-slate-900"
-            >
-              {searching ? "Searching" : "Search"}
-            </button>
-          </div>
-
-          {results.length > 0 && (
-            <div className="mt-4 space-y-3">
-              {results.map((memory) => (
-                <div key={memory.id} className="rounded-[1.4rem] border border-blue-100 bg-blue-50/60 px-4 py-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-600">{memory.type}</span>
-                    <span className="text-[11px] font-medium text-blue-400">importance {Math.round(memory.importance * 100)}%</span>
-                  </div>
-                  <p className="mt-2 text-sm leading-relaxed text-slate-700">{memory.summary}</p>
+        {results.length > 0 && (
+          <div className="space-y-2">
+            {results.map((memory) => (
+              <div key={memory.id} className="rounded-xl border border-cyan-400/30 bg-cyan-400/[0.06] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-200">
+                  <span>{memory.type}</span>
+                  <span className="text-cyan-200/60">{Math.round(memory.importance * 100)}%</span>
                 </div>
-              ))}
-            </div>
-          )}
-
-          <div className="mt-5 space-y-3">
-            {memories.length === 0 ? (
-              <div className="rounded-[1.5rem] border border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-sm text-slate-400">
-                No long-term memories stored yet. Start chatting and the backend will begin writing semantic and episodic memories locally.
+                <p className="mt-1.5 text-xs leading-relaxed text-white/80">{memory.summary}</p>
               </div>
-            ) : (
-              memories.slice(0, 8).reverse().map((memory) => (
-                <div key={memory.id} className="rounded-[1.45rem] border border-slate-200/80 bg-white px-4 py-3 shadow-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-500">{memory.type}</span>
-                    <span className="text-[11px] text-slate-400">{new Date(memory.ts).toLocaleString()}</span>
-                  </div>
-                  <p className="mt-2 text-sm leading-relaxed text-slate-700">{memory.summary}</p>
-                  {memory.tags?.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {memory.tags.slice(0, 6).map((tag) => (
-                        <span key={`${memory.id}-${tag}`} className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+            ))}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          {memories.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-white/10 px-3 py-4 text-center text-xs text-white/45">
+              No long-term memories yet
+            </div>
+          ) : (
+            memories.slice(0, 6).reverse().map((memory) => (
+              <div key={memory.id} className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
+                  <span>{memory.type}</span>
+                  <span className="text-white/40">{new Date(memory.ts).toLocaleDateString()}</span>
                 </div>
-              ))
-            )}
-          </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-white/80">{memory.summary}</p>
+                {memory.tags?.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {memory.tags.slice(0, 5).map((tag) => (
+                      <span key={tag} className="rounded-full bg-white/5 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white/55">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
 
-          <button
-            onClick={clearMemories}
-            disabled={busyAction !== null}
-            className="mt-5 w-full rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-[13px] font-semibold uppercase tracking-[0.18em] text-rose-700 transition-all hover:bg-rose-100 disabled:opacity-50"
-          >
-            {busyAction === "memories" ? "Clearing Memories..." : "Clear Memories"}
-          </button>
-        </section>
+        <button
+          type="button"
+          onClick={clearMemories}
+          disabled={busyAction !== null}
+          className="lilly-btn w-full !border-rose-400/30 !text-rose-200 hover:!bg-rose-500/10 !text-[10px] !tracking-[0.18em]"
+        >
+          {busyAction === "memories" ? "Clearing..." : "Clear Memories"}
+        </button>
+      </div>
 
-        <section className={`${sectionCardClass} bg-[linear-gradient(135deg,rgba(248,250,252,1),rgba(255,247,237,0.82))]`}>
-          <div className="mb-4">
-            <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-500">Conversation Archive</div>
-            <h4 className="mt-2 text-lg font-bold text-slate-800">Session control</h4>
-            <p className="mt-2 text-sm leading-relaxed text-slate-500">
-              The backend now stores chat history per character. Clear it here if you want to restart the ongoing conversation without deleting long-term memories.
-            </p>
-          </div>
+      <div className="lilly-card space-y-3">
+        <div className="section-label">Conversation Archive</div>
+        <p className="text-xs leading-relaxed text-white/60">
+          Clear the active session without touching long-term memory, or do a full Fresh Start.
+        </p>
+        <button
+          type="button"
+          onClick={clearConversation}
+          disabled={busyAction !== null}
+          className="lilly-btn w-full !text-[10px] !tracking-[0.18em]"
+        >
+          {busyAction === "conversation" ? "Clearing..." : "Clear Conversation"}
+        </button>
+        {characterId === "lilly" && (
           <button
-            onClick={clearConversation}
+            type="button"
+            onClick={resetFullProfile}
             disabled={busyAction !== null}
-            className="w-full rounded-2xl bg-slate-900 px-4 py-3 text-[13px] font-semibold uppercase tracking-[0.18em] text-white transition-all hover:-translate-y-0.5 hover:bg-black disabled:opacity-50"
+            className="lilly-btn w-full !border-rose-400/40 !bg-rose-500/15 !text-rose-100 hover:!bg-rose-500/25 !text-[10px] !tracking-[0.18em]"
           >
-            {busyAction === "conversation" ? "Clearing Conversation..." : "Clear Conversation"}
+            {busyAction === "profile" ? "Resetting Lilly..." : "Fresh Start Lilly"}
           </button>
-        </section>
+        )}
       </div>
     </div>
   );
