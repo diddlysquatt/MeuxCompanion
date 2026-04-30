@@ -1,11 +1,24 @@
 import { useRef, useCallback, useEffect } from "react";
-import * as PIXI from "pixi.js";
-import { Live2DModel } from "pixi-live2d-display/cubism4";
 import type { ModelMapping } from "../types";
 import type { AudioLevels } from "./useAudioAnalyser";
 
-// Expose PIXI globally for pixi-live2d-display
-(window as any).PIXI = PIXI;
+type PixiModule = typeof import("pixi.js");
+type Live2DModule = typeof import("pixi-live2d-display/cubism4");
+type PixiApplication = InstanceType<PixiModule["Application"]>;
+
+let live2DRuntimePromise: Promise<{
+  PIXI: PixiModule;
+  Live2DModel: Live2DModule["Live2DModel"];
+}> | null = null;
+
+function loadLive2DRuntime() {
+  live2DRuntimePromise ??= import("pixi.js").then(async (PIXI) => {
+    (window as Window & { PIXI?: PixiModule }).PIXI = PIXI;
+    const { Live2DModel } = await import("pixi-live2d-display/cubism4");
+    return { PIXI, Live2DModel };
+  });
+  return live2DRuntimePromise;
+}
 
 const DEFAULT_PARAMS = {
   mouthOpen: "ParamMouthOpenY",
@@ -39,8 +52,9 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 export function useLive2D(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
-  const appRef = useRef<PIXI.Application | null>(null);
+  const appRef = useRef<PixiApplication | null>(null);
   const modelRef = useRef<any>(null);
+  const loadGenerationRef = useRef(0);
   const baseScaleRef = useRef(1);
   const mappingRef = useRef<ModelMapping | null>(null);
   const debugRef = useRef<DebugInfo>({
@@ -74,12 +88,65 @@ export function useLive2D(canvasRef: React.RefObject<HTMLCanvasElement | null>) 
     return mappingRef.current?.params || DEFAULT_PARAMS;
   }, []);
 
+  const disposeLive2D = useCallback(() => {
+    loadGenerationRef.current += 1;
+    lipSyncActiveRef.current = false;
+    mouseCleanupRef.current?.();
+    mouseCleanupRef.current = null;
+
+    const model = modelRef.current;
+    if (model) {
+      for (const handler of [
+        idleHandlerRef.current,
+        lipSyncHandlerRef.current,
+        speakingHandlerRef.current,
+        typingReactionRef.current,
+      ]) {
+        if (!handler) continue;
+        try {
+          model.internalModel.off("beforeModelUpdate", handler);
+        } catch {}
+      }
+
+      try {
+        model.destroy();
+      } catch {}
+      modelRef.current = null;
+    }
+
+    const app = appRef.current;
+    if (app) {
+      try {
+        app.stage.removeChildren();
+      } catch {}
+      try {
+        (app as { destroy: (...args: unknown[]) => void }).destroy(true, {
+          children: true,
+          texture: true,
+          baseTexture: true,
+        });
+      } catch {
+        try {
+          (app as { destroy: (...args: unknown[]) => void }).destroy(true);
+        } catch {}
+      }
+      appRef.current = null;
+    }
+
+    idleHandlerRef.current = null;
+    lipSyncHandlerRef.current = null;
+    speakingHandlerRef.current = null;
+    typingReactionRef.current = null;
+    debugRef.current.modelLoaded = false;
+    debugRef.current.lipSyncActive = false;
+    debugRef.current.mouthValue = 0;
+  }, []);
+
   useEffect(() => {
     return () => {
-      lipSyncActiveRef.current = false;
-      mouseCleanupRef.current?.();
+      disposeLive2D();
     };
-  }, []);
+  }, [disposeLive2D]);
 
   // ========================================
   // IDLE ANIMATION SYSTEM
@@ -274,6 +341,8 @@ export function useLive2D(canvasRef: React.RefObject<HTMLCanvasElement | null>) 
   const loadModel = useCallback(
     async (modelPath: string, mapping?: ModelMapping) => {
       if (!canvasRef.current) return;
+      const loadGeneration = loadGenerationRef.current + 1;
+      loadGenerationRef.current = loadGeneration;
 
       if (mapping) {
         mappingRef.current = mapping;
@@ -311,6 +380,8 @@ export function useLive2D(canvasRef: React.RefObject<HTMLCanvasElement | null>) 
       }
 
       let app = appRef.current;
+      const { PIXI, Live2DModel } = await loadLive2DRuntime();
+      if (loadGeneration !== loadGenerationRef.current || !canvasRef.current) return;
       if (!app) {
         app = new PIXI.Application({
           view: canvasRef.current,
@@ -331,6 +402,12 @@ export function useLive2D(canvasRef: React.RefObject<HTMLCanvasElement | null>) 
         const model = await Live2DModel.from(cacheBust, {
           motionPreload: "IDLE" as any,
         });
+        if (loadGeneration !== loadGenerationRef.current || appRef.current !== app || !canvasRef.current) {
+          try {
+            model.destroy();
+          } catch {}
+          return;
+        }
 
         modelRef.current = model;
 
@@ -410,7 +487,9 @@ export function useLive2D(canvasRef: React.RefObject<HTMLCanvasElement | null>) 
         // Start idle system
         startIdleAnimations(model);
       } catch (err) {
-        console.error("Failed to load Live2D model:", err);
+        if (loadGeneration === loadGenerationRef.current) {
+          console.error("Failed to load Live2D model:", err);
+        }
       }
     },
     [canvasRef, startIdleAnimations]

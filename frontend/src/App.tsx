@@ -7,11 +7,13 @@ import { useAudioQueue } from "./hooks/useAudioQueue";
 import { useVoice } from "./hooks/useVoice";
 import type {
   AvatarAsset,
+  AvatarOutfit,
   Character,
   CharacterState,
   LillySettings,
   ModelInfo,
   ShadowMemoryProfile,
+  WardrobeAction,
 } from "./types";
 
 type InputSource = "text" | "voice" | "system";
@@ -65,35 +67,233 @@ const STAGE_PRESET_VALUES: Record<
   },
 };
 
+function isUsableAsset(asset: AvatarAsset | null | undefined): asset is AvatarAsset {
+  return asset != null && asset.image_usable !== false;
+}
+
+function chooseDisplayAssetId(assets: AvatarAsset[], preferredId?: string | null): string | null {
+  if (preferredId) {
+    const preferredAsset = assets.find((asset) => asset.id === preferredId);
+    if (isUsableAsset(preferredAsset)) {
+      return preferredAsset.id;
+    }
+  }
+
+  const usableAssets = assets.filter(isUsableAsset);
+  const candidates = usableAssets.length ? usableAssets : assets;
+  if (!candidates.length) return null;
+
+  return (
+    candidates.find((asset) => asset.is_primary)?.id ??
+    candidates.find((asset) => asset.category === "canonical")?.id ??
+    candidates[0]?.id ??
+    null
+  );
+}
+
+function formatVisualLabel(value?: string | null): string {
+  return String(value || "")
+    .replace(/[_-]+/g, " ")
+    .trim();
+}
+
+function computeTextReplyPulseMs(text: string): number {
+  const normalized = String(text || "").trim();
+  if (!normalized) return 900;
+
+  const words = normalized.split(/\s+/).filter(Boolean).length;
+  const sentenceCount = Math.max(1, normalized.split(/[.!?]+/).filter((part) => part.trim()).length);
+  const emphasisBoost =
+    (normalized.includes("...") ? 120 : 0) +
+    ((normalized.match(/[!?]/g) || []).length * 45);
+
+  return Math.max(
+    650,
+    Math.min(
+      2200,
+      420 + words * 55 + sentenceCount * 140 + emphasisBoost,
+    ),
+  );
+}
+
+function computeExtendedTextReplyPulseDeadline(
+  currentDeadlineMs: number,
+  text: string,
+  nowMs: number = Date.now(),
+): number {
+  const duration = computeTextReplyPulseMs(text);
+  if (currentDeadlineMs <= nowMs) {
+    return nowMs + duration;
+  }
+  return Math.max(currentDeadlineMs, nowMs + 160) + Math.round(duration * 0.72);
+}
+
+function readStoredNsfwPreference(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem("lilly.nsfw");
+}
+
+function resolveLive2DExpression(model: ModelInfo | null, expression: string | null | undefined): string {
+  const normalized = String(expression || "").trim();
+  if (!normalized) return "neutral";
+  if (model?.type !== "live2d") return normalized;
+  return model.expression_mapping?.[normalized] || normalized;
+}
+
+function buildFallbackCharacterState(
+  prev: CharacterState | null,
+  visualPatch: Partial<NonNullable<CharacterState["visual_state"]>>,
+): CharacterState {
+  return {
+    trust: prev?.trust ?? 0,
+    affection: prev?.affection ?? 0,
+    mood: prev?.mood ?? "neutral",
+    energy: prev?.energy ?? 0.7,
+    relationship_summary: prev?.relationship_summary ?? "",
+    updated_at: prev?.updated_at ?? null,
+    visual_state: {
+      asset_id: prev?.visual_state?.asset_id ?? null,
+      outfit_id: prev?.visual_state?.outfit_id ?? null,
+      outfit_name: prev?.visual_state?.outfit_name ?? "",
+      category: prev?.visual_state?.category ?? null,
+      expression: prev?.visual_state?.expression ?? null,
+      source: prev?.visual_state?.source ?? "",
+      updated_at: new Date().toISOString(),
+      ...visualPatch,
+    },
+  };
+}
+
 function App() {
   const [characters, setCharacters] = useState<Character[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedCharId, setSelectedCharId] = useState("");
   const [currentExpression, setCurrentExpression] = useState("neutral");
+  const [currentModelExpression, setCurrentModelExpression] = useState("neutral");
+  const [resolvedPortraitExpression, setResolvedPortraitExpression] = useState<string | null>(null);
+  const [stageExpressionPreview, setStageExpressionPreview] = useState<string | null>(null);
+  const [stageTalkingPreview, setStageTalkingPreview] = useState(false);
+  const [textReplyTalking, setTextReplyTalking] = useState(false);
   const [userTyping, setUserTyping] = useState(false);
   const [characterState, setCharacterState] = useState<CharacterState | null>(null);
   const [settings, setSettings] = useState<LillySettings | null>(null);
   const [memoryProfile, setMemoryProfile] = useState<ShadowMemoryProfile | null>(null);
   const [avatarAssets, setAvatarAssets] = useState<AvatarAsset[]>([]);
+  const [avatarOutfits, setAvatarOutfits] = useState<AvatarOutfit[]>([]);
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [generatingAsset, setGeneratingAsset] = useState(false);
   const [editingAsset, setEditingAsset] = useState(false);
   const [statusNotice, setStatusNotice] = useState<{ kind: "success" | "error" | "info"; message: string } | null>(null);
+  const [visualNotice, setVisualNotice] = useState<string | null>(null);
   const [rightColumnOpen, setRightColumnOpen] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
     return window.innerWidth >= 1280;
   });
   const [reactionByMessage, setReactionByMessage] = useState<Record<number, string>>({});
+  // NSFW toggle is shared with backend prompt and image-generation config.
+  // Do not overwrite backend settings until local state is initialized.
+  const [nsfwOn, setNsfwOn] = useState<boolean>(() => readStoredNsfwPreference() === "1");
+  const [nsfwConfigReady, setNsfwConfigReady] = useState<boolean>(() => readStoredNsfwPreference() !== null);
+  useEffect(() => {
+    document.documentElement.classList.toggle("nsfw-on", nsfwOn);
+    if (!nsfwConfigReady) return;
+    try {
+      window.localStorage.setItem("lilly.nsfw", nsfwOn ? "1" : "0");
+    } catch { /* ignore quota / private mode */ }
+    // Best-effort sync to backend so system prompts can react. If the server
+    // doesn't know about this field yet it just ignores it harmlessly.
+    void fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ experience: { nsfw_on: nsfwOn } }),
+    }).catch(() => { /* offline / not yet implemented is fine */ });
+  }, [nsfwConfigReady, nsfwOn]);
 
-  const { messages, totalMessageCount, loading, streamingText, sendMessage, loadHistory, clearMessages, setOnSentence, setOnAudio } =
+  useEffect(() => {
+    if (!settings || nsfwConfigReady) return;
+    setNsfwOn(Boolean(settings.experience?.nsfw_on));
+    setNsfwConfigReady(true);
+  }, [nsfwConfigReady, settings]);
+
+  useEffect(() => {
+    if (!visualNotice) return;
+    const timeout = window.setTimeout(() => setVisualNotice(null), 3600);
+    return () => window.clearTimeout(timeout);
+  }, [visualNotice]);
+
+  const { messages, totalMessageCount, loading, streamingText, sendMessage, retryLast, loadHistory, clearMessages, setOnSentence, setOnAudio, setOnAudioUnavailable, setOnWardrobeAction, abortActiveResponse } =
     useChat();
   const { listening, supported: voiceSupported, startListening, stopListening } = useVoice();
-  const { speaking, addSentence, addAudio, clearQueue, getAudioLevels, setOnExpressionChange } = useAudioQueue();
+  const { speaking, pendingSpeech, addSentence, addAudio, markAudioUnavailable, clearQueue, getAudioLevels, getPendingSpeechLevel, setOnExpressionChange, setNeutralExpression } = useAudioQueue();
 
   const idleTimerRef = useRef<number | null>(null);
   const hasGreetedRef = useRef<Set<string>>(new Set());
+  const loadedCharacterScopeRef = useRef<string | null>(null);
   const currentTurnVoiceEnabledRef = useRef(false);
   const hiddenTurnInFlightRef = useRef(false);
+  const userTurnInFlightRef = useRef(false);
+  const wasUserTypingRef = useRef(false);
+  const stageExpressionPreviewRef = useRef<string | null>(null);
+  const textReplyTalkingTimeoutRef = useRef<number | null>(null);
+  const textReplyTalkingDeadlineRef = useRef<number>(0);
+  const applyStagePreviewState = useCallback((expression: string | null, options?: { talkVariant?: boolean }) => {
+    stageExpressionPreviewRef.current = expression;
+    setStageExpressionPreview(expression);
+    setStageTalkingPreview(Boolean(expression && options?.talkVariant));
+  }, []);
+
+  const clearTextReplyTalking = useCallback(() => {
+    if (textReplyTalkingTimeoutRef.current) {
+      clearTimeout(textReplyTalkingTimeoutRef.current);
+      textReplyTalkingTimeoutRef.current = null;
+    }
+    textReplyTalkingDeadlineRef.current = 0;
+    setTextReplyTalking(false);
+  }, []);
+
+  const scheduleTextReplyTalking = useCallback((text: string) => {
+    const now = Date.now();
+    const nextDeadline = computeExtendedTextReplyPulseDeadline(
+      textReplyTalkingDeadlineRef.current,
+      text,
+      now,
+    );
+    textReplyTalkingDeadlineRef.current = nextDeadline;
+    setTextReplyTalking(true);
+    if (textReplyTalkingTimeoutRef.current) {
+      clearTimeout(textReplyTalkingTimeoutRef.current);
+    }
+    textReplyTalkingTimeoutRef.current = window.setTimeout(() => {
+      const remaining = textReplyTalkingDeadlineRef.current - Date.now();
+      if (remaining > 40) {
+        textReplyTalkingTimeoutRef.current = window.setTimeout(() => {
+          textReplyTalkingTimeoutRef.current = null;
+          textReplyTalkingDeadlineRef.current = 0;
+          setTextReplyTalking(false);
+        }, remaining);
+        return;
+      }
+      textReplyTalkingTimeoutRef.current = null;
+      textReplyTalkingDeadlineRef.current = 0;
+      setTextReplyTalking(false);
+    }, Math.max(80, nextDeadline - now));
+  }, []);
+
+  const selectedChar = useMemo(
+    () => characters.find((c) => c.id === selectedCharId),
+    [characters, selectedCharId]
+  );
+
+  const selectedModel = useMemo(() => {
+    if (!selectedChar?.live2d_model) return null;
+    return models.find((m) => m.id === selectedChar.live2d_model) ?? null;
+  }, [selectedChar, models]);
+
+  const vrmModel = useMemo(() => models.find((m) => m.type === "vrm") ?? null, [models]);
+  const resolveSelectedLive2DExpression = useCallback(
+    (expression: string | null | undefined) => resolveLive2DExpression(selectedModel, expression),
+    [selectedModel]
+  );
 
   const showStatus = useCallback((kind: "success" | "error" | "info", message: string) => {
     setStatusNotice({ kind, message });
@@ -104,6 +304,14 @@ function App() {
     const timer = window.setTimeout(() => setStatusNotice(null), 4200);
     return () => clearTimeout(timer);
   }, [statusNotice]);
+
+  useEffect(() => {
+    return () => {
+      if (textReplyTalkingTimeoutRef.current) {
+        clearTimeout(textReplyTalkingTimeoutRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onResize = () => {
@@ -163,71 +371,153 @@ function App() {
     }
   }, []);
 
+  const persistVisualState = useCallback(
+    async (visualPatch: Partial<NonNullable<CharacterState["visual_state"]>>) => {
+      if (!selectedCharId) return;
+      const payload = { visual_state: visualPatch };
+      try {
+        const response = await fetch(`/api/state/${encodeURIComponent(selectedCharId)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+          throw new Error("Visual state save failed");
+        }
+        const data = await response.json();
+        if (data?.state) {
+          setCharacterState(data.state);
+          return;
+        }
+      } catch (error) {
+        console.error("Visual state save error:", error);
+      }
+      setCharacterState((prev) => buildFallbackCharacterState(prev, visualPatch));
+    },
+    [selectedCharId]
+  );
+
+  const baseVisualExpression = characterState?.visual_state?.expression ?? stageExpressionPreviewRef.current ?? "neutral";
+  const baseModelExpression = resolveSelectedLive2DExpression(baseVisualExpression);
+
   useEffect(() => {
-    setOnExpressionChange((expr: string) => setCurrentExpression(expr));
-  }, [setOnExpressionChange]);
+    setNeutralExpression(baseVisualExpression, baseModelExpression);
+  }, [baseModelExpression, baseVisualExpression, setNeutralExpression]);
+
+  useEffect(() => {
+    const persistedExpression = characterState?.visual_state?.expression ?? "neutral";
+    if (stageExpressionPreviewRef.current || speaking) return;
+    setCurrentExpression((prev) => (prev === persistedExpression ? prev : persistedExpression));
+    setCurrentModelExpression((prev) => {
+      const nextModelExpression = resolveSelectedLive2DExpression(persistedExpression);
+      return prev === nextModelExpression ? prev : nextModelExpression;
+    });
+  }, [characterState?.visual_state?.expression, resolveSelectedLive2DExpression, speaking]);
+
+  useEffect(() => {
+    setOnExpressionChange((expr: string, modelExpr?: string) => {
+      setCurrentExpression(expr);
+      setCurrentModelExpression(modelExpr || resolveSelectedLive2DExpression(expr));
+      const activePreview = stageExpressionPreviewRef.current;
+      const shouldKeepPreview =
+        Boolean(activePreview) &&
+        (!expr || expr === "neutral" || expr === activePreview);
+      if (!shouldKeepPreview) {
+        applyStagePreviewState(null);
+      }
+    });
+  }, [applyStagePreviewState, resolveSelectedLive2DExpression, setOnExpressionChange]);
 
   useEffect(() => {
     setOnSentence((task) => {
-      if (!currentTurnVoiceEnabledRef.current) return;
+      setCurrentExpression(task.expression || baseVisualExpression);
+      setCurrentModelExpression(
+        task.modelExpression ||
+          resolveSelectedLive2DExpression(task.expression || baseVisualExpression || baseModelExpression)
+      );
+      const activePreview = stageExpressionPreviewRef.current;
+      if (activePreview && task.expression && task.expression !== activePreview) {
+        applyStagePreviewState(null);
+      }
+      if (!currentTurnVoiceEnabledRef.current) {
+        scheduleTextReplyTalking(task.text);
+        return;
+      }
       addSentence(task);
     });
     setOnAudio((index, audio) => {
       if (!currentTurnVoiceEnabledRef.current) return;
       addAudio(index, audio);
     });
-  }, [setOnSentence, setOnAudio, addSentence, addAudio]);
+    setOnAudioUnavailable((task) => {
+      if (!currentTurnVoiceEnabledRef.current) return;
+      markAudioUnavailable(task.index);
+      if (task.text) {
+        scheduleTextReplyTalking(task.text);
+      }
+    });
+  }, [addAudio, addSentence, applyStagePreviewState, baseModelExpression, baseVisualExpression, markAudioUnavailable, resolveSelectedLive2DExpression, scheduleTextReplyTalking, setOnAudio, setOnAudioUnavailable, setOnSentence]);
 
-  const refreshDesktopData = useCallback(async () => {
+  const refreshDesktopData = useCallback(async (characterIdOverride?: string) => {
     try {
-      const [charactersRes, modelsRes, settingsRes, memoryRes, avatarRes] = await Promise.all([
+      const [charactersRes, modelsRes, settingsRes] = await Promise.all([
         fetch("/api/characters"),
         fetch("/api/models"),
         fetch("/api/settings"),
-        fetch("/api/memory/profile"),
-        fetch("/api/avatar/assets"),
       ]);
       const nextCharacters = await charactersRes.json();
       const nextModels = await modelsRes.json();
       const nextSettings = await settingsRes.json();
+      const lillyCharacter = nextCharacters.find((character: Character) => character.id === "lilly");
+      const nextSelectedCharId =
+        characterIdOverride ||
+        selectedCharId ||
+        nextSettings.active_character ||
+        lillyCharacter?.id ||
+        nextCharacters[0]?.id ||
+        "";
+      const scopedQuery = nextSelectedCharId
+        ? `?character_id=${encodeURIComponent(nextSelectedCharId)}`
+        : "";
+      const [memoryRes, avatarRes, outfitRes, stateRes] = await Promise.all([
+        fetch(`/api/memory/profile${scopedQuery}`),
+        fetch(`/api/avatar/assets${scopedQuery}`),
+        fetch(`/api/avatar/outfits${scopedQuery}`),
+        nextSelectedCharId
+          ? fetch(`/api/state/${encodeURIComponent(nextSelectedCharId)}`)
+          : Promise.resolve(null),
+      ]);
       const nextMemory = await memoryRes.json();
       const nextAvatar = await avatarRes.json();
+      const nextOutfits = await outfitRes.json();
+      const nextState = stateRes && "ok" in stateRes && stateRes.ok ? await stateRes.json() : null;
+      const visualState = nextState?.state?.visual_state;
 
       setCharacters(nextCharacters);
       setModels(nextModels);
       setSettings(nextSettings);
       setMemoryProfile(nextMemory);
-      setAvatarAssets(nextAvatar.assets || []);
-
-      const lillyCharacter = nextCharacters.find((character: Character) => character.id === "lilly");
-      const nextSelectedCharId = lillyCharacter?.id || nextCharacters[0]?.id || "";
-      setSelectedCharId((prev) => prev || nextSelectedCharId);
+      setCharacterState(nextState?.state ?? null);
+      const nextAssets = nextAvatar.assets || [];
+      setAvatarAssets(nextAssets);
+      setAvatarOutfits(nextOutfits.outfits || []);
+      setSelectedCharId(nextSelectedCharId);
 
       setActiveAssetId((prev) => {
-        if (prev && (nextAvatar.assets || []).some((asset: AvatarAsset) => asset.id === prev)) return prev;
-        return nextAvatar.assets?.[0]?.id ?? null;
+        return chooseDisplayAssetId(nextAssets, visualState?.asset_id ?? prev);
       });
+      setCurrentExpression(visualState?.expression ?? "neutral");
+      setCurrentModelExpression(resolveSelectedLive2DExpression(visualState?.expression ?? "neutral"));
+      applyStagePreviewState(null);
     } catch (error) {
       console.error("Desktop refresh error:", error);
       showStatus("error", "Lilly desktop data could not refresh cleanly.");
     }
-  }, [showStatus]);
+  }, [applyStagePreviewState, resolveSelectedLive2DExpression, selectedCharId, showStatus]);
 
   useEffect(() => {
     void refreshDesktopData();
   }, [refreshDesktopData]);
-
-  const selectedChar = useMemo(
-    () => characters.find((c) => c.id === selectedCharId),
-    [characters, selectedCharId]
-  );
-
-  const selectedModel = useMemo(() => {
-    if (!selectedChar?.live2d_model) return null;
-    return models.find((m) => m.id === selectedChar.live2d_model) ?? null;
-  }, [selectedChar, models]);
-
-  const vrmModel = useMemo(() => models.find((m) => m.type === "vrm") ?? null, [models]);
 
   const resetIdleTimer = useCallback(() => {
     if (idleTimerRef.current) {
@@ -256,7 +546,7 @@ function App() {
       resetIdleTimer();
       clearQueue();
       try {
-        await sendMessage(selectedCharId, text, { visibleUserMessage: false });
+        await sendMessage(selectedCharId, text, { visibleUserMessage: false, wantsVoice: false });
         await refreshCharacterState(selectedCharId);
       } finally {
         hiddenTurnInFlightRef.current = false;
@@ -305,27 +595,108 @@ function App() {
 
   const handleSend = useCallback(
     async (text: string, options: { inputSource?: InputSource; visibleUserMessage?: boolean } = {}) => {
-      if (!selectedCharId) return;
-      currentTurnVoiceEnabledRef.current = shouldEnableVoiceForInput(options.inputSource ?? "text");
-      resetIdleTimer();
-      clearQueue();
+      if (!selectedCharId || loading || hiddenTurnInFlightRef.current || userTurnInFlightRef.current) return;
+      userTurnInFlightRef.current = true;
+      try {
+        currentTurnVoiceEnabledRef.current = shouldEnableVoiceForInput(options.inputSource ?? "text");
+        resetIdleTimer();
+        clearTextReplyTalking();
+        clearQueue();
+        applyStagePreviewState(null);
 
-      await sendMessage(selectedCharId, text, {
-        visibleUserMessage: options.visibleUserMessage,
-      });
-      await refreshCharacterState(selectedCharId);
-      startIdleTimer();
+        await sendMessage(selectedCharId, text, {
+          visibleUserMessage: options.visibleUserMessage,
+          wantsVoice: currentTurnVoiceEnabledRef.current,
+        });
+        await refreshCharacterState(selectedCharId);
+      } finally {
+        userTurnInFlightRef.current = false;
+        startIdleTimer();
+      }
     },
-    [selectedCharId, sendMessage, resetIdleTimer, startIdleTimer, clearQueue, refreshCharacterState, shouldEnableVoiceForInput]
+    [applyStagePreviewState, clearQueue, clearTextReplyTalking, loading, refreshCharacterState, resetIdleTimer, selectedCharId, sendMessage, shouldEnableVoiceForInput, startIdleTimer]
   );
 
+  const handleRetry = useCallback(async () => {
+    if (!selectedCharId || loading || userTurnInFlightRef.current) return;
+    userTurnInFlightRef.current = true;
+    try {
+      const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+      currentTurnVoiceEnabledRef.current = Boolean(lastAssistant?.wantsVoice);
+      resetIdleTimer();
+      clearTextReplyTalking();
+      clearQueue();
+      applyStagePreviewState(null);
+      await retryLast(selectedCharId);
+      await refreshCharacterState(selectedCharId);
+    } finally {
+      userTurnInFlightRef.current = false;
+      startIdleTimer();
+    }
+  }, [
+    applyStagePreviewState,
+    clearQueue,
+    clearTextReplyTalking,
+    loading,
+    messages,
+    refreshCharacterState,
+    resetIdleTimer,
+    retryLast,
+    selectedCharId,
+    startIdleTimer,
+  ]);
+
   useEffect(() => {
-    if (!selectedCharId) return;
+    if (!selectedCharId) {
+      loadedCharacterScopeRef.current = null;
+      return;
+    }
+    if (loadedCharacterScopeRef.current === selectedCharId) return;
+    loadedCharacterScopeRef.current = selectedCharId;
+
     clearMessages();
+    applyStagePreviewState(null);
     void loadHistory(selectedCharId);
     void refreshCharacterState(selectedCharId);
+    void (async () => {
+      try {
+        const [memoryRes, avatarRes, outfitRes, stateRes] = await Promise.all([
+          fetch(`/api/memory/profile?character_id=${encodeURIComponent(selectedCharId)}`),
+          fetch(`/api/avatar/assets?character_id=${encodeURIComponent(selectedCharId)}`),
+          fetch(`/api/avatar/outfits?character_id=${encodeURIComponent(selectedCharId)}`),
+          fetch(`/api/state/${encodeURIComponent(selectedCharId)}`),
+        ]);
+        if (memoryRes.ok) {
+          const nextMemory = await memoryRes.json();
+          setMemoryProfile(nextMemory);
+        }
+        const nextState = stateRes.ok ? await stateRes.json() : null;
+        if (nextState?.state) {
+          setCharacterState(nextState.state);
+        }
+        if (avatarRes.ok) {
+          const nextAvatar = await avatarRes.json();
+          const assets = nextAvatar.assets || [];
+          setAvatarAssets(assets);
+          setActiveAssetId((prev) => {
+            return chooseDisplayAssetId(assets, nextState?.state?.visual_state?.asset_id ?? prev);
+          });
+          setCurrentExpression(nextState?.state?.visual_state?.expression ?? "neutral");
+          setCurrentModelExpression(
+            resolveSelectedLive2DExpression(nextState?.state?.visual_state?.expression ?? "neutral")
+          );
+          applyStagePreviewState(null);
+        }
+        if (outfitRes.ok) {
+          const nextOutfits = await outfitRes.json();
+          setAvatarOutfits(nextOutfits.outfits || []);
+        }
+      } catch (error) {
+        console.error("Scoped desktop refresh error:", error);
+      }
+    })();
     startIdleTimer();
-  }, [selectedCharId, loadHistory, clearMessages, refreshCharacterState, startIdleTimer]);
+  }, [applyStagePreviewState, clearMessages, loadHistory, refreshCharacterState, resolveSelectedLive2DExpression, selectedCharId, startIdleTimer]);
 
   useEffect(() => {
     if (!selectedCharId || hasGreetedRef.current.has(selectedCharId) || messages.length > 0) return;
@@ -342,6 +713,7 @@ function App() {
 
   const handleTypingChange = useCallback(
     (isTyping: boolean) => {
+      wasUserTypingRef.current = isTyping;
       setUserTyping(isTyping);
       if (isTyping) resetIdleTimer();
       else startIdleTimer();
@@ -367,26 +739,203 @@ function App() {
   const handleFreshStart = useCallback(async () => {
     if (!selectedCharId) return;
     resetIdleTimer();
+    clearTextReplyTalking();
     clearQueue();
     hiddenTurnInFlightRef.current = false;
+    userTurnInFlightRef.current = false;
     await fetch("/api/memory/profile/reset", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clear_supermemory: true, clear_daily_notes: true }),
+      body: JSON.stringify({ character_id: selectedCharId, clear_supermemory: true, clear_daily_notes: true }),
     });
     await clearMessages(selectedCharId);
     await refreshCharacterState(selectedCharId);
-    await refreshDesktopData();
+    setCurrentExpression("neutral");
+    setCurrentModelExpression(resolveSelectedLive2DExpression("neutral"));
+    applyStagePreviewState(null);
+    await refreshDesktopData(selectedCharId);
     startIdleTimer();
     showStatus("success", "Lilly was reset to a clean starting point.");
-  }, [selectedCharId, resetIdleTimer, clearQueue, clearMessages, refreshCharacterState, refreshDesktopData, startIdleTimer, showStatus]);
+  }, [applyStagePreviewState, clearMessages, clearQueue, clearTextReplyTalking, refreshCharacterState, refreshDesktopData, resetIdleTimer, resolveSelectedLive2DExpression, selectedCharId, showStatus, startIdleTimer]);
+
+  const handleClearConversation = useCallback(async () => {
+    if (!selectedCharId) return;
+    resetIdleTimer();
+    clearTextReplyTalking();
+    clearQueue();
+    hiddenTurnInFlightRef.current = false;
+    userTurnInFlightRef.current = false;
+    await clearMessages(selectedCharId);
+    await refreshCharacterState(selectedCharId);
+    setReactionByMessage({});
+    startIdleTimer();
+  }, [
+    selectedCharId,
+    resetIdleTimer,
+    clearQueue,
+    clearTextReplyTalking,
+    clearMessages,
+    refreshCharacterState,
+    startIdleTimer,
+  ]);
 
   const charName = selectedChar?.name || "Companion";
   const stateMoodLabel = characterState?.mood ? characterState.mood : "neutral";
 
   const activeAsset = useMemo(
-    () => avatarAssets.find((asset) => asset.id === activeAssetId) ?? avatarAssets[0] ?? null,
+    () => {
+      const preferred = avatarAssets.find((asset) => asset.id === activeAssetId) ?? null;
+      if (isUsableAsset(preferred)) return preferred;
+      const fallbackId = chooseDisplayAssetId(avatarAssets, null);
+      return avatarAssets.find((asset) => asset.id === fallbackId) ?? preferred ?? avatarAssets[0] ?? null;
+    },
     [avatarAssets, activeAssetId]
+  );
+  const currentVisualSummary = useMemo(() => {
+    const persistedVisual = characterState?.visual_state;
+    const activeOutfit =
+      avatarOutfits.find((outfit) => {
+        const previewAssetId =
+          outfit.preview_asset_id ??
+          outfit.slots.fullbody ??
+          outfit.slots.top ??
+          outfit.slots.bottom ??
+          outfit.slots.extras ??
+          outfit.slots.shoes;
+        return previewAssetId === activeAssetId;
+      }) ?? null;
+    const lookBits: string[] = [];
+    if (persistedVisual?.outfit_name?.trim()) {
+      lookBits.push(persistedVisual.outfit_name.trim());
+    } else if (activeOutfit?.name) {
+      lookBits.push(activeOutfit.name);
+    } else if (persistedVisual?.category) {
+      lookBits.push(formatVisualLabel(persistedVisual.category));
+    } else if (activeAsset?.category) {
+      lookBits.push(activeAsset.category);
+    }
+    if (stageExpressionPreview) {
+      lookBits.push(formatVisualLabel(stageExpressionPreview));
+    } else if (resolvedPortraitExpression && resolvedPortraitExpression !== "neutral") {
+      lookBits.push(formatVisualLabel(resolvedPortraitExpression));
+    } else if (currentExpression && currentExpression !== "neutral") {
+      lookBits.push(formatVisualLabel(currentExpression));
+    } else if (persistedVisual?.expression && persistedVisual.expression !== "neutral") {
+      lookBits.push(formatVisualLabel(persistedVisual.expression));
+    }
+    const dedupedLookBits = lookBits.filter((bit, index) => {
+      const normalized = bit.trim().toLowerCase();
+      if (!normalized) return false;
+      return lookBits.findIndex((candidate) => candidate.trim().toLowerCase() === normalized) === index;
+    });
+    if (dedupedLookBits.length === 0) {
+      return "signature look";
+    }
+    return dedupedLookBits.join(" · ");
+  }, [
+    activeAsset?.category,
+    activeAssetId,
+    avatarOutfits,
+    characterState?.visual_state,
+    currentExpression,
+    resolvedPortraitExpression,
+    stageExpressionPreview,
+  ]);
+
+  const applyWardrobeAction = useCallback(
+    (action: WardrobeAction) => {
+      if (!action) return;
+      let lookApplied = false;
+      let nextAssetId: string | null = null;
+      if (
+        action.expression_base_asset_id &&
+        avatarAssets.some((asset) => asset.id === action.expression_base_asset_id && asset.image_usable !== false)
+      ) {
+        setActiveAssetId(action.expression_base_asset_id);
+        nextAssetId = action.expression_base_asset_id;
+        lookApplied = true;
+      }
+      if (
+        !lookApplied &&
+        action.preview_asset_id &&
+        avatarAssets.some((asset) => asset.id === action.preview_asset_id && asset.image_usable !== false)
+      ) {
+        setActiveAssetId(action.preview_asset_id);
+        nextAssetId = action.preview_asset_id;
+        lookApplied = true;
+      } else if (action.outfit_id) {
+        const outfit = avatarOutfits.find((item) => item.id === action.outfit_id);
+        const previewAssetCandidates = [
+          outfit?.expression_base_asset_id,
+          outfit?.preview_asset_id,
+          outfit?.slots.fullbody,
+          outfit?.slots.top,
+          outfit?.slots.bottom,
+          outfit?.slots.extras,
+          outfit?.slots.shoes,
+        ].filter(Boolean) as string[];
+        const previewAssetId =
+          previewAssetCandidates.find((assetId) =>
+            avatarAssets.some((asset) => asset.id === assetId && asset.image_usable !== false)
+          ) ?? null;
+        if (previewAssetId) {
+          setActiveAssetId(previewAssetId);
+          nextAssetId = previewAssetId;
+          lookApplied = true;
+        }
+      } else if (action.category) {
+        const matchingAssets = avatarAssets.filter(
+          (asset) =>
+            asset.category === action.category &&
+            !asset.expression_variant_of &&
+            asset.image_usable !== false
+        );
+        const previewAsset =
+          matchingAssets.find((asset) => asset.is_primary) ??
+          matchingAssets[0];
+        if (previewAsset) {
+          setActiveAssetId(previewAsset.id);
+          nextAssetId = previewAsset.id;
+          lookApplied = true;
+        }
+      }
+
+      if (lookApplied || action.expression_key) {
+        applyStagePreviewState(null);
+      }
+
+      if (action.expression_key) {
+        setCurrentExpression(action.expression_key);
+        setCurrentModelExpression(resolveSelectedLive2DExpression(action.expression_key));
+      }
+
+      if (lookApplied || action.expression_key) {
+        void persistVisualState({
+          asset_id: nextAssetId ?? characterState?.visual_state?.asset_id ?? null,
+          outfit_id: action.outfit_id ?? null,
+          outfit_name: action.outfit_name ?? "",
+          category:
+            action.category ??
+            avatarAssets.find((asset) => asset.id === nextAssetId)?.category ??
+            characterState?.visual_state?.category ??
+            null,
+          expression: action.expression_key ?? characterState?.visual_state?.expression ?? null,
+          source: action.source ?? "chat_request",
+        });
+      }
+
+      if (lookApplied || action.expression_key) {
+        const summaryBits = [];
+        if (action.outfit_name) summaryBits.push(action.outfit_name);
+        else if (action.category) summaryBits.push(`${action.category} look`);
+        if (action.expression_key) summaryBits.push(`${action.expression_key.replace(/_/g, " ")} expression`);
+        if (summaryBits.length > 0) {
+          showStatus("info", `Applied ${summaryBits.join(" · ")}.`);
+          setVisualNotice(`Look applied: ${summaryBits.join(" · ")}.`);
+        }
+      }
+    },
+    [applyStagePreviewState, avatarAssets, avatarOutfits, characterState?.visual_state?.asset_id, characterState?.visual_state?.category, characterState?.visual_state?.expression, persistVisualState, resolveSelectedLive2DExpression, showStatus]
   );
 
   const saveExperience = useCallback(async (patch: Partial<LillySettings["experience"]>) => {
@@ -406,22 +955,88 @@ function App() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tts: patch }),
     });
-    setSettings((prev) => (prev ? { ...prev, tts: { ...prev.tts, ...patch } } : prev));
+    const refreshed = await fetch("/api/settings");
+    if (refreshed.ok) {
+      setSettings((await refreshed.json()) as LillySettings);
+    }
   }, []);
 
+  const saveAvatarSettings = useCallback(async (patch: Partial<LillySettings["avatar"]>) => {
+    const response = await fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ avatar: patch }),
+    });
+    if (!response.ok) {
+      throw new Error("Avatar settings save failed");
+    }
+    const refreshed = await fetch("/api/settings");
+    if (refreshed.ok) {
+      setSettings((await refreshed.json()) as LillySettings);
+    }
+  }, []);
+
+  const switchTtsProvider = useCallback(async (provider: string) => {
+    await fetch("/api/config/switch-tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider }),
+    });
+    const refreshed = await fetch("/api/settings");
+    if (refreshed.ok) {
+      setSettings((await refreshed.json()) as LillySettings);
+    }
+  }, []);
+
+  const saveOpenClawSettings = useCallback(async (patch: Partial<LillySettings["openclaw"]>) => {
+    await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ openclaw: patch }),
+    });
+    setSettings((prev) => (prev ? { ...prev, openclaw: { ...prev.openclaw, ...patch } } : prev));
+  }, []);
+
+  const handleCharacterSwitch = useCallback(
+    async (characterId: string) => {
+      if (!characterId || characterId === selectedCharId) return;
+      abortActiveResponse({ keepResolvedText: false });
+      currentTurnVoiceEnabledRef.current = false;
+      clearQueue();
+      await fetch(`/api/characters/${encodeURIComponent(characterId)}/activate`, {
+        method: "POST",
+      });
+      setSelectedCharId(characterId);
+      setSettings((prev) => (prev ? { ...prev, active_character: characterId } : prev));
+      setCurrentExpression("neutral");
+      setCurrentModelExpression(resolveSelectedLive2DExpression("neutral"));
+      clearTextReplyTalking();
+      applyStagePreviewState(null);
+      await refreshDesktopData(characterId);
+    },
+    [abortActiveResponse, applyStagePreviewState, clearQueue, clearTextReplyTalking, refreshDesktopData, resolveSelectedLive2DExpression, selectedCharId]
+  );
+
   const handleGenerateBase = useCallback(
-    async (prompt: string, tags: string[]) => {
+    async (prompt: string, tags: string[], slot?: string | null) => {
       setGeneratingAsset(true);
       try {
         const response = await fetch("/api/avatar/generate-base", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt, tags }),
+          body: JSON.stringify({ prompt, tags, slot, character_id: selectedCharId, nsfw: nsfwOn }),
         });
         if (!response.ok) throw new Error("Avatar generation failed");
         const data = await response.json();
-        await refreshDesktopData();
+        await refreshDesktopData(selectedCharId);
         setActiveAssetId(data.asset?.id ?? null);
+        void persistVisualState({
+          asset_id: data.asset?.id ?? null,
+          outfit_id: null,
+          outfit_name: "",
+          category: data.asset?.category ?? null,
+          source: "generated_base",
+        });
         showStatus("success", "Generated a new primary Lilly portrait.");
       } catch (error) {
         console.error("Generate avatar error:", error);
@@ -430,22 +1045,29 @@ function App() {
         setGeneratingAsset(false);
       }
     },
-    [refreshDesktopData, showStatus]
+    [persistVisualState, refreshDesktopData, selectedCharId, nsfwOn, showStatus]
   );
 
   const handleEditAsset = useCallback(
-    async (assetId: string, prompt: string, tags: string[]) => {
+    async (assetId: string, prompt: string, tags: string[], slot?: string | null) => {
       setEditingAsset(true);
       try {
         const response = await fetch("/api/avatar/edit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ asset_id: assetId, prompt, tags }),
+          body: JSON.stringify({ asset_id: assetId, prompt, tags, slot, character_id: selectedCharId, nsfw: nsfwOn }),
         });
         if (!response.ok) throw new Error("Avatar edit failed");
         const data = await response.json();
-        await refreshDesktopData();
+        await refreshDesktopData(selectedCharId);
         setActiveAssetId(data.asset?.id ?? assetId);
+        void persistVisualState({
+          asset_id: data.asset?.id ?? assetId,
+          outfit_id: null,
+          outfit_name: "",
+          category: data.asset?.category ?? avatarAssets.find((asset) => asset.id === assetId)?.category ?? null,
+          source: "generated_variant",
+        });
         showStatus("success", "Created a new Lilly look variant.");
       } catch (error) {
         console.error("Edit avatar error:", error);
@@ -454,14 +1076,126 @@ function App() {
         setEditingAsset(false);
       }
     },
-    [refreshDesktopData, showStatus]
+    [avatarAssets, persistVisualState, refreshDesktopData, selectedCharId, nsfwOn, showStatus]
   );
+
+  const handleApplyOutfit = useCallback(
+    async (outfit: AvatarOutfit) => {
+      const previewAssetCandidates = [
+        outfit.expression_base_asset_id,
+        outfit.preview_asset_id,
+        outfit.slots.fullbody,
+        outfit.slots.top,
+        outfit.slots.bottom,
+        outfit.slots.extras,
+        outfit.slots.shoes,
+      ].filter(Boolean) as string[];
+      const previewAssetId =
+        previewAssetCandidates.find((assetId) =>
+          avatarAssets.some((asset) => asset.id === assetId && asset.image_usable !== false)
+        ) ??
+        previewAssetCandidates[0] ??
+        null;
+      const previewAsset = avatarAssets.find((asset) => asset.id === previewAssetId) ?? null;
+      if (previewAssetId) {
+        setActiveAssetId(previewAssetId);
+      }
+      await persistVisualState({
+        asset_id: previewAssetId,
+        outfit_id: outfit.id,
+        outfit_name: outfit.name,
+        category: previewAsset?.category ?? null,
+        source: "manual_outfit",
+      });
+      showStatus("success", `Applied ${outfit.name}.`);
+    },
+    [avatarAssets, persistVisualState, showStatus]
+  );
+
+  const handleSaveOutfit = useCallback(
+    async (payload: {
+      name: string;
+      tags: string[];
+      slots: Record<string, string | null>;
+      expression_base_asset_id?: string | null;
+      expression_variants?: Record<string, string>;
+      talk_variants?: Record<string, string>;
+    }) => {
+      if (!selectedCharId) return null;
+      const response = await fetch("/api/avatar/outfits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          character_id: selectedCharId,
+          name: payload.name,
+          tags: payload.tags,
+          slots: payload.slots,
+          expression_base_asset_id: payload.expression_base_asset_id,
+          expression_variants: payload.expression_variants,
+          talk_variants: payload.talk_variants,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error("Outfit save failed");
+      }
+      const data = await response.json();
+      await refreshDesktopData(selectedCharId);
+      showStatus("success", "Saved this look as an outfit preset.");
+      return (data.outfit as AvatarOutfit) ?? null;
+    },
+    [refreshDesktopData, selectedCharId, showStatus]
+  );
+
+  const handleDeleteOutfit = useCallback(
+    async (outfitId: string) => {
+      if (!selectedCharId) return;
+      const response = await fetch(`/api/avatar/outfits/${encodeURIComponent(outfitId)}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ character_id: selectedCharId }),
+      });
+      if (!response.ok) {
+        throw new Error("Outfit delete failed");
+      }
+      await refreshDesktopData(selectedCharId);
+      showStatus("info", "Removed the saved outfit preset.");
+    },
+    [refreshDesktopData, selectedCharId, showStatus]
+  );
+
+  const handleStageExpressionPreview = useCallback((expression: string | null, options?: { talkVariant?: boolean }) => {
+    applyStagePreviewState(expression, options);
+    void persistVisualState({
+      expression,
+      source: "manual_expression",
+    });
+  }, [applyStagePreviewState, persistVisualState]);
+
+  const handleSelectAsset = useCallback((assetId: string | null) => {
+    setActiveAssetId(assetId);
+    const asset = avatarAssets.find((item) => item.id === assetId) ?? null;
+    void persistVisualState({
+      asset_id: assetId,
+      outfit_id: null,
+      outfit_name: "",
+      category: asset?.category ?? null,
+      source: "manual_asset",
+    });
+  }, [avatarAssets, persistVisualState]);
+
+  useEffect(() => {
+    setOnWardrobeAction((action) => applyWardrobeAction(action));
+  }, [applyWardrobeAction, setOnWardrobeAction]);
 
   const stageZoom = settings?.experience.stage_zoom ?? 1.05;
   const stageFraming = settings?.experience.stage_framing ?? "half";
   const stageBackground = settings?.experience.stage_background ?? "transparent";
   const stagePreset = settings?.experience.stage_preset ?? "default";
   const stageStyle = (settings?.experience.stage_style as StageStyle) ?? "portrait";
+  const stageRenderExpression =
+    stageStyle === "live2d"
+      ? resolveSelectedLive2DExpression(stageExpressionPreview ?? currentModelExpression ?? currentExpression)
+      : (stageExpressionPreview ?? currentExpression);
 
   const saveStageExperience = useCallback(
     async (patch: Partial<LillySettings["experience"]>) => {
@@ -489,13 +1223,13 @@ function App() {
     const replyMode = settings?.experience.reply_mode ?? "text";
     switch (replyMode) {
       case "voice":
-        return "Voice reply mode";
+        return "Voice";
       case "auto_voice":
-        return "Voice follows voice input";
+        return "Voice · mic only";
       case "text_and_voice":
-        return "Text + voice";
+        return "Text + Voice";
       default:
-        return "Text reply";
+        return "Text";
     }
   }, [settings]);
 
@@ -516,9 +1250,17 @@ function App() {
 
   return (
     <div className="lilly-shell">
+      {/* Skip link — revealed on keyboard focus so screen-reader users can jump past the stage */}
+      <a
+        href="#lilly-composer"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-full focus:bg-rose-500 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-xl"
+      >
+        Skip to message composer
+      </a>
       {statusNotice && (
         <div
           role="status"
+          aria-live="polite"
           className={`surface-glass-strong fixed left-1/2 top-5 z-50 -translate-x-1/2 rounded-full border px-5 py-2.5 text-sm font-medium shadow-2xl animate-slide-up ${
             statusNotice.kind === "error"
               ? "border-rose-400/40 text-rose-100"
@@ -536,32 +1278,53 @@ function App() {
         characterName={charName}
         modelName={settings?.llm.model ?? "not configured"}
         mood={stateMoodLabel}
+        visualSummary={currentVisualSummary}
         voiceSupported={voiceSupported}
         state={characterState}
         speaking={speaking}
+        pendingSpeech={pendingSpeech}
+        loading={loading}
         listening={listening}
+        userTyping={userTyping}
         toggleRail={() => setRightColumnOpen((v) => !v)}
         railOpen={rightColumnOpen}
       />
 
-      <div className="grid flex-1 gap-6 xl:grid-cols-[minmax(0,1fr)_430px]">
-        <main className="flex min-w-0 flex-col gap-6">
+      <div
+        className={`grid flex-1 gap-4 md:gap-5 ${
+          rightColumnOpen
+            ? "xl:grid-cols-[minmax(0,1fr)_minmax(380px,420px)_56px]"
+            : "xl:grid-cols-[minmax(0,1fr)_56px]"
+        }`}
+      >
+        <main
+          className={`grid min-w-0 gap-4 md:gap-5 ${
+            rightColumnOpen
+              ? "xl:grid-cols-[minmax(0,0.95fr)_minmax(340px,0.78fr)] xl:items-start"
+              : "xl:grid-cols-[minmax(0,620px)_minmax(0,1fr)] xl:items-start"
+          }`}
+        >
           <LillyStage
             asset={activeAsset}
+            assets={avatarAssets}
             characterName={charName}
-            currentExpression={currentExpression}
+            currentExpression={stageRenderExpression}
+            forceTalkingVariant={stageTalkingPreview || textReplyTalking || pendingSpeech}
             selectedModel={selectedModel}
             vrmModel={vrmModel}
             speaking={speaking}
+            pendingSpeech={pendingSpeech}
             userTyping={userTyping}
             listening={listening}
             state={characterState}
             getAudioLevels={getAudioLevels}
+            getPendingSpeechLevel={getPendingSpeechLevel}
             stageZoom={stageZoom}
             stageFraming={stageFraming}
             stageBackground={stageBackground}
             stagePreset={stagePreset}
             stageStyle={stageStyle}
+            onResolvedPortraitExpressionChange={setResolvedPortraitExpression}
             onStageZoomChange={(zoom) => void saveStageExperience({ stage_zoom: zoom })}
             onStageFramingChange={(framing) => void saveStageExperience({ stage_framing: framing })}
             onStageBackgroundChange={(background) => void saveStageExperience({ stage_background: background })}
@@ -577,16 +1340,14 @@ function App() {
             characterName={charName}
             onSend={handleSend}
             onClearConversation={async () => {
-              resetIdleTimer();
-              clearQueue();
-              await clearMessages(selectedCharId);
-              await refreshCharacterState(selectedCharId);
-              startIdleTimer();
-              setReactionByMessage({});
+              await handleClearConversation();
             }}
             onFreshStart={async () => {
               await handleFreshStart();
               setReactionByMessage({});
+              setCurrentExpression("neutral");
+              setCurrentModelExpression(resolveSelectedLive2DExpression("neutral"));
+              applyStagePreviewState(null);
             }}
             onTypingChange={handleTypingChange}
             listening={listening}
@@ -595,6 +1356,9 @@ function App() {
             onAutoScrollToggle={(enabled) => void saveExperience({ auto_scroll: enabled })}
             composerModeHint={composerModeHint}
             speaking={speaking}
+            pendingSpeech={pendingSpeech}
+            userTyping={userTyping}
+            visualNotice={visualNotice}
             toneMode={settings?.experience.tone_mode ?? "adaptive"}
             replyMode={settings?.experience.reply_mode ?? "text"}
             mood={stateMoodLabel}
@@ -605,6 +1369,7 @@ function App() {
               const prompt = `[system: Tim just reacted to your last message with ${emoji}. The message was: "${snippet}". Reply briefly and warmly — 1 short sentence — acknowledging the reaction in-character without naming the emoji literally.]`;
               void runHiddenSystemMessage(prompt);
             }}
+            onRetry={() => void handleRetry()}
           />
         </main>
 
@@ -615,25 +1380,38 @@ function App() {
               type="button"
               aria-label="Close Lilly console"
               onClick={() => setRightColumnOpen(false)}
-              className="fixed inset-0 z-30 cursor-default bg-black/55 backdrop-blur-sm xl:hidden"
+              className="fixed inset-0 z-30 cursor-default bg-black/60 backdrop-blur-[6px] animate-scrim-in xl:hidden"
             />
             <div
-              className="fixed right-0 top-0 z-40 h-full w-full max-w-md overflow-hidden p-4 animate-slide-up xl:static xl:z-auto xl:h-auto xl:w-[430px] xl:max-w-none xl:p-0"
+              className="fixed right-0 top-0 z-40 h-full w-full max-w-md overflow-hidden p-3 sm:p-4 animate-slide-in-right xl:static xl:z-auto xl:h-[calc(100dvh-154px)] xl:min-h-0 xl:w-[400px] xl:max-w-none xl:animate-none xl:p-0"
+              role="dialog"
+              aria-label="Companion settings"
+              aria-modal="true"
             >
               <LillyControlRail
+                nsfwOn={nsfwOn}
+                onToggleNsfw={() => {
+                  setNsfwConfigReady(true);
+                  setNsfwOn((v) => !v);
+                }}
+                characters={characters}
                 characterId={selectedCharId}
                 characterName={charName}
                 settings={settings}
                 memoryProfile={memoryProfile}
                 state={characterState}
                 assets={avatarAssets}
+                outfits={avatarOutfits}
+                models={models}
                 activeAssetId={activeAssetId}
                 generating={generatingAsset}
                 editing={editingAsset}
-                onSelectAsset={setActiveAssetId}
+                previewExpression={stageExpressionPreview}
+                previewTalkingVariant={stageTalkingPreview}
+                onSelectAsset={handleSelectAsset}
                 onClose={() => setRightColumnOpen(false)}
                 onConversationCleared={async () => {
-                  await clearMessages(selectedCharId);
+                  await handleClearConversation();
                 }}
                 onStateChanged={() => {
                   if (selectedCharId) void refreshCharacterState(selectedCharId);
@@ -641,14 +1419,33 @@ function App() {
                 onRefreshData={refreshDesktopData}
                 onSaveExperience={saveExperience}
                 onSaveTtsSettings={saveTtsSettings}
+                onSaveAvatarSettings={saveAvatarSettings}
+                onSwitchTtsProvider={switchTtsProvider}
+                onSaveOpenClawSettings={saveOpenClawSettings}
+                onCharacterSwitch={handleCharacterSwitch}
                 onFreshStart={handleFreshStart}
                 onApplyStagePreset={applyStagePreset}
                 onGenerateBase={handleGenerateBase}
                 onEditAsset={handleEditAsset}
+                onSaveOutfit={handleSaveOutfit}
+                onApplyOutfit={handleApplyOutfit}
+                onDeleteOutfit={handleDeleteOutfit}
+                onPreviewStageExpression={handleStageExpressionPreview}
               />
             </div>
           </>
         )}
+        <aside className="hidden xl:flex xl:items-start xl:justify-center">
+          <button
+            type="button"
+            onClick={() => setRightColumnOpen((v) => !v)}
+            className="surface-glass sticky top-4 mt-1 inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 text-white/75 transition hover:text-white"
+            title={rightColumnOpen ? "Collapse companion rail" : "Expand companion rail"}
+            aria-label={rightColumnOpen ? "Collapse companion rail" : "Expand companion rail"}
+          >
+            {rightColumnOpen ? "×" : "≡"}
+          </button>
+        </aside>
       </div>
     </div>
   );
@@ -658,15 +1455,19 @@ interface TopStripProps {
   characterName: string;
   modelName: string;
   mood: string;
+  visualSummary: string;
   voiceSupported: boolean;
   state: CharacterState | null;
   speaking: boolean;
+  pendingSpeech: boolean;
+  loading: boolean;
   listening: boolean;
+  userTyping: boolean;
   toggleRail: () => void;
   railOpen: boolean;
 }
 
-function TopStrip({ characterName, modelName, mood, voiceSupported, state, speaking, listening, toggleRail, railOpen }: TopStripProps) {
+function TopStrip({ characterName, modelName, mood, visualSummary, voiceSupported, state, speaking, pendingSpeech, loading, listening, userTyping, toggleRail, railOpen }: TopStripProps) {
   const affection = Math.round((state?.affection ?? 0) * 100);
   const trust = Math.round((state?.trust ?? 0) * 100);
   const shortModel = useMemo(() => {
@@ -677,8 +1478,14 @@ function TopStrip({ characterName, modelName, mood, voiceSupported, state, speak
 
   const presence = speaking
     ? { label: "speaking", color: "bg-rose-400", text: "text-rose-200" }
+    : pendingSpeech
+      ? { label: "voice queued", color: "bg-amber-300", text: "text-amber-200" }
     : listening
       ? { label: "listening", color: "bg-amber-300", text: "text-amber-200" }
+      : userTyping
+        ? { label: "reading you", color: "bg-amber-300", text: "text-amber-200" }
+      : loading
+        ? { label: "composing", color: "bg-cyan-400", text: "text-cyan-200" }
       : { label: mood, color: "bg-emerald-400", text: "text-white/55" };
 
   return (
@@ -700,7 +1507,7 @@ function TopStrip({ characterName, modelName, mood, voiceSupported, state, speak
             {characterName}
           </span>
           <span className={`hidden shrink-0 text-[10px] font-semibold uppercase tracking-[0.2em] sm:inline-flex sm:items-center sm:gap-1.5 ${presence.text}`}>
-            <span className={`inline-block h-1.5 w-1.5 rounded-full ${presence.color} ${speaking || listening ? "animate-pulse" : ""}`} />
+            <span className={`inline-block h-1.5 w-1.5 rounded-full ${presence.color} ${speaking || pendingSpeech || listening || userTyping || loading ? "animate-pulse" : ""}`} />
             {presence.label}
           </span>
         </div>
@@ -712,6 +1519,9 @@ function TopStrip({ characterName, modelName, mood, voiceSupported, state, speak
           <span className="truncate tabular-nums">
             ♥ {affection} · △ {trust} · {shortModel}
           </span>
+        </div>
+        <div className="mt-1 truncate text-[10px] uppercase tracking-[0.18em] text-rose-100/75">
+          look · {visualSummary}
         </div>
       </div>
       <button

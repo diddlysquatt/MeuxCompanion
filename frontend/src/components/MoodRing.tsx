@@ -6,6 +6,9 @@ interface Props {
   trust: number;
   energy: number;
   speaking?: boolean;
+  listening?: boolean;
+  userTyping?: boolean;
+  idle?: boolean;
 }
 
 const MOOD_COLORS: Record<string, { from: string; to: string; accent: string }> = {
@@ -27,21 +30,33 @@ const MOOD_COLORS: Record<string, { from: string; to: string; accent: string }> 
  * thickness reflects affection, secondary halo reflects energy, inner dot
  * shows trust level.
  */
-export const MoodRing = memo(function MoodRing({ mood, affection, trust, energy, speaking }: Props) {
+export const MoodRing = memo(function MoodRing({
+  mood,
+  affection,
+  trust,
+  energy,
+  speaking,
+  listening,
+  userTyping,
+  idle,
+}: Props) {
   const palette = MOOD_COLORS[mood] ?? MOOD_COLORS.neutral;
   const affectionPct = Math.max(0.08, Math.min(1, affection));
   const trustPct = Math.max(0.05, Math.min(1, trust));
   const energyPct = Math.max(0.05, Math.min(1, energy));
   const ringStrength = 0.5 + affectionPct * 0.5;
 
+  // When idle for a while, soften the aurora and slow it down so the stage "rests".
+  const ringOpacity = idle ? 0.22 + ringStrength * 0.2 : 0.35 + ringStrength * 0.3;
+
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
       {/* outer aurora ring */}
       <div
-        className="absolute inset-[6%] rounded-[44%] opacity-60 blur-2xl animate-mood-spin"
+        className={`absolute inset-[6%] rounded-[44%] blur-2xl ${idle ? "animate-mood-spin-slow" : "animate-mood-spin"}`}
         style={{
           background: `conic-gradient(from 0deg, ${palette.from}, ${palette.to}, ${palette.accent}, ${palette.from})`,
-          opacity: 0.35 + ringStrength * 0.3,
+          opacity: ringOpacity,
         }}
       />
       {/* speaking pulse */}
@@ -49,6 +64,20 @@ export const MoodRing = memo(function MoodRing({ mood, affection, trust, energy,
         <div
           className="absolute inset-[14%] rounded-[44%] blur-3xl animate-breathe"
           style={{ background: `radial-gradient(circle, ${palette.from}bb, transparent 60%)` }}
+        />
+      )}
+      {/* listening pulse — rose halo that breathes while mic is active */}
+      {listening && !speaking && (
+        <div
+          className="absolute inset-[12%] rounded-[44%] blur-[60px] animate-breathe"
+          style={{ background: "radial-gradient(circle, rgba(255,94,143,0.55), transparent 62%)" }}
+        />
+      )}
+      {/* user-typing cue — cyan shimmer from below while Lilly 'reads' you */}
+      {userTyping && !speaking && !listening && (
+        <div
+          className="absolute inset-x-0 bottom-0 h-[46%] blur-[54px] opacity-70"
+          style={{ background: "radial-gradient(80% 60% at 50% 100%, rgba(126,234,255,0.32), transparent 75%)" }}
         />
       )}
       {/* trust/energy dust */}

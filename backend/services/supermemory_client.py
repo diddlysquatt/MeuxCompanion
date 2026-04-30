@@ -26,7 +26,13 @@ def _read_env_value(path: Path, key: str) -> str | None:
     return None
 
 
-def resolve_supermemory_settings() -> dict[str, Any]:
+def _normalize_character_id(character_id: str | None) -> str:
+    normalized = str(character_id or "lilly").strip().lower().replace(" ", "_")
+    normalized = "".join(ch for ch in normalized if ch.isalnum() or ch in {"_", "-"})
+    return normalized or "lilly"
+
+
+def resolve_supermemory_settings(character_id: str = "lilly") -> dict[str, Any]:
     config = load_config().get("supermemory", {})
     api_key = (
         os.getenv("SUPERMEMORY_API_KEY")
@@ -37,12 +43,14 @@ def resolve_supermemory_settings() -> dict[str, Any]:
     )
     root_tag = str(config.get("container_tag") or "lilly_companion").strip() or "lilly_companion"
     user_id = get_default_user_id()
+    normalized_character_id = _normalize_character_id(character_id)
     return {
         "enabled": bool(config.get("enabled", True)) and bool(api_key),
         "api_key": api_key,
         "root_tag": root_tag,
-        "container_tag": f"{root_tag}__{user_id}",
+        "container_tag": f"{root_tag}__{user_id}__{normalized_character_id}",
         "user_id": user_id,
+        "character_id": normalized_character_id,
         "shadow_sync": bool(config.get("shadow_sync", True)),
     }
 
@@ -70,8 +78,8 @@ def supermemory_available() -> bool:
     return bool(resolve_supermemory_settings()["enabled"])
 
 
-def get_supermemory_profile(query: str | None = None) -> dict[str, Any] | None:
-    settings = resolve_supermemory_settings()
+def get_supermemory_profile(query: str | None = None, *, character_id: str = "lilly") -> dict[str, Any] | None:
+    settings = resolve_supermemory_settings(character_id)
     if not settings["enabled"]:
         return None
 
@@ -85,8 +93,8 @@ def get_supermemory_profile(query: str | None = None) -> dict[str, Any] | None:
     return result
 
 
-def get_supermemory_profile_safe(query: str | None = None) -> dict[str, Any] | None:
-    settings = resolve_supermemory_settings()
+def get_supermemory_profile_safe(query: str | None = None, *, character_id: str = "lilly") -> dict[str, Any] | None:
+    settings = resolve_supermemory_settings(character_id)
     if not settings["enabled"]:
         return None
 
@@ -103,7 +111,7 @@ def get_supermemory_profile_safe(query: str | None = None) -> dict[str, Any] | N
         return None
 
     try:
-        payload = get_supermemory_profile(query=query)
+        payload = get_supermemory_profile(query=query, character_id=character_id)
         _PROFILE_CACHE[cache_key] = {"ts": now, "payload": payload}
         _PROFILE_FAILURES.pop(cache_key, None)
         return payload
@@ -121,8 +129,8 @@ def get_supermemory_profile_safe(query: str | None = None) -> dict[str, Any] | N
         return None
 
 
-def search_supermemory(query: str, limit: int = 8) -> dict[str, Any] | None:
-    settings = resolve_supermemory_settings()
+def search_supermemory(query: str, limit: int = 8, *, character_id: str = "lilly") -> dict[str, Any] | None:
+    settings = resolve_supermemory_settings(character_id)
     if not settings["enabled"]:
         return None
 
@@ -144,7 +152,7 @@ def store_conversation_memory(
     character_id: str = "lilly",
     tags: list[str] | None = None,
 ) -> dict[str, Any] | None:
-    settings = resolve_supermemory_settings()
+    settings = resolve_supermemory_settings(character_id)
     if not settings["enabled"]:
         return None
 
@@ -169,8 +177,9 @@ def delete_supermemory_documents_bulk(
     *,
     ids: list[str] | None = None,
     container_tags: list[str] | None = None,
+    character_id: str = "lilly",
 ) -> dict[str, Any] | None:
-    settings = resolve_supermemory_settings()
+    settings = resolve_supermemory_settings(character_id)
     if not settings["enabled"]:
         return None
 
@@ -192,11 +201,14 @@ def delete_supermemory_documents_bulk(
     return response.json()
 
 
-def reset_supermemory_container() -> dict[str, Any] | None:
-    settings = resolve_supermemory_settings()
+def reset_supermemory_container(character_id: str = "lilly") -> dict[str, Any] | None:
+    settings = resolve_supermemory_settings(character_id)
     if not settings["enabled"]:
         return None
-    return delete_supermemory_documents_bulk(container_tags=[settings["container_tag"]])
+    return delete_supermemory_documents_bulk(
+        container_tags=[settings["container_tag"]],
+        character_id=character_id,
+    )
 
 
 def _extract_profile_bucket(profile: dict[str, Any], key: str) -> list[str]:

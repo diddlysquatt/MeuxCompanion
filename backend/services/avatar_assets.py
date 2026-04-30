@@ -1,18 +1,161 @@
 import json
 import os
+import threading
+import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
+from PIL import Image, ImageStat
 
-from backend.services.config import load_config
+from backend.services.config import load_config, save_config
+
+VALID_SLOTS = {"top", "bottom", "shoes", "extras", "fullbody"}
+KNOWN_CATEGORY_TAGS = {"canonical", "casual", "office", "teasing", "soft", "bedroom", "lingerie", "beach"}
+NSFW_NEGATIVE_PROMPTS = {
+    "flux": "low quality, deformed hands, extra limbs, bad anatomy, censored, mosaic, childlike proportions, overexposed skin",
+    "ideogram": "low quality, censored, mosaic, watermark, text overlay, bad anatomy, malformed fingers",
+    "recraft": "low quality, malformed anatomy, censored, mosaic, over-smoothed skin, extra limbs",
+    "default": "low quality, deformed hands, extra limbs, bad anatomy, censored, mosaic",
+}
+NSFW_PROMPT_SUFFIX = "mature 18+ content, tasteful adult artistic shot, anatomically coherent"
+BROKEN_IMAGE_MAX_MEAN_LUMINANCE = 1.0
+_AVATAR_METADATA_WRITE_LOCK = threading.Lock()
+_OUTFIT_CONFIG_WRITE_LOCK = threading.Lock()
+PORTRAIT_EXPRESSION_PRESETS = {
+    "neutral": {"label": "Neutral", "group": "foundation", "sensual": False, "prompt": "neutral expression, relaxed face, direct gaze"},
+    "soft_smile": {"label": "Soft Smile", "group": "foundation", "sensual": False, "prompt": "soft smile, warm eyes, gentle expression"},
+    "happy": {"label": "Happy", "group": "spark", "sensual": False, "prompt": "bright happy smile, cheerful energy"},
+    "laugh": {"label": "Laugh", "group": "spark", "sensual": False, "prompt": "light laugh, delighted expression, joyful face"},
+    "playful": {"label": "Playful", "group": "spark", "sensual": True, "prompt": "playful grin, lively eyes, mischievous energy"},
+    "teasing": {"label": "Teasing", "group": "after_dark", "sensual": True, "prompt": "teasing smile, knowing look, playful flirtiness"},
+    "smirk": {"label": "Smirk", "group": "after_dark", "sensual": True, "prompt": "subtle smirk, confident mouth, amused expression"},
+    "blush": {"label": "Blush", "group": "after_dark", "sensual": True, "prompt": "blushing cheeks, shy smile, warm adult embarrassment"},
+    "flirty": {"label": "Flirty", "group": "after_dark", "sensual": True, "prompt": "flirty gaze, inviting smile, magnetic adult charm"},
+    "sultry": {"label": "Sultry", "group": "after_dark", "sensual": True, "prompt": "sultry half-lidded eyes, poised allure, composed after-dark confidence"},
+    "dreamy": {"label": "Dreamy", "group": "after_dark", "sensual": True, "prompt": "dreamy gaze, soft focus eyes, romantic late-night expression"},
+    "shy": {"label": "Shy", "group": "soft_heat", "sensual": True, "prompt": "shy expression, soft eyes, hesitant smile, warm chemistry"},
+    "wink": {"label": "Wink", "group": "spark", "sensual": True, "prompt": "playful wink, mischievous smile, flirty ease"},
+    "surprised": {"label": "Surprised", "group": "story", "sensual": False, "prompt": "surprised eyes, raised brows, startled expression"},
+    "excited": {"label": "Excited", "group": "spark", "sensual": False, "prompt": "excited eyes, eager smile, animated energy"},
+    "curious": {"label": "Curious", "group": "story", "sensual": False, "prompt": "curious expression, inquisitive eyes, slight head tilt"},
+    "thinking": {"label": "Thinking", "group": "story", "sensual": False, "prompt": "thinking expression, reflective eyes, thoughtful face"},
+    "focused": {"label": "Focused", "group": "story", "sensual": False, "prompt": "focused expression, attentive eyes, composed face"},
+    "serious": {"label": "Serious", "group": "story", "sensual": False, "prompt": "serious expression, steady gaze, calm mouth"},
+    "tender": {"label": "Tender", "group": "soft_heat", "sensual": True, "prompt": "tender eyes, affectionate expression, gentle intimate warmth"},
+    "reassuring": {"label": "Reassuring", "group": "foundation", "sensual": False, "prompt": "reassuring smile, calm confidence, comforting eyes"},
+    "proud": {"label": "Proud", "group": "story", "sensual": False, "prompt": "proud smile, self-assured posture, bright eyes"},
+    "mischievous": {"label": "Mischievous", "group": "spark", "sensual": True, "prompt": "mischievous grin, troublemaker sparkle, sly expression"},
+    "sleepy": {"label": "Sleepy", "group": "soft_heat", "sensual": True, "prompt": "sleepy eyes, lazy expression, soft relaxed face, just-before-bed closeness"},
+    "pouting": {"label": "Pouting", "group": "spark", "sensual": False, "prompt": "cute pout, slightly puffed cheeks, playful annoyance"},
+    "concerned": {"label": "Concerned", "group": "story", "sensual": False, "prompt": "concerned eyes, sympathetic expression, soft worry"},
+    "longing": {"label": "Longing", "group": "after_dark", "sensual": True, "prompt": "longing gaze, emotional softness, intimate adult expression"},
+    "skeptical": {"label": "Skeptical", "group": "story", "sensual": False, "prompt": "skeptical look, one brow slightly raised, doubtful expression"},
+    "relieved": {"label": "Relieved", "group": "foundation", "sensual": False, "prompt": "relieved smile, softened features, exhale of comfort"},
+    "talking": {"label": "Talking", "group": "foundation", "sensual": False, "prompt": "speaking expression, lips parted mid-sentence, conversational face"},
+}
+PORTRAIT_EXPRESSION_KEYS = list(PORTRAIT_EXPRESSION_PRESETS.keys())
+LOOK_PACK_REQUIRED_EXPRESSIONS = (
+    "neutral",
+    "soft_smile",
+    "happy",
+    "playful",
+    "teasing",
+    "flirty",
+    "sultry",
+    "tender",
+    "curious",
+    "talking",
+)
+EXPRESSION_ALIAS_MAP = {
+    "soft": "soft_smile",
+    "innocent": "soft_smile",
+    "sweet": "soft_smile",
+    "warm": "tender",
+    "affectionate": "tender",
+    "romantic": "tender",
+    "embarrassed": "blush",
+    "smile": "soft_smile",
+    "smiling": "soft_smile",
+    "smirking": "smirk",
+    "smug": "smirk",
+    "bossy": "smirk",
+    "dominant": "smirk",
+    "commanding": "smirk",
+    "seductive": "sultry",
+    "sensual": "sultry",
+    "hungry": "sultry",
+    "bedroom_eyes": "sultry",
+    "inviting": "flirty",
+    "naughty": "teasing",
+    "teasy": "teasing",
+    "coy": "shy",
+    "bashful": "shy",
+    "doe_eyed": "dreamy",
+    "doe-eyed": "dreamy",
+    "yearning": "longing",
+    "adoring": "longing",
+    "needy": "longing",
+    "pout": "pouting",
+    "pouty": "pouting",
+    "confident": "proud",
+    "bratty": "mischievous",
+    "cheeky": "mischievous",
+    "devoted": "longing",
+    "comforting": "reassuring",
+    "mouth_open": "talking",
+}
+SENSUAL_EXPRESSION_KEYS = {
+    key for key, value in PORTRAIT_EXPRESSION_PRESETS.items() if value.get("sensual")
+}
 
 
-def _asset_root() -> Path:
+def _normalize_character_id(character_id: str | None) -> str:
+    normalized = str(character_id or "lilly").strip().lower().replace(" ", "_")
+    normalized = "".join(ch for ch in normalized if ch.isalnum() or ch in {"_", "-"})
+    return normalized or "lilly"
+
+
+def _normalize_slot(slot: str | None, tags: list[str] | None = None) -> str:
+    if slot and slot in VALID_SLOTS:
+        return slot
+
+    normalized_tags = {str(tag).strip().lower() for tag in tags or [] if str(tag).strip()}
+    if normalized_tags & {"top", "shirt", "blouse", "bra", "jacket", "sweater"}:
+        return "top"
+    if normalized_tags & {"bottom", "pants", "jeans", "skirt", "shorts"}:
+        return "bottom"
+    if normalized_tags & {"shoes", "heels", "boots", "sneakers"}:
+        return "shoes"
+    if normalized_tags & {"extras", "jewelry", "glasses", "gloves", "stockings"}:
+        return "extras"
+    return "fullbody"
+
+
+def _normalize_expression_key(expression_key: str | None) -> str | None:
+    if not expression_key:
+        return None
+    normalized = str(expression_key).strip().lower().replace("-", "_").replace(" ", "_")
+    normalized = EXPRESSION_ALIAS_MAP.get(normalized, normalized)
+    if normalized in PORTRAIT_EXPRESSION_PRESETS:
+        return normalized
+    return None
+
+
+def _resolve_asset_base_dir() -> Path:
     config = load_config()
     asset_dir = config.get("avatar", {}).get("asset_dir", "data/avatar_assets/lilly")
-    root = Path(__file__).parent.parent.parent / asset_dir
+    configured_root = Path(__file__).parent.parent.parent / asset_dir
+    if configured_root.name.lower() == "lilly":
+        configured_root = configured_root.parent
+    configured_root.mkdir(parents=True, exist_ok=True)
+    return configured_root
+
+
+def _asset_root(character_id: str = "lilly") -> Path:
+    root = _resolve_asset_base_dir() / _normalize_character_id(character_id)
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -23,27 +166,72 @@ def _get_fal_key() -> str | None:
     return (
         os.getenv("FAL_KEY")
         or os.getenv("FAL_API_KEY")
+        or avatar.get("api_key")
         or avatar.get("fal_api_key")
         or os.getenv("LILLY_FAL_API_KEY")
     )
 
 
-def _download_image(url: str, asset_id: str) -> Path:
+def _download_image(url: str, asset_id: str, character_id: str) -> Path:
     response = requests.get(url, timeout=60)
     response.raise_for_status()
     suffix = Path(urlparse(url).path).suffix or ".jpg"
-    file_path = _asset_root() / f"{asset_id}{suffix}"
+    file_path = _asset_root(character_id) / f"{asset_id}{suffix}"
     file_path.write_bytes(response.content)
     return file_path
 
 
-def _metadata_path(asset_id: str) -> Path:
-    return _asset_root() / f"{asset_id}.json"
+def _metadata_path(asset_id: str, character_id: str) -> Path:
+    return _asset_root(character_id) / f"{asset_id}.json"
+
+
+def _atomic_write_json(path: Path, data: dict | list) -> None:
+    payload = json.dumps(data, indent=2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    last_error: PermissionError | None = None
+    for attempt in range(5):
+        tmp_path.write_text(payload, encoding="utf-8")
+        try:
+            tmp_path.replace(path)
+            return
+        except PermissionError as exc:
+            last_error = exc
+            time.sleep(0.05 * (attempt + 1))
+
+    try:
+        path.write_text(payload, encoding="utf-8")
+    except PermissionError:
+        if last_error:
+            raise last_error
+        raise
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _write_metadata_record(record: dict) -> None:
+    normalized = _normalize_record(record)
+    with _AVATAR_METADATA_WRITE_LOCK:
+        _atomic_write_json(_metadata_path(normalized["id"], normalized["character_id"]), normalized)
+
+
+def _find_metadata_path(asset_id: str, character_id: str | None = None) -> Path | None:
+    if character_id:
+        path = _metadata_path(asset_id, character_id)
+        return path if path.exists() else None
+
+    for path in _resolve_asset_base_dir().glob(f"*/{asset_id}.json"):
+        if path.exists():
+            return path
+    return None
 
 
 def _infer_category(tags: list[str] | None) -> str:
     normalized = {str(tag).strip().lower() for tag in tags or [] if str(tag).strip()}
-    for category in ("canonical", "casual", "office", "teasing", "soft"):
+    for category in ("canonical", "casual", "office", "teasing", "soft", "bedroom", "lingerie", "beach"):
         if category in normalized:
             return category
     if "default" in normalized or "portrait" in normalized:
@@ -51,33 +239,176 @@ def _infer_category(tags: list[str] | None) -> str:
     return "casual"
 
 
+def _validate_asset_image(local_path: str | None) -> dict:
+    if not local_path:
+        return {
+            "image_usable": False,
+            "image_status": "missing",
+            "image_mean_luminance": None,
+        }
+
+    path = Path(local_path)
+    if not path.exists():
+        return {
+            "image_usable": False,
+            "image_status": "missing",
+            "image_mean_luminance": None,
+        }
+
+    try:
+        with Image.open(path) as opened:
+            image = opened.convert("RGB")
+            stat = ImageStat.Stat(image)
+            mean_luminance = sum(stat.mean) / len(stat.mean)
+            extrema = image.getextrema()
+    except Exception:
+        return {
+            "image_usable": False,
+            "image_status": "corrupt",
+            "image_mean_luminance": None,
+        }
+
+    is_uniform_black = all(channel_min == 0 and channel_max == 0 for channel_min, channel_max in extrema)
+    if is_uniform_black and mean_luminance <= BROKEN_IMAGE_MAX_MEAN_LUMINANCE:
+        return {
+            "image_usable": False,
+            "image_status": "all_black",
+            "image_mean_luminance": round(mean_luminance, 4),
+        }
+
+    return {
+        "image_usable": True,
+        "image_status": "ok",
+        "image_mean_luminance": round(mean_luminance, 4),
+    }
+
+
+def _normalize_visual_tags(
+    tags: list[str] | None,
+    *,
+    category: str,
+    slot: str,
+    expression_key: str | None,
+    talk_variant: bool,
+) -> list[str]:
+    normalized_tags: list[str] = []
+    category = str(category or "canonical").strip().lower() or "canonical"
+    slot = str(slot or "fullbody").strip().lower() or "fullbody"
+
+    def push(tag: str | None) -> None:
+        cleaned = str(tag or "").strip().lower()
+        if not cleaned or cleaned in normalized_tags:
+            return
+        normalized_tags.append(cleaned)
+
+    push(category)
+    if slot != "fullbody":
+        push(slot)
+    if expression_key:
+        push(expression_key.replace("_", " "))
+    if talk_variant:
+        push("talking")
+
+    for tag in tags or []:
+        cleaned = str(tag).strip().lower()
+        if not cleaned:
+            continue
+        if cleaned in KNOWN_CATEGORY_TAGS and cleaned != category:
+            continue
+        if category != "canonical" and cleaned in {"default", "canonical"}:
+            continue
+        if cleaned == slot and slot != "fullbody":
+            continue
+        if expression_key and cleaned in {expression_key, expression_key.replace("_", " ")}:
+            continue
+        if talk_variant and cleaned == "talk":
+            continue
+        push(cleaned)
+
+    if "portrait" not in normalized_tags:
+        push("portrait")
+
+    return normalized_tags
+
+
 def _normalize_record(record: dict) -> dict:
     tags = [str(tag).strip() for tag in record.get("tags", []) if str(tag).strip()]
     normalized = {**record}
-    normalized["tags"] = tags
     normalized["category"] = record.get("category") or _infer_category(tags)
     normalized["is_primary"] = bool(record.get("is_primary"))
+    normalized["hidden"] = bool(record.get("hidden"))
+    normalized["character_id"] = _normalize_character_id(record.get("character_id"))
+    normalized["slot"] = _normalize_slot(record.get("slot"), tags)
+    normalized["expression_key"] = _normalize_expression_key(record.get("expression_key"))
+    normalized["expression_variant_of"] = (
+        str(record.get("expression_variant_of")).strip() if record.get("expression_variant_of") else None
+    )
+    normalized["talk_variant"] = bool(record.get("talk_variant"))
+    normalized["tags"] = _normalize_visual_tags(
+        tags,
+        category=normalized["category"],
+        slot=normalized["slot"],
+        expression_key=normalized["expression_key"],
+        talk_variant=normalized["talk_variant"],
+    )
+    normalized["expression_variants"] = {
+        str(key): str(value)
+        for key, value in (record.get("expression_variants") or {}).items()
+        if str(key).strip() and str(value).strip()
+    }
+    normalized["talk_variants"] = {
+        str(key): str(value)
+        for key, value in (record.get("talk_variants") or {}).items()
+        if str(key).strip() and str(value).strip()
+    }
+    local_path = str(record.get("local_path") or "").strip()
+    if local_path:
+        filename = Path(local_path).name
+        normalized["local_url"] = f"/generated/avatar/{normalized['character_id']}/{filename}"
+    normalized.update(_validate_asset_image(local_path))
     return normalized
 
 
-def list_avatar_assets() -> list[dict]:
+def list_avatar_assets(character_id: str = "lilly") -> list[dict]:
     assets: list[dict] = []
-    for metadata_file in sorted(_asset_root().glob("*.json"), reverse=True):
+    for metadata_file in sorted(_asset_root(character_id).glob("*.json"), reverse=True):
         try:
             record = json.loads(metadata_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             continue
         assets.append(_normalize_record(record))
-    if assets and not any(item.get("is_primary") for item in assets):
-        for asset in assets:
+
+    by_id = {asset["id"]: asset for asset in assets}
+    for asset in assets:
+        asset["expression_variants"] = {}
+        asset["talk_variants"] = {}
+
+    for asset in assets:
+        parent_id = asset.get("expression_variant_of")
+        expression_key = asset.get("expression_key")
+        if not parent_id or not expression_key:
+            continue
+        parent = by_id.get(parent_id)
+        if not parent:
+            continue
+        target_map = parent["talk_variants"] if asset.get("talk_variant") else parent["expression_variants"]
+        target_map[expression_key] = asset["id"]
+
+    usable_assets = [asset for asset in assets if asset.get("image_usable", True) and not asset.get("hidden")]
+    primary_candidates = usable_assets or assets
+
+    if primary_candidates and not any(item.get("is_primary") for item in primary_candidates):
+        for asset in primary_candidates:
             if asset.get("category") == "canonical":
                 asset["is_primary"] = True
                 break
         else:
-            assets[0]["is_primary"] = True
+            primary_candidates[0]["is_primary"] = True
 
     assets.sort(
         key=lambda item: (
+            0 if item.get("image_usable", True) else 1,
+            0 if not item.get("hidden") else 1,
             0 if item.get("is_primary") else 1,
             0 if item.get("category") == "canonical" else 1,
             item.get("id", ""),
@@ -88,19 +419,20 @@ def list_avatar_assets() -> list[dict]:
 
 def _save_asset_record(record: dict) -> dict:
     normalized = _normalize_record(record)
+    character_id = normalized["character_id"]
     if normalized.get("is_primary"):
-        for other in list_avatar_assets():
+        for other in list_avatar_assets(character_id):
             if other["id"] == normalized["id"]:
                 continue
             other["is_primary"] = False
-            _metadata_path(other["id"]).write_text(json.dumps(_normalize_record(other), indent=2), encoding="utf-8")
-    _metadata_path(normalized["id"]).write_text(json.dumps(normalized, indent=2), encoding="utf-8")
+            _write_metadata_record(other)
+    _write_metadata_record(normalized)
     return normalized
 
 
-def get_avatar_asset(asset_id: str) -> dict | None:
-    path = _metadata_path(asset_id)
-    if not path.exists():
+def get_avatar_asset(asset_id: str, character_id: str | None = None) -> dict | None:
+    path = _find_metadata_path(asset_id, character_id)
+    if not path:
         return None
     try:
         return _normalize_record(json.loads(path.read_text(encoding="utf-8")))
@@ -111,26 +443,179 @@ def get_avatar_asset(asset_id: str) -> dict | None:
 def update_avatar_asset_meta(
     asset_id: str,
     *,
+    character_id: str | None = None,
     category: str | None = None,
     is_primary: bool | None = None,
+    slot: str | None = None,
+    expression_key: str | None = None,
+    expression_variant_of: str | None = None,
+    talk_variant: bool | None = None,
+    hidden: bool | None = None,
 ) -> dict:
-    record = get_avatar_asset(asset_id)
+    record = get_avatar_asset(asset_id, character_id=character_id)
     if not record:
         raise RuntimeError(f"Avatar asset not found: {asset_id}")
 
     if category:
         record["category"] = category
+    if slot:
+        record["slot"] = _normalize_slot(slot, record.get("tags", []))
+    if expression_key is not None:
+        normalized_expression = _normalize_expression_key(expression_key)
+        if expression_key and not normalized_expression:
+            raise RuntimeError(f"Unsupported expression key: {expression_key}")
+        record["expression_key"] = normalized_expression
+    if expression_variant_of is not None:
+        record["expression_variant_of"] = str(expression_variant_of).strip() if expression_variant_of else None
+    if talk_variant is not None:
+        record["talk_variant"] = bool(talk_variant)
+    if hidden is not None:
+        record["hidden"] = bool(hidden)
     if is_primary is not None:
         record["is_primary"] = bool(is_primary)
 
     if is_primary:
-        for other in list_avatar_assets():
+        for other in list_avatar_assets(record["character_id"]):
             if other["id"] == asset_id:
                 continue
             other["is_primary"] = False
-            _metadata_path(other["id"]).write_text(json.dumps(_normalize_record(other), indent=2), encoding="utf-8")
+            _write_metadata_record(other)
 
     return _save_asset_record(record)
+
+
+def list_portrait_expression_presets() -> list[dict]:
+    return [
+        {
+            "id": key,
+            "label": value["label"],
+            "prompt": value["prompt"],
+            "group": value.get("group", "foundation"),
+            "sensual": bool(value.get("sensual")),
+        }
+        for key, value in PORTRAIT_EXPRESSION_PRESETS.items()
+    ]
+
+
+def _build_expression_edit_prompt(
+    *,
+    preset: dict,
+    normalized_expression: str,
+    talk_variant: bool,
+    nsfw: bool,
+    prompt_suffix: str | None,
+) -> str:
+    speaking_clause = (
+        "mouth slightly open mid-sentence, natural talking face"
+        if talk_variant
+        else "mouth relaxed unless the expression itself implies a smile or pout"
+    )
+    sensual_clause = ""
+    if preset.get("sensual"):
+        sensual_clause = (
+            " Keep the performance mature, alluring, and tastefully adult with magnetic eye contact and feminine confidence."
+        )
+    elif nsfw:
+        sensual_clause = (
+            " Keep the mood adult, intimate, and polished rather than juvenile or comedic."
+        )
+    extra_clause = f" {prompt_suffix.strip()}" if prompt_suffix and prompt_suffix.strip() else ""
+    return (
+        "Keep the exact same character, same hair, same face structure, same outfit, same pose, same framing, "
+        "same lighting, and same background as the reference image. "
+        f"Only change the facial performance to {preset['prompt']}, {speaking_clause}.{sensual_clause}{extra_clause}"
+    )
+
+
+def generate_expression_variant(
+    *,
+    base_asset_id: str,
+    expression_key: str,
+    character_id: str = "lilly",
+    talk_variant: bool = False,
+    nsfw: bool = False,
+    prompt_suffix: str | None = None,
+) -> dict:
+    normalized_expression = _normalize_expression_key(expression_key)
+    if not normalized_expression:
+        raise RuntimeError(f"Unsupported expression key: {expression_key}")
+
+    source = get_avatar_asset(base_asset_id, character_id=character_id)
+    if not source:
+        raise RuntimeError(f"Avatar asset not found: {base_asset_id}")
+
+    preset = PORTRAIT_EXPRESSION_PRESETS[normalized_expression]
+    prompt = _build_expression_edit_prompt(
+        preset=preset,
+        normalized_expression=normalized_expression,
+        talk_variant=talk_variant,
+        nsfw=nsfw,
+        prompt_suffix=prompt_suffix,
+    )
+    expression_tags = list(
+        dict.fromkeys(
+            [
+                *(source.get("tags") or []),
+                "expression",
+                normalized_expression,
+                *(["talk"] if talk_variant else []),
+            ]
+        )
+    )
+    generated = edit_avatar_asset(
+        prompt=prompt,
+        asset_id=base_asset_id,
+        tags=expression_tags,
+        character_id=character_id,
+        slot=source.get("slot"),
+        nsfw=nsfw,
+    )
+    generated["category"] = source.get("category")
+    generated["slot"] = source.get("slot")
+    generated["expression_key"] = normalized_expression
+    generated["expression_variant_of"] = source["id"]
+    generated["talk_variant"] = talk_variant
+    generated["tags"] = expression_tags
+    return _save_asset_record(generated)
+
+
+def generate_expression_pack(
+    *,
+    base_asset_id: str,
+    expression_keys: list[str] | None = None,
+    character_id: str = "lilly",
+    include_talk_variants: bool = False,
+    nsfw: bool = False,
+    prompt_suffix: str | None = None,
+) -> list[dict]:
+    keys = expression_keys or PORTRAIT_EXPRESSION_KEYS
+    generated_assets: list[dict] = []
+    for raw_key in keys:
+        normalized_key = _normalize_expression_key(raw_key)
+        if not normalized_key:
+            continue
+        generated_assets.append(
+            generate_expression_variant(
+                base_asset_id=base_asset_id,
+                expression_key=normalized_key,
+                character_id=character_id,
+                talk_variant=False,
+                nsfw=nsfw,
+                prompt_suffix=prompt_suffix,
+            )
+        )
+        if include_talk_variants:
+            generated_assets.append(
+                generate_expression_variant(
+                    base_asset_id=base_asset_id,
+                    expression_key=normalized_key,
+                    character_id=character_id,
+                    talk_variant=True,
+                    nsfw=nsfw,
+                    prompt_suffix=prompt_suffix,
+                )
+            )
+    return generated_assets
 
 
 def _fal_request(model_id: str, payload: dict) -> dict:
@@ -152,54 +637,134 @@ def _fal_request(model_id: str, payload: dict) -> dict:
     return response.json()
 
 
+def _fal_request_with_fallbacks(model_ids: list[str], payload: dict) -> tuple[str, dict]:
+    errors: list[str] = []
+    seen: set[str] = set()
+    for model_id in model_ids:
+        cleaned_model_id = str(model_id or "").strip()
+        if not cleaned_model_id or cleaned_model_id in seen:
+            continue
+        seen.add(cleaned_model_id)
+        try:
+            return cleaned_model_id, _fal_request(cleaned_model_id, payload)
+        except RuntimeError as exc:
+            errors.append(f"{cleaned_model_id}: {exc}")
+    raise RuntimeError("fal request failed for all configured models: " + " | ".join(errors))
+
+
+def _extract_first_image(result: dict) -> dict:
+    images = result.get("images")
+    if isinstance(images, list) and images:
+        first = images[0]
+        if isinstance(first, dict):
+            return first
+    image = result.get("image")
+    if isinstance(image, dict):
+        return image
+    if isinstance(result.get("url"), str):
+        return {"url": result["url"]}
+    return {}
+
+
+def _resolve_model_family(model_id: str) -> str:
+    lowered = str(model_id or "").lower()
+    if "flux" in lowered:
+        return "flux"
+    if "ideogram" in lowered:
+        return "ideogram"
+    if "recraft" in lowered:
+        return "recraft"
+    return "default"
+
+
+def _build_nsfw_negative_prompt(model_id: str) -> str:
+    family = _resolve_model_family(model_id)
+    return NSFW_NEGATIVE_PROMPTS.get(family, NSFW_NEGATIVE_PROMPTS["default"])
+
+
+def _resolve_avatar_models(nsfw: bool = False) -> tuple[str, str, list[str], str]:
+    avatar = load_config().get("avatar", {})
+    default_model = avatar.get("default_model", "fal-ai/ideogram/character")
+    edit_model = avatar.get("edit_model", "fal-ai/flux-pro/kontext")
+    fallback_models = [str(model).strip() for model in avatar.get("fallback_models", []) if str(model).strip()]
+    safety_tolerance = str(avatar.get("safety_tolerance", "2"))
+    if nsfw:
+        default_model = avatar.get("nsfw_default_model", "fal-ai/flux/dev")
+        edit_model = avatar.get("nsfw_edit_model", edit_model)
+        fallback_models = [
+            str(model).strip()
+            for model in avatar.get("nsfw_fallback_models", fallback_models)
+            if str(model).strip()
+        ]
+        safety_tolerance = str(avatar.get("nsfw_safety_tolerance", safety_tolerance))
+    return default_model, edit_model, fallback_models, safety_tolerance
+
+
 def generate_base_avatar(
     prompt: str,
     reference_image_urls: list[str] | None = None,
     tags: list[str] | None = None,
     aspect_ratio: str = "3:4",
+    *,
+    character_id: str = "lilly",
+    slot: str | None = None,
+    nsfw: bool = False,
 ) -> dict:
-    config = load_config()
-    avatar = config.get("avatar", {})
-    configured_model = avatar.get("default_model", "fal-ai/ideogram/character")
-    model_id = configured_model
+    avatar = load_config().get("avatar", {})
+    provider = avatar.get("provider", "fal")
+    if provider != "fal":
+        raise RuntimeError(f"Unsupported image provider: {provider}")
 
+    configured_model, _, fallback_models, safety_tolerance = _resolve_avatar_models(nsfw=nsfw)
+    model_id = configured_model
+    normalized_tags = tags or ["default"]
+    effective_prompt = prompt
+    if nsfw and NSFW_PROMPT_SUFFIX.lower() not in prompt.lower():
+        effective_prompt = f"{prompt.strip()}, {NSFW_PROMPT_SUFFIX}"
     if reference_image_urls:
         payload = {
-            "prompt": prompt,
+            "prompt": effective_prompt,
             "reference_image_urls": reference_image_urls,
             "num_images": 1,
             "image_size": "portrait_4_3",
             "style": "REALISTIC",
             "expand_prompt": True,
+            "safety_tolerance": safety_tolerance,
         }
     else:
-        model_id = "fal-ai/flux-pro/kontext/text-to-image"
         payload = {
-            "prompt": prompt,
+            "prompt": effective_prompt,
             "num_images": 1,
             "aspect_ratio": aspect_ratio,
             "output_format": "jpeg",
-            "safety_tolerance": "2",
+            "safety_tolerance": safety_tolerance,
         }
+    if nsfw:
+        payload["negative_prompt"] = _build_nsfw_negative_prompt(model_id)
 
-    result = _fal_request(model_id, payload)
-    first_image = (result.get("images") or [{}])[0]
+    candidate_models = [model_id, *fallback_models]
+    model_id, result = _fal_request_with_fallbacks(candidate_models, payload)
+    first_image = _extract_first_image(result)
     image_url = first_image.get("url")
     if not image_url:
         raise RuntimeError("fal response did not include an image URL.")
 
-    asset_id = f"lilly_{uuid.uuid4().hex[:12]}"
-    file_path = _download_image(image_url, asset_id)
+    normalized_character_id = _normalize_character_id(character_id)
+    asset_id = f"{normalized_character_id}_{uuid.uuid4().hex[:12]}"
+    file_path = _download_image(image_url, asset_id, normalized_character_id)
     record = {
         "id": asset_id,
+        "character_id": normalized_character_id,
+        "slot": _normalize_slot(slot, normalized_tags),
         "kind": "base",
+        "provider": provider,
         "model": model_id,
-        "prompt": prompt,
-        "tags": tags or ["default"],
-        "category": _infer_category(tags or ["default"]),
-        "is_primary": "canonical" in {tag.strip().lower() for tag in tags or []},
+        "prompt": effective_prompt,
+        "tags": normalized_tags,
+        "category": _infer_category(normalized_tags),
+        "is_primary": "canonical" in {tag.strip().lower() for tag in normalized_tags},
         "source_url": image_url,
-        "local_url": f"/generated/avatar/{file_path.name}",
+        "local_url": f"/generated/avatar/{normalized_character_id}/{file_path.name}",
         "local_path": str(file_path),
         "width": first_image.get("width"),
         "height": first_image.get("height"),
@@ -214,45 +779,63 @@ def edit_avatar_asset(
     asset_id: str,
     tags: list[str] | None = None,
     model_id: str | None = None,
+    *,
+    character_id: str | None = None,
+    slot: str | None = None,
+    nsfw: bool = False,
 ) -> dict:
-    source = get_avatar_asset(asset_id)
+    source = get_avatar_asset(asset_id, character_id=character_id)
     if not source:
         raise RuntimeError(f"Avatar asset not found: {asset_id}")
 
-    config = load_config()
-    avatar = config.get("avatar", {})
-    selected_model = model_id or avatar.get("edit_model", "fal-ai/flux-pro/kontext")
+    avatar = load_config().get("avatar", {})
+    provider = avatar.get("provider", "fal")
+    if provider != "fal":
+        raise RuntimeError(f"Unsupported image provider: {provider}")
+
+    _, configured_edit_model, fallback_models, safety_tolerance = _resolve_avatar_models(nsfw=nsfw)
+    selected_model = model_id or configured_edit_model
     image_url = source.get("source_url")
     if not image_url:
         raise RuntimeError("Selected asset does not have a source URL for editing.")
 
-    result = _fal_request(
-        selected_model,
-        {
-            "prompt": prompt,
-            "image_url": image_url,
-            "num_images": 1,
-            "output_format": "jpeg",
-            "safety_tolerance": "2",
-        },
-    )
-    first_image = (result.get("images") or [{}])[0]
+    effective_prompt = prompt
+    if nsfw and NSFW_PROMPT_SUFFIX.lower() not in prompt.lower():
+        effective_prompt = f"{prompt.strip()}, {NSFW_PROMPT_SUFFIX}"
+    payload = {
+        "prompt": effective_prompt,
+        "image_url": image_url,
+        "num_images": 1,
+        "output_format": "jpeg",
+        "safety_tolerance": safety_tolerance,
+    }
+    if nsfw:
+        payload["negative_prompt"] = _build_nsfw_negative_prompt(selected_model)
+
+    candidate_models = [selected_model, *fallback_models]
+    selected_model, result = _fal_request_with_fallbacks(candidate_models, payload)
+    first_image = _extract_first_image(result)
     edited_url = first_image.get("url")
     if not edited_url:
         raise RuntimeError("fal edit response did not include an image URL.")
 
-    new_asset_id = f"lilly_{uuid.uuid4().hex[:12]}"
-    file_path = _download_image(edited_url, new_asset_id)
+    normalized_character_id = source["character_id"]
+    new_asset_id = f"{normalized_character_id}_{uuid.uuid4().hex[:12]}"
+    normalized_tags = tags or ["variant"]
+    file_path = _download_image(edited_url, new_asset_id, normalized_character_id)
     record = {
         "id": new_asset_id,
+        "character_id": normalized_character_id,
+        "slot": _normalize_slot(slot, normalized_tags or source.get("tags", [])),
         "kind": "edit",
+        "provider": provider,
         "model": selected_model,
-        "prompt": prompt,
-        "tags": tags or ["variant"],
-        "category": _infer_category(tags or ["variant"]),
+        "prompt": effective_prompt,
+        "tags": normalized_tags,
+        "category": _infer_category(normalized_tags),
         "is_primary": False,
         "source_url": edited_url,
-        "local_url": f"/generated/avatar/{file_path.name}",
+        "local_url": f"/generated/avatar/{normalized_character_id}/{file_path.name}",
         "local_path": str(file_path),
         "width": first_image.get("width"),
         "height": first_image.get("height"),
@@ -260,3 +843,294 @@ def edit_avatar_asset(
         "parent_asset_id": asset_id,
     }
     return _save_asset_record(record)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _normalize_outfit_slots(slots: dict | None) -> dict[str, str | None]:
+    raw = slots or {}
+    normalized: dict[str, str | None] = {}
+    for slot in ("top", "bottom", "shoes", "extras", "fullbody"):
+        value = raw.get(slot)
+        normalized[slot] = str(value).strip() if value else None
+    return normalized
+
+
+def _resolve_outfit_preview_asset(slots: dict[str, str | None]) -> str | None:
+    if slots.get("fullbody"):
+        return slots["fullbody"]
+    for slot in ("top", "bottom", "extras", "shoes"):
+        if slots.get(slot):
+            return slots[slot]
+    return None
+
+
+def _normalize_asset_id_map(value: dict | None) -> dict[str, str]:
+    return {
+        str(key).strip(): str(asset_id).strip()
+        for key, asset_id in (value or {}).items()
+        if str(key).strip() and str(asset_id).strip()
+    }
+
+
+def resolve_look_pack_status(
+    *,
+    expression_base_asset_id: str | None,
+    expression_variants: dict | None,
+    talk_variants: dict | None,
+) -> dict:
+    expression_map = _normalize_asset_id_map(expression_variants)
+    talk_map = _normalize_asset_id_map(talk_variants)
+    if not expression_base_asset_id:
+        return {"look_pack_status": "missing", "look_pack_missing": list(LOOK_PACK_REQUIRED_EXPRESSIONS)}
+
+    missing = [
+        key
+        for key in LOOK_PACK_REQUIRED_EXPRESSIONS
+        if not expression_map.get(key) or not talk_map.get(key)
+    ]
+    if not missing:
+        status = "ready"
+    elif expression_map or talk_map:
+        status = "partial"
+    else:
+        status = "missing"
+    return {"look_pack_status": status, "look_pack_missing": missing}
+
+
+def resolve_missing_look_pack_jobs(
+    *,
+    character_id: str = "lilly",
+    base_asset_id: str | None,
+    expression_variants: dict | None = None,
+    talk_variants: dict | None = None,
+    required_expressions: list[str] | tuple[str, ...] | None = None,
+) -> dict:
+    expression_pack = _resolve_outfit_expression_pack(
+        character_id=character_id,
+        base_asset_id=base_asset_id,
+        expression_variants=expression_variants,
+        talk_variants=talk_variants,
+    )
+    required = [
+        key
+        for key in (required_expressions or LOOK_PACK_REQUIRED_EXPRESSIONS)
+        if _normalize_expression_key(key)
+    ]
+    expression_map = _normalize_asset_id_map(expression_pack.get("expression_variants"))
+    talk_map = _normalize_asset_id_map(expression_pack.get("talk_variants"))
+    jobs: list[dict] = []
+    for key in required:
+        normalized_key = _normalize_expression_key(key)
+        if not normalized_key:
+            continue
+        if not expression_map.get(normalized_key):
+            jobs.append({"expression_key": normalized_key, "talk_variant": False})
+        if not talk_map.get(normalized_key):
+            jobs.append({"expression_key": normalized_key, "talk_variant": True})
+
+    return {
+        **expression_pack,
+        **resolve_look_pack_status(
+            expression_base_asset_id=expression_pack.get("expression_base_asset_id"),
+            expression_variants=expression_map,
+            talk_variants=talk_map,
+        ),
+        "required_expressions": required,
+        "missing_jobs": jobs,
+    }
+
+
+def _resolve_outfit_expression_pack(
+    *,
+    character_id: str,
+    base_asset_id: str | None,
+    expression_variants: dict | None = None,
+    talk_variants: dict | None = None,
+) -> dict:
+    assets = list_avatar_assets(character_id=character_id)
+    by_id = {asset["id"]: asset for asset in assets}
+    normalized_base_id = str(base_asset_id or "").strip() or None
+
+    if normalized_base_id:
+        base_asset = by_id.get(normalized_base_id)
+        if base_asset and base_asset.get("expression_variant_of"):
+            normalized_base_id = str(base_asset.get("expression_variant_of") or "").strip() or normalized_base_id
+    else:
+        base_asset = None
+
+    base_asset = by_id.get(normalized_base_id) if normalized_base_id else None
+    derived_expression_variants = _normalize_asset_id_map(expression_variants)
+    derived_talk_variants = _normalize_asset_id_map(talk_variants)
+
+    if base_asset:
+        if not derived_expression_variants:
+            derived_expression_variants = _normalize_asset_id_map(base_asset.get("expression_variants"))
+        if not derived_talk_variants:
+            derived_talk_variants = _normalize_asset_id_map(base_asset.get("talk_variants"))
+
+    known_asset_ids = set(by_id)
+    if known_asset_ids:
+        derived_expression_variants = {
+            key: value
+            for key, value in derived_expression_variants.items()
+            if value in known_asset_ids
+        }
+        derived_talk_variants = {
+            key: value
+            for key, value in derived_talk_variants.items()
+            if value in known_asset_ids
+        }
+
+    return {
+        "expression_base_asset_id": normalized_base_id,
+        "expression_variants": derived_expression_variants if normalized_base_id else {},
+        "talk_variants": derived_talk_variants if normalized_base_id else {},
+    }
+
+
+def _normalize_outfit_record(record: dict) -> dict:
+    normalized = {**record}
+    normalized["id"] = str(record.get("id") or "").strip()
+    normalized["character_id"] = _normalize_character_id(record.get("character_id"))
+    normalized["name"] = str(record.get("name") or "Untitled Outfit").strip() or "Untitled Outfit"
+    normalized["tags"] = [str(tag).strip() for tag in record.get("tags", []) if str(tag).strip()]
+    normalized["slots"] = _normalize_outfit_slots(record.get("slots"))
+    normalized["preview_asset_id"] = (
+        str(record.get("preview_asset_id")).strip()
+        if record.get("preview_asset_id")
+        else _resolve_outfit_preview_asset(normalized["slots"])
+    )
+    normalized["expression_base_asset_id"] = (
+        str(record.get("expression_base_asset_id")).strip()
+        if record.get("expression_base_asset_id")
+        else None
+    )
+    normalized["expression_variants"] = _normalize_asset_id_map(record.get("expression_variants"))
+    normalized["talk_variants"] = _normalize_asset_id_map(record.get("talk_variants"))
+    refreshed_pack = _resolve_outfit_expression_pack(
+        character_id=normalized["character_id"],
+        base_asset_id=normalized["expression_base_asset_id"] or normalized["preview_asset_id"],
+        expression_variants=normalized["expression_variants"],
+        talk_variants=normalized["talk_variants"],
+    )
+    normalized.update(refreshed_pack)
+    normalized.update(
+        resolve_look_pack_status(
+            expression_base_asset_id=normalized["expression_base_asset_id"],
+            expression_variants=normalized["expression_variants"],
+            talk_variants=normalized["talk_variants"],
+        )
+    )
+    normalized["created_at"] = record.get("created_at") or _utc_now_iso()
+    normalized["updated_at"] = record.get("updated_at") or normalized["created_at"]
+    return normalized
+
+
+def list_avatar_outfits(character_id: str = "lilly") -> list[dict]:
+    normalized_character_id = _normalize_character_id(character_id)
+    config = load_config()
+    outfits = [
+        _normalize_outfit_record(record)
+        for record in config.get("outfits", [])
+        if _normalize_character_id(record.get("character_id")) == normalized_character_id
+    ]
+    outfits.sort(
+        key=lambda item: (
+            0 if item.get("preview_asset_id") else 1,
+            item.get("name", "").lower(),
+            item.get("updated_at", ""),
+        )
+    )
+    return outfits
+
+
+def save_avatar_outfit(
+    *,
+    name: str,
+    character_id: str = "lilly",
+    tags: list[str] | None = None,
+    slots: dict | None = None,
+    outfit_id: str | None = None,
+    expression_base_asset_id: str | None = None,
+    expression_variants: dict | None = None,
+    talk_variants: dict | None = None,
+) -> dict:
+    normalized_character_id = _normalize_character_id(character_id)
+    normalized_slots = _normalize_outfit_slots(slots)
+
+    if not name.strip():
+        raise RuntimeError("Outfit name is required.")
+
+    for slot, asset_id in normalized_slots.items():
+        if not asset_id:
+            continue
+        asset = get_avatar_asset(asset_id, character_id=normalized_character_id)
+        if not asset:
+            raise RuntimeError(f"Asset not found for slot '{slot}': {asset_id}")
+
+    now = _utc_now_iso()
+    preview_asset_id = _resolve_outfit_preview_asset(normalized_slots)
+    pack_base_asset_id = expression_base_asset_id or preview_asset_id
+    if pack_base_asset_id and not get_avatar_asset(pack_base_asset_id, character_id=normalized_character_id):
+        raise RuntimeError(f"Expression base asset not found: {pack_base_asset_id}")
+    expression_pack = _resolve_outfit_expression_pack(
+        character_id=normalized_character_id,
+        base_asset_id=pack_base_asset_id,
+        expression_variants=expression_variants,
+        talk_variants=talk_variants,
+    )
+    record = _normalize_outfit_record(
+        {
+            "id": outfit_id or f"{normalized_character_id}_outfit_{uuid.uuid4().hex[:10]}",
+            "character_id": normalized_character_id,
+            "name": name,
+            "tags": tags or [],
+            "slots": normalized_slots,
+            "preview_asset_id": preview_asset_id,
+            **expression_pack,
+            "updated_at": now,
+        }
+    )
+
+    with _OUTFIT_CONFIG_WRITE_LOCK:
+        config = load_config()
+        outfits = []
+        replaced = False
+        for current in config.get("outfits", []):
+            normalized_current = _normalize_outfit_record(current)
+            if normalized_current["id"] == record["id"]:
+                record["created_at"] = normalized_current.get("created_at") or record["created_at"]
+                outfits.append(record)
+                replaced = True
+            else:
+                outfits.append(normalized_current)
+        if not replaced:
+            outfits.append(record)
+        config["outfits"] = outfits
+        save_config(config)
+    return record
+
+
+def delete_avatar_outfit(outfit_id: str, *, character_id: str | None = None) -> bool:
+    normalized_character_id = _normalize_character_id(character_id) if character_id else None
+    with _OUTFIT_CONFIG_WRITE_LOCK:
+        config = load_config()
+        original_outfits = config.get("outfits", [])
+        kept_outfits = []
+        removed = False
+        for current in original_outfits:
+            normalized_current = _normalize_outfit_record(current)
+            if normalized_current["id"] != outfit_id:
+                kept_outfits.append(normalized_current)
+                continue
+            if normalized_character_id and normalized_current["character_id"] != normalized_character_id:
+                kept_outfits.append(normalized_current)
+                continue
+            removed = True
+        if removed:
+            config["outfits"] = kept_outfits
+            save_config(config)
+    return removed

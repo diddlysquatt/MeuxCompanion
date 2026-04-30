@@ -23,6 +23,11 @@
   --rose-400: #ff5e8f;
   --rose-500: #ff3572;
   --rose-600: #e21a5a;
+  --crimson-500: #c40d4d;
+  --crimson-700: #7a0530;
+  --gold-300: #ffe8a3;
+  --gold-500: #f5b342;
+  --blush-200: #ffd0db;
 
   --amber-300: #ffc978;
   --amber-400: #ffb04c;
@@ -76,17 +81,38 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: hidden;
 }
 
 body {
+  /* Hotter default: pink-dominant wash with a touch of heat and a cool bloom
+     opposite it. NSFW mode pushes this further (see .nsfw-on below). */
   background:
-    radial-gradient(ellipse 80% 50% at 18% 12%, rgba(255, 94, 143, 0.18), transparent 60%),
-    radial-gradient(ellipse 70% 55% at 82% 88%, rgba(56, 212, 239, 0.12), transparent 60%),
-    radial-gradient(ellipse 65% 45% at 90% 15%, rgba(255, 176, 76, 0.1), transparent 70%),
-    radial-gradient(ellipse 90% 70% at 50% 100%, rgba(178, 139, 255, 0.09), transparent 70%),
-    linear-gradient(180deg, var(--ink-900) 0%, #070912 60%, var(--ink-900) 100%);
+    radial-gradient(ellipse 75% 50% at 15% 8%, rgba(255, 53, 114, 0.22), transparent 60%),
+    radial-gradient(ellipse 65% 50% at 88% 92%, rgba(255, 94, 143, 0.16), transparent 60%),
+    radial-gradient(ellipse 65% 45% at 92% 12%, rgba(255, 139, 42, 0.12), transparent 70%),
+    radial-gradient(ellipse 90% 70% at 50% 100%, rgba(178, 139, 255, 0.10), transparent 70%),
+    linear-gradient(180deg, var(--ink-900) 0%, #060710 60%, var(--ink-900) 100%);
   background-attachment: fixed;
+}
+
+/* NSFW mode: heavier red/pink wash, subtle warm vignette, stage glows get hotter.
+   Toggled by adding/removing class 'nsfw-on' on document.documentElement. */
+html.nsfw-on body {
+  background:
+    radial-gradient(ellipse 82% 58% at 14% 6%, rgba(196, 13, 77, 0.42), transparent 64%),
+    radial-gradient(ellipse 68% 54% at 92% 94%, rgba(255, 53, 114, 0.28), transparent 62%),
+    radial-gradient(ellipse 58% 40% at 88% 12%, rgba(245, 179, 66, 0.16), transparent 72%),
+    radial-gradient(ellipse 96% 80% at 50% 100%, rgba(122, 5, 48, 0.26), transparent 70%),
+    linear-gradient(180deg, #1b060e 0%, #12030b 48%, #230811 100%);
+  background-attachment: fixed;
+}
+
+html.nsfw-on {
+  --rose-400: #ff2e7d;
+  --rose-500: #ff0a64;
+  --shadow-glow-rose: 0 0 52px -6px rgba(255, 10, 100, 0.6);
 }
 
 ::selection {
@@ -95,18 +121,28 @@ body {
 }
 
 /* ─── Layout utilities ─── */
+/* Shell padding stays tight to reclaim edge pixels; vertical rhythm is held
+   by inner cards so the top bar sits close to the viewport edge. */
 .lilly-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 20px;
+  gap: 14px;
+  padding: 12px;
+}
+
+@media (min-width: 768px) {
+  .lilly-shell {
+    gap: 16px;
+    padding: 16px;
+  }
 }
 
 @media (min-width: 1280px) {
   .lilly-shell {
-    padding: 28px;
-    gap: 24px;
+    padding: 20px;
+    gap: 18px;
   }
 }
 
@@ -248,6 +284,17 @@ select {
   box-shadow: 0 14px 34px -8px rgba(255, 73, 129, 0.8);
 }
 
+.lilly-btn-hot {
+  background: linear-gradient(135deg, var(--crimson-500) 0%, var(--gold-500) 100%);
+  border-color: rgba(255, 208, 219, 0.45);
+  color: #fff;
+  box-shadow: 0 14px 36px -10px rgba(196, 13, 77, 0.8), 0 0 32px -10px rgba(245, 179, 66, 0.5);
+}
+.lilly-btn-hot:hover:not(:disabled) {
+  background: linear-gradient(135deg, #d60f58 0%, #ffca63 100%);
+  box-shadow: 0 18px 40px -10px rgba(196, 13, 77, 0.85), 0 0 40px -10px rgba(245, 179, 66, 0.6);
+}
+
 .lilly-btn-ghost {
   background: transparent;
   border-color: transparent;
@@ -280,6 +327,16 @@ select {
 @keyframes slideUp {
   from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideInRight {
+  from { opacity: 0; transform: translateX(100%); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes scrimFadeIn {
+  from { opacity: 0; backdrop-filter: blur(0); }
+  to { opacity: 1; backdrop-filter: blur(6px); }
 }
 
 @keyframes floatY {
@@ -366,9 +423,12 @@ select {
 
 .animate-fade-in { animation: fadeIn 320ms var(--ease-smooth) both; }
 .animate-slide-up { animation: slideUp 380ms var(--ease-spring) both; }
+.animate-slide-in-right { animation: slideInRight 380ms var(--ease-spring) both; }
+.animate-scrim-in { animation: scrimFadeIn 260ms var(--ease-smooth) both; }
 .animate-float-y { animation: floatY 4s ease-in-out infinite; }
 .animate-breathe { animation: breathe 3.5s ease-in-out infinite; }
 .animate-mood-spin { animation: moodRingSpin 18s linear infinite; }
+.animate-mood-spin-slow { animation: moodRingSpin 42s linear infinite; }
 .animate-aurora { animation: auroraShift 12s ease-in-out infinite; }
 .animate-pulse-ring { animation: pulseRing 1.6s infinite; }
 .animate-sparkle { animation: sparkle 2.6s ease-in-out infinite; }
@@ -452,6 +512,7 @@ select {
   color: var(--text-primary);
   font-size: 14px;
   line-height: 1.5;
+  transition: border-color 220ms var(--ease-smooth), background-color 220ms var(--ease-smooth), box-shadow 220ms var(--ease-smooth);
   transition: all 220ms var(--ease-smooth);
 }
 .lilly-input:focus {
@@ -459,6 +520,20 @@ select {
   border-color: rgba(255, 94, 143, 0.5);
   background: rgba(255, 255, 255, 0.07);
   box-shadow: 0 0 0 3px rgba(255, 94, 143, 0.14);
+}
+
+.lilly-input::placeholder {
+  color: rgba(255, 255, 255, 0.32);
+  font-style: italic;
+}
+
+.lilly-input:focus::placeholder {
+  color: rgba(255, 255, 255, 0.22);
+}
+
+.lilly-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* Chat bubble helpers */
@@ -472,6 +547,28 @@ select {
   border: 1px solid rgba(255, 94, 143, 0.2);
   color: var(--text-primary);
   box-shadow: 0 8px 40px -18px rgba(255, 94, 143, 0.5);
+}
+html.nsfw-on .bubble-assistant {
+  background: linear-gradient(180deg, rgba(196, 13, 77, 0.24), rgba(245, 179, 66, 0.07));
+  border-color: rgba(255, 208, 219, 0.28);
+  box-shadow: 0 8px 42px -16px rgba(196, 13, 77, 0.75);
+}
+
+.surface-glass-rouge {
+  background: linear-gradient(180deg, rgba(44, 8, 22, 0.74), rgba(25, 6, 16, 0.88));
+  border: 1px solid rgba(255, 208, 219, 0.14);
+  backdrop-filter: blur(24px) saturate(155%);
+  -webkit-backdrop-filter: blur(24px) saturate(155%);
+}
+
+.vibe-chip-selected {
+  box-shadow: 0 0 24px -6px var(--rose-500);
+}
+
+body.shell-cinema main,
+body.shell-cinema aside {
+  opacity: 0.7;
+  transition: opacity 220ms var(--ease-smooth);
 }
 .bubble-assistant-task {
   background: linear-gradient(180deg, rgba(56, 212, 239, 0.13), rgba(56, 212, 239, 0.035));

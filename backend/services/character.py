@@ -4,11 +4,15 @@ import re
 import yaml
 from pathlib import Path
 
+from backend.services.config import load_config, save_config
+
 ROOT_DIR = Path(__file__).parent.parent.parent
 CHARACTERS_DIR = ROOT_DIR / "characters"
 MODELS_DIR = ROOT_DIR / "models" / "live2d"
+LIVE2D_MODEL_MAPPINGS_DIR = ROOT_DIR / "models" / "live2d_mappings"
 VRM_MODELS_DIR = ROOT_DIR / "models" / "vrm"
 DEFAULT_OPENCLAW_WORKSPACE = Path(r"\\wsl.localhost\Ubuntu\home\timse\.openclaw-telegram\workspace")
+CONFIG_SOURCE_TYPE = "config"
 
 # Standard VRM blend shape expressions
 VRM_EXPRESSIONS = ["happy", "angry", "sad", "relaxed", "surprised"]
@@ -34,6 +38,62 @@ def _read_text_file(path: Path) -> str:
     if not path.exists():
         return ""
     return path.read_text(encoding="utf-8").strip()
+
+
+def _load_config_character_records() -> list[dict]:
+    records = load_config().get("characters", [])
+    if not isinstance(records, list):
+        return []
+    return [record for record in records if isinstance(record, dict)]
+
+
+def _normalize_config_character(record: dict) -> dict:
+    character_id = _slugify(str(record.get("id") or record.get("name") or "character"))
+    name = str(record.get("name") or character_id).strip() or character_id
+    tone_blurb = str(record.get("tone_blurb") or "").strip()
+    seed_identity_text = str(record.get("seed_identity_text") or "").strip()
+    avatar_prompt = str(record.get("avatar_prompt") or "").strip()
+    voice = str(record.get("voice") or "alloy").strip() or "alloy"
+    live2d_model = str(record.get("live2d_model") or record.get("avatar_model") or "haru").strip() or "haru"
+    default_emotion = str(record.get("default_emotion") or "neutral").strip() or "neutral"
+
+    system_prompt = str(record.get("system_prompt") or "").strip()
+    if not system_prompt:
+        prompt_parts = [seed_identity_text]
+        if tone_blurb:
+            prompt_parts.append(f"Tone: {tone_blurb}")
+        if avatar_prompt:
+            prompt_parts.append(f"Visual identity: {avatar_prompt}")
+        system_prompt = "\n\n".join(part for part in prompt_parts if part).strip()
+
+    prompt_sections = {}
+    if system_prompt:
+        prompt_sections["legacy"] = system_prompt
+
+    return {
+        "id": character_id,
+        "name": name,
+        "tone_blurb": tone_blurb,
+        "seed_identity_text": seed_identity_text,
+        "avatar_prompt": avatar_prompt,
+        "live2d_model": live2d_model,
+        "voice": voice,
+        "default_emotion": default_emotion,
+        "system_prompt": system_prompt,
+        "prompt_sections": prompt_sections,
+        "source_type": CONFIG_SOURCE_TYPE,
+        "raw_content": system_prompt,
+    }
+
+
+def _list_config_characters() -> list[dict]:
+    return [_normalize_config_character(record) for record in _load_config_character_records()]
+
+
+def _save_config_characters(records: list[dict]) -> None:
+    config = load_config()
+    config["characters"] = records
+    save_config(config)
 
 
 def _iter_character_sources() -> list[tuple[str, Path, str]]:
@@ -160,35 +220,48 @@ def _load_character_from_markdown(character_id: str, filepath: Path) -> dict:
 
 def list_characters() -> list[dict]:
     """List all available characters."""
-    characters = []
+    characters_by_id: dict[str, dict] = {}
+
+    lilly_overlay = _load_lilly_overlay()
+    if lilly_overlay:
+        characters_by_id[lilly_overlay["id"]] = {
+            "id": lilly_overlay["id"],
+            "name": lilly_overlay["name"],
+            "live2d_model": lilly_overlay["live2d_model"],
+            "voice": lilly_overlay["voice"],
+            "default_emotion": lilly_overlay["default_emotion"],
+            "source_type": lilly_overlay["source_type"],
+        }
+
     for character_id, path, source_type in _iter_character_sources():
         if source_type == "directory":
             character = _load_character_from_directory(character_id, path)
         else:
             character = _load_character_from_markdown(character_id, path)
-        characters.append({
+        characters_by_id[character["id"]] = {
             "id": character["id"],
             "name": character["name"],
             "live2d_model": character["live2d_model"],
             "voice": character["voice"],
             "default_emotion": character["default_emotion"],
             "source_type": character["source_type"],
-        })
+        }
 
-    lilly_overlay = _load_lilly_overlay()
-    if lilly_overlay and not any(character["id"] == "lilly" for character in characters):
-        characters.insert(
-            0,
-            {
-                "id": lilly_overlay["id"],
-                "name": lilly_overlay["name"],
-                "live2d_model": lilly_overlay["live2d_model"],
-                "voice": lilly_overlay["voice"],
-                "default_emotion": lilly_overlay["default_emotion"],
-                "source_type": lilly_overlay["source_type"],
-            },
-        )
-    return characters
+    for character in _list_config_characters():
+        characters_by_id[character["id"]] = {
+            "id": character["id"],
+            "name": character["name"],
+            "live2d_model": character["live2d_model"],
+            "voice": character["voice"],
+            "default_emotion": character["default_emotion"],
+            "source_type": character["source_type"],
+        }
+
+    ordered: list[dict] = []
+    if "lilly" in characters_by_id:
+        ordered.append(characters_by_id.pop("lilly"))
+    ordered.extend(sorted(characters_by_id.values(), key=lambda item: item["name"].lower()))
+    return ordered
 
 
 _char_cache: dict[str, tuple[tuple[tuple[str, int], ...], dict]] = {}
@@ -216,6 +289,10 @@ def _get_character_signature(path: Path, source_type: str) -> tuple[tuple[str, i
 
 def load_character(character_id: str) -> dict | None:
     """Load a character by ID (cached, invalidated on file change)."""
+    config_character = next((item for item in _list_config_characters() if item["id"] == character_id), None)
+    if config_character:
+        return config_character
+
     if character_id == "lilly":
         overlay = _load_lilly_overlay()
         if overlay:
@@ -237,6 +314,67 @@ def load_character(character_id: str) -> dict | None:
         result = _load_character_from_markdown(character_id, path)
     _char_cache[character_id] = (signature, result)
     return result
+
+
+def create_config_character(
+    name: str,
+    tone_blurb: str,
+    seed_identity_text: str,
+    *,
+    live2d_model: str = "haru",
+    voice: str = "alloy",
+    avatar_prompt: str = "",
+    default_emotion: str = "neutral",
+) -> dict:
+    existing_ids = {character["id"] for character in list_characters()}
+    character_id = _slugify(name)
+    original_id = character_id
+    suffix = 2
+    while character_id in existing_ids:
+        character_id = f"{original_id}_{suffix}"
+        suffix += 1
+
+    records = _load_config_character_records()
+    record = {
+        "id": character_id,
+        "name": name.strip() or character_id,
+        "tone_blurb": tone_blurb.strip(),
+        "seed_identity_text": seed_identity_text.strip(),
+        "live2d_model": live2d_model,
+        "voice": voice,
+        "avatar_prompt": avatar_prompt.strip(),
+        "default_emotion": default_emotion,
+    }
+    records.append(record)
+    _save_config_characters(records)
+    _char_cache.pop(character_id, None)
+    created = load_character(character_id)
+    if not created:
+        raise RuntimeError(f"Failed to create character: {character_id}")
+    return created
+
+
+def activate_character(character_id: str) -> None:
+    if not load_character(character_id):
+        raise ValueError(f"Character not found: {character_id}")
+    config = load_config()
+    config["active_character"] = character_id
+    save_config(config)
+
+
+def delete_config_character(character_id: str) -> bool:
+    records = _load_config_character_records()
+    kept = [record for record in records if _slugify(str(record.get("id") or record.get("name") or "")) != character_id]
+    if len(kept) == len(records):
+        return False
+
+    config = load_config()
+    config["characters"] = kept
+    if config.get("active_character") == character_id:
+        config["active_character"] = "lilly"
+    save_config(config)
+    _char_cache.pop(character_id, None)
+    return True
 
 
 def _detect_model_type(model_id: str) -> str | None:
@@ -352,91 +490,140 @@ DEFAULT_PARAMS = {
 }
 
 
+def _read_json_file(path: Path | None) -> dict:
+    if not path or not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, ValueError):
+        return {}
+
+
+def _inspect_live2d_model(model_dir: Path, model3_path: Path) -> dict:
+    model_data = _read_json_file(model3_path)
+    refs = model_data.get("FileReferences", {}) if isinstance(model_data, dict) else {}
+    groups = model_data.get("Groups", []) if isinstance(model_data, dict) else []
+    expressions = refs.get("Expressions", []) if isinstance(refs, dict) else []
+    motions = refs.get("Motions", {}) if isinstance(refs, dict) else {}
+    loose_expression_files = sorted(
+        str(path.relative_to(model3_path.parent)).replace("\\", "/")
+        for path in model3_path.parent.rglob("*.exp3.json")
+        if not any(part.startswith(".") for part in path.relative_to(model3_path.parent).parts)
+    )
+
+    cdi_path = None
+    display_info = refs.get("DisplayInfo") if isinstance(refs, dict) else None
+    if display_info:
+        cdi_path = model3_path.parent / str(display_info)
+    elif model3_path.parent.exists():
+        cdi_candidates = sorted(model3_path.parent.glob("*.cdi3.json"))
+        cdi_path = cdi_candidates[0] if cdi_candidates else None
+    cdi_data = _read_json_file(cdi_path)
+    param_ids = [
+        str(param.get("Id"))
+        for param in cdi_data.get("Parameters", [])
+        if isinstance(param, dict) and param.get("Id")
+    ]
+
+    lip_sync_ids: list[str] = []
+    for group in groups if isinstance(groups, list) else []:
+        if not isinstance(group, dict):
+            continue
+        if group.get("Name") != "LipSync":
+            continue
+        lip_sync_ids.extend(str(item) for item in group.get("Ids", []) if str(item).strip())
+
+    if not lip_sync_ids and "ParamMouthOpenY" in param_ids:
+        lip_sync_ids = ["ParamMouthOpenY"]
+
+    motion_groups = sorted(
+        group_name
+        for group_name, items in motions.items()
+        if isinstance(group_name, str) and isinstance(items, list) and items
+    )
+    motion_count = sum(len(items) for items in motions.values() if isinstance(items, list))
+
+    return {
+        "has_lipsync": bool(lip_sync_ids),
+        "lip_sync_params": lip_sync_ids,
+        "expression_count": len(expressions) if isinstance(expressions, list) else 0,
+        "loose_expression_count": len(loose_expression_files),
+        "loose_expression_files": loose_expression_files,
+        "motion_groups": motion_groups,
+        "motion_count": motion_count,
+        "has_physics": bool(refs.get("Physics")) or any(model3_path.parent.glob("*.physics3.json")),
+        "has_pose": bool(refs.get("Pose")) or any(model3_path.parent.glob("*.pose3.json")),
+        "has_userdata": bool(refs.get("UserData")) or any(model3_path.parent.glob("*.userdata3.json")),
+        "param_ids": param_ids,
+    }
+
+
 def _find_model3_json(model_dir: Path) -> Path | None:
-    """Find .model3.json, checking the directory and one level of subdirectories."""
-    model_files = list(model_dir.glob("*.model3.json"))
+    """Find a Cubism model file anywhere inside an imported rig folder."""
+    model_files = sorted(
+        path
+        for path in model_dir.rglob("*.model3.json")
+        if not any(part.startswith(".") for part in path.relative_to(model_dir).parts)
+    )
     if model_files:
         return model_files[0]
-    # Check subdirectories
-    for subdir in model_dir.iterdir():
-        if subdir.is_dir() and not subdir.name.startswith("."):
-            model_files = list(subdir.glob("*.model3.json"))
-            if model_files:
-                return model_files[0]
     return None
 
 
-def _auto_generate_mapping(model_dir: Path) -> dict:
-    """Auto-generate a mapping.json with canvas params only.
-    Expression mappings are never auto-generated — they must be configured
-    manually by the user in the frontend ModelSettings UI."""
-    model3_path = _find_model3_json(model_dir)
-    if not model3_path:
-        return {"params": DEFAULT_PARAMS}
+def _model_mapping_path(model_id: str) -> Path:
+    return LIVE2D_MODEL_MAPPINGS_DIR / f"{model_id}.json"
 
-    actual_dir = model3_path.parent
+
+def _read_model_mapping(path: Path) -> dict | None:
     try:
-        model_data = json.loads(model3_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, ValueError):
-        return {"params": DEFAULT_PARAMS}
+        mapping = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, ValueError):
+        return None
+    if not isinstance(mapping, dict) or not mapping.get("params"):
+        return None
+    return mapping
 
-    expressions = model_data.get("FileReferences", {}).get("Expressions", [])
 
-    # Auto-patch: find loose .exp3.json files and add them to model3.json
-    patched = False
-    if not expressions:
-        loose_exps = list(actual_dir.glob("*.exp3.json"))
-        for exp_file in loose_exps:
-            name = exp_file.stem.replace(".exp3", "")
-            expressions.append({"Name": name, "File": exp_file.name})
-            patched = True
+def _write_companion_model_mapping(model_id: str, mapping: dict) -> None:
+    LIVE2D_MODEL_MAPPINGS_DIR.mkdir(parents=True, exist_ok=True)
+    path = _model_mapping_path(model_id)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(mapping, indent=2), encoding="utf-8")
+    tmp_path.replace(path)
 
-    # Auto-patch: fix empty LipSync group if ParamMouthOpenY exists in the model
-    groups = model_data.get("Groups", [])
-    for g in groups:
-        if g.get("Name") == "LipSync" and not g.get("Ids"):
-            cdi_files = list(actual_dir.glob("*.cdi3.json"))
-            if cdi_files:
-                cdi_data = json.loads(cdi_files[0].read_text(encoding="utf-8"))
-                param_ids = [p["Id"] for p in cdi_data.get("Parameters", [])]
-                if "ParamMouthOpenY" in param_ids:
-                    g["Ids"] = ["ParamMouthOpenY"]
-                    patched = True
 
-    if patched:
-        model_data.setdefault("FileReferences", {})["Expressions"] = expressions
-        model_data["Groups"] = groups
-        model3_path.write_text(
-            json.dumps(model_data, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
-
-    # mapping.json stores only params (canvas rendering config)
+def _auto_generate_mapping(model_id: str) -> dict:
+    """Create companion-owned Live2D canvas params without editing vendor rigs."""
     mapping = {"params": DEFAULT_PARAMS}
-
-    mapping_path = model_dir / "mapping.json"
-    mapping_path.write_text(json.dumps(mapping, indent=2), encoding="utf-8")
-
+    _write_companion_model_mapping(model_id, mapping)
     return mapping
 
 
 def load_model_mapping(model_id: str) -> dict:
-    """Load the mapping.json for a Live2D model, auto-generating if missing.
-    mapping.json only contains params (canvas rendering config).
-    Expression mappings live in expression_mappings/{model_id}.json."""
+    """Load Live2D canvas params without writing into imported rig folders.
+
+    New mappings live in models/live2d_mappings/{model_id}.json. Existing
+    in-rig mapping.json files are still read for backward compatibility, but
+    runtime auto-generation only writes companion-owned sidecars.
+    """
     model_dir = MODELS_DIR / model_id
     if not model_dir.exists():
         return {"params": DEFAULT_PARAMS}
 
-    mapping_path = model_dir / "mapping.json"
-    if mapping_path.exists():
-        try:
-            mapping = json.loads(mapping_path.read_text(encoding="utf-8"))
-            if mapping.get("params"):
-                return mapping
-        except (json.JSONDecodeError, ValueError):
-            pass
+    companion_mapping_path = _model_mapping_path(model_id)
+    if companion_mapping_path.exists():
+        mapping = _read_model_mapping(companion_mapping_path)
+        if mapping:
+            return mapping
 
-    return _auto_generate_mapping(model_dir)
+    legacy_mapping_path = model_dir / "mapping.json"
+    if legacy_mapping_path.exists():
+        mapping = _read_model_mapping(legacy_mapping_path)
+        if mapping:
+            _write_companion_model_mapping(model_id, mapping)
+            return mapping
+
+    return _auto_generate_mapping(model_id)
 
 
 def list_all_models() -> list[dict]:
@@ -452,12 +639,17 @@ def list_all_models() -> list[dict]:
             if model3_path:
                 rel_path = model3_path.relative_to(MODELS_DIR)
                 mapping = load_model_mapping(model_dir.name)
+                capabilities = _inspect_live2d_model(model_dir, model3_path)
+                from backend.services.expressions import get_expression_mapping
+
                 models.append({
                     "id": model_dir.name,
                     "type": "live2d",
                     "model_file": model3_path.name,
-                    "path": f"/static/live2d/{rel_path}",
+                    "path": f"/static/live2d/{rel_path.as_posix()}",
                     "mapping": mapping,
+                    "expression_mapping": get_expression_mapping(model_dir.name),
+                    "capabilities": capabilities,
                 })
 
     # Scan VRM models
@@ -471,6 +663,8 @@ def list_all_models() -> list[dict]:
                 "model_file": vrm_file.name,
                 "path": f"/static/vrm/{vrm_file.name}",
                 "mapping": None,
+                "expression_mapping": None,
+                "capabilities": None,
             })
         # Check for .vrm files in subfolders
         for subdir in sorted(VRM_MODELS_DIR.iterdir()):
@@ -486,15 +680,17 @@ def list_all_models() -> list[dict]:
                     for anim_file in sorted(anim_dir.glob("*.fbx")):
                         animations.append({
                             "name": anim_file.stem,
-                            "path": f"/static/vrm/{subdir.name}/animations/{anim_file.name}",
+                            "path": f"/static/vrm/{subdir.name}/animations/{anim_file.name}".replace("\\", "/"),
                         })
                 models.append({
                     "id": subdir.name,
                     "type": "vrm",
                     "model_file": vrm_file.name,
-                    "path": f"/static/vrm/{subdir.name}/{vrm_file.name}",
+                    "path": f"/static/vrm/{subdir.name}/{vrm_file.name}".replace("\\", "/"),
                     "mapping": None,
+                    "expression_mapping": None,
                     "animations": animations,
+                    "capabilities": None,
                 })
 
     return models

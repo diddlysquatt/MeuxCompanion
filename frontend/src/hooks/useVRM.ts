@@ -1,8 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import * as THREE from "three";
-import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { AudioLevels } from "./useAudioAnalyser";
+
+type ThreeRuntime = typeof import("../renderers/threeStageRuntime")["THREE"];
+type VRMModule = typeof import("@pixiv/three-vrm");
+type GLTFLoaderModule = typeof import("three/examples/jsm/loaders/GLTFLoader.js");
+type VRM = import("@pixiv/three-vrm").VRM;
+type WebGLRenderer = InstanceType<ThreeRuntime["WebGLRenderer"]>;
+type Scene = InstanceType<ThreeRuntime["Scene"]>;
+type PerspectiveCamera = InstanceType<ThreeRuntime["PerspectiveCamera"]>;
+type Clock = InstanceType<ThreeRuntime["Clock"]>;
+type VRMRuntime = {
+  THREE: ThreeRuntime;
+  VRMLoaderPlugin: VRMModule["VRMLoaderPlugin"];
+  VRMUtils: VRMModule["VRMUtils"];
+  GLTFLoader: GLTFLoaderModule["GLTFLoader"];
+};
+
+let vrmRuntimePromise: Promise<VRMRuntime> | null = null;
+
+function loadVRMRuntime(): Promise<VRMRuntime> {
+  vrmRuntimePromise ??= Promise.all([
+    import("../renderers/threeStageRuntime"),
+    import("@pixiv/three-vrm"),
+    import("three/examples/jsm/loaders/GLTFLoader.js"),
+  ]).then(([threeModule, vrmModule, gltfModule]) => ({
+    THREE: threeModule.THREE,
+    VRMLoaderPlugin: vrmModule.VRMLoaderPlugin,
+    VRMUtils: vrmModule.VRMUtils,
+    GLTFLoader: gltfModule.GLTFLoader,
+  }));
+  return vrmRuntimePromise;
+}
 
 /** Blendshape name guesses by expected emotion label */
 const EMOTION_TO_EXPRESSION: Record<string, string[]> = {
@@ -32,11 +60,12 @@ export interface VRMDebugInfo {
 
 interface VRMRefs {
   canvas: HTMLCanvasElement | null;
-  renderer: THREE.WebGLRenderer | null;
-  scene: THREE.Scene | null;
-  camera: THREE.PerspectiveCamera | null;
+  runtime: VRMRuntime | null;
+  renderer: WebGLRenderer | null;
+  scene: Scene | null;
+  camera: PerspectiveCamera | null;
   vrm: VRM | null;
-  clock: THREE.Clock | null;
+  clock: Clock | null;
   raf: number | null;
   resizeObserver: ResizeObserver | null;
   resizeHandler: (() => void) | null;
@@ -49,6 +78,7 @@ interface VRMRefs {
   blinkTimer: number;
   speakingPulse: number;
   audioLevel: number;
+  blinkInterval: number;
   dragOffset: { x: number; y: number };
   zoom: number;
   framing: "full" | "half";
@@ -62,6 +92,7 @@ interface VRMRefs {
 export function useVRM(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
   const refs = useRef<VRMRefs>({
     canvas: null,
+    runtime: null,
     renderer: null,
     scene: null,
     camera: null,
@@ -79,13 +110,18 @@ export function useVRM(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
     blinkTimer: 0,
     speakingPulse: 0,
     audioLevel: 0,
+    blinkInterval: 3.8,
     dragOffset: { x: 0, y: 0 },
     zoom: 1,
     framing: "half",
   });
+  const tickRef = useRef<() => void>(() => {});
 
-  const ensureRenderer = useCallback((canvas: HTMLCanvasElement) => {
+  const ensureRenderer = useCallback(async (canvas: HTMLCanvasElement) => {
+    const runtime = await loadVRMRuntime();
+    const { THREE } = runtime;
     const r = refs.current;
+    r.runtime = runtime;
     if (r.renderer && r.canvas === canvas) return r;
 
     const renderer = new THREE.WebGLRenderer({
@@ -185,8 +221,10 @@ export function useVRM(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
         }
 
         // Blink every 3-5s; shorter during typing
-        if (r.blinkTimer > (r.typingReaction ? 2 + Math.random() * 1.5 : 3 + Math.random() * 2)) {
+        const nextBlinkInterval = r.typingReaction ? 2.4 : 3.8;
+        if (r.blinkTimer > r.blinkInterval) {
           r.blinkTimer = 0;
+          r.blinkInterval = nextBlinkInterval;
         }
         const blinkPhase = Math.min(1, Math.max(0, (0.15 - r.blinkTimer)) / 0.15) * 2;
         const blinkValue = blinkPhase > 1 ? 2 - blinkPhase : blinkPhase;
@@ -223,8 +261,12 @@ export function useVRM(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
     }
 
     r.renderer.render(r.scene, r.camera);
-    r.raf = requestAnimationFrame(tick);
+    r.raf = requestAnimationFrame(() => tickRef.current());
   }, []);
+
+  useEffect(() => {
+    tickRef.current = tick;
+  }, [tick]);
 
   const setupPointerTracking = useCallback((canvas: HTMLCanvasElement) => {
     const handler = (e: PointerEvent) => {
@@ -242,22 +284,23 @@ export function useVRM(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
       const canvas = canvasRef.current;
       if (!canvas) throw new Error("VRM canvas not ready");
 
-      const r = ensureRenderer(canvas);
+      const r = await ensureRenderer(canvas);
+      const runtime = r.runtime ?? await loadVRMRuntime();
 
       // Clean up any previous VRM
       if (r.vrm && r.scene) {
         r.scene.remove(r.vrm.scene);
-        VRMUtils.deepDispose(r.vrm.scene);
+        runtime.VRMUtils.deepDispose(r.vrm.scene);
         r.vrm = null;
       }
 
-      const loader = new GLTFLoader();
-      loader.register((parser) => new VRMLoaderPlugin(parser));
+      const loader = new runtime.GLTFLoader();
+      loader.register((parser) => new runtime.VRMLoaderPlugin(parser));
 
       const gltf = await loader.loadAsync(modelPath);
       const vrm: VRM = gltf.userData.vrm;
-      VRMUtils.removeUnnecessaryVertices(gltf.scene);
-      VRMUtils.combineSkeletons(gltf.scene);
+      runtime.VRMUtils.removeUnnecessaryVertices(gltf.scene);
+      runtime.VRMUtils.combineSkeletons(gltf.scene);
 
       vrm.scene.rotation.y = Math.PI; // face the camera
       vrm.scene.position.y = 0;
@@ -351,12 +394,13 @@ export function useVRM(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
 
   // Cleanup on unmount
   useEffect(() => {
+    const currentRefs = refs.current;
     return () => {
-      const r = refs.current;
+      const r = currentRefs;
       if (r.raf !== null) cancelAnimationFrame(r.raf);
       if (r.vrm && r.scene) {
         r.scene.remove(r.vrm.scene);
-        VRMUtils.deepDispose(r.vrm.scene);
+        r.runtime?.VRMUtils.deepDispose(r.vrm.scene);
       }
       r.renderer?.dispose();
     };

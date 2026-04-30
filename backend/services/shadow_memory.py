@@ -7,12 +7,19 @@ from pathlib import Path
 
 DEFAULT_OPENCLAW_WORKSPACE = Path(r"\\wsl.localhost\Ubuntu\home\timse\.openclaw-telegram\workspace")
 LEGACY_MEMORY_FILE = "MEMORY.md"
-LILLY_MEMORY_DIR = "lilly_companion"
+LEGACY_LILLY_MEMORY_DIR = "lilly_companion"
+CHARACTER_MEMORY_ROOT = Path("MEMORY") / "characters"
 DATE_NOTE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 FALLBACK_ASSISTANT_LINES = {
     "Sorry, I couldn't get that response through cleanly. Try again.",
     "Sorry, I couldn't respond right now...",
 }
+
+
+def _normalize_character_id(character_id: str | None) -> str:
+    normalized = str(character_id or "lilly").strip().lower().replace(" ", "_")
+    normalized = "".join(ch for ch in normalized if ch.isalnum() or ch in {"_", "-"})
+    return normalized or "lilly"
 
 
 def get_openclaw_workspace() -> Path:
@@ -22,36 +29,70 @@ def get_openclaw_workspace() -> Path:
     return DEFAULT_OPENCLAW_WORKSPACE
 
 
-def get_lilly_memory_root() -> Path:
-    root = get_openclaw_workspace() / LILLY_MEMORY_DIR
+def _get_legacy_lilly_root() -> Path:
+    return get_openclaw_workspace() / LEGACY_LILLY_MEMORY_DIR
+
+
+def _migrate_legacy_lilly_memory(character_root: Path) -> None:
+    legacy_root = _get_legacy_lilly_root()
+    if not legacy_root.exists():
+        return
+
+    legacy_summary = legacy_root / "MEMORY.md"
+    target_summary = character_root / "MEMORY.md"
+    if legacy_summary.exists() and not target_summary.exists():
+        target_summary.write_text(legacy_summary.read_text(encoding="utf-8"), encoding="utf-8")
+
+    legacy_daily_dir = legacy_root / "memory"
+    target_daily_dir = character_root / "memory"
+    target_daily_dir.mkdir(parents=True, exist_ok=True)
+    if legacy_daily_dir.exists():
+        for note_file in legacy_daily_dir.glob("*.md"):
+            target_path = target_daily_dir / note_file.name
+            if not target_path.exists():
+                shutil.copyfile(note_file, target_path)
+
+
+def get_character_memory_root(character_id: str = "lilly") -> Path:
+    normalized = _normalize_character_id(character_id)
+    root = get_openclaw_workspace() / CHARACTER_MEMORY_ROOT / normalized
     root.mkdir(parents=True, exist_ok=True)
+    if normalized == "lilly":
+        _migrate_legacy_lilly_memory(root)
     return root
 
 
-def get_memory_file() -> Path:
-    memory_file = get_lilly_memory_root() / "MEMORY.md"
-    if not memory_file.exists():
-        legacy_file = get_openclaw_workspace() / LEGACY_MEMORY_FILE
-        if legacy_file.exists():
-            shutil.copyfile(legacy_file, memory_file)
+def get_memory_file(character_id: str = "lilly") -> Path:
+    character_root = get_character_memory_root(character_id)
+    memory_file = character_root / "MEMORY.md"
+    if memory_file.exists():
+        return memory_file
+
+    identity_file = character_root / "identity.md"
+    if identity_file.exists():
+        return identity_file
+
+    legacy_file = get_openclaw_workspace() / LEGACY_MEMORY_FILE
+    if legacy_file.exists() and _normalize_character_id(character_id) == "lilly":
+        shutil.copyfile(legacy_file, memory_file)
     return memory_file
 
 
-def get_daily_memory_dir() -> Path:
-    daily_dir = get_lilly_memory_root() / "memory"
+def get_daily_memory_dir(character_id: str = "lilly") -> Path:
+    daily_dir = get_character_memory_root(character_id) / "memory"
     daily_dir.mkdir(parents=True, exist_ok=True)
     return daily_dir
 
 
-def read_shadow_memory_summary() -> str:
-    memory_file = get_memory_file()
+def read_shadow_memory_summary(character_id: str = "lilly") -> str:
+    memory_file = get_memory_file(character_id)
     if not memory_file.exists():
         return ""
     return memory_file.read_text(encoding="utf-8").strip()
 
 
-def read_recent_daily_notes(limit: int = 5, max_age_days: int = 7) -> list[dict]:
-    memory_dir = get_daily_memory_dir()
+def read_recent_daily_notes(character_id: str = "lilly", limit: int = 5, max_age_days: int = 7) -> list[dict]:
+    memory_dir = get_daily_memory_dir(character_id)
     if not memory_dir.exists():
         return []
 
@@ -83,44 +124,50 @@ def read_recent_daily_notes(limit: int = 5, max_age_days: int = 7) -> list[dict]
     return notes
 
 
-def build_shadow_memory_profile(limit: int = 5) -> dict:
-    summary = read_shadow_memory_summary()
-    daily_notes = read_recent_daily_notes(limit=limit)
+def build_shadow_memory_profile(character_id: str = "lilly", limit: int = 5) -> dict:
+    summary = read_shadow_memory_summary(character_id)
+    daily_notes = read_recent_daily_notes(character_id, limit=limit)
     return {
+        "character_id": _normalize_character_id(character_id),
         "summary": summary,
         "daily_notes": daily_notes,
-        "workspace": str(get_lilly_memory_root()),
+        "workspace": str(get_character_memory_root(character_id)),
     }
 
 
-def append_daily_conversation_note(user_message: str, assistant_message: str) -> Path:
+def append_daily_conversation_note(user_message: str, assistant_message: str, character_id: str = "lilly") -> Path:
     cleaned_user = user_message.strip()
     cleaned_assistant = assistant_message.strip()
+    target_path = get_daily_memory_dir(character_id) / f"{datetime.now().strftime('%Y-%m-%d')}.md"
     if not cleaned_user or cleaned_user.startswith("[system:"):
-        return get_daily_memory_dir() / f"{datetime.now().strftime('%Y-%m-%d')}.md"
+        return target_path
     if not cleaned_assistant:
-        return get_daily_memory_dir() / f"{datetime.now().strftime('%Y-%m-%d')}.md"
+        return target_path
     if cleaned_assistant in FALLBACK_ASSISTANT_LINES:
-        return get_daily_memory_dir() / f"{datetime.now().strftime('%Y-%m-%d')}.md"
+        return target_path
 
-    memory_dir = get_daily_memory_dir()
-    memory_dir.mkdir(parents=True, exist_ok=True)
-    today = datetime.now().strftime("%Y-%m-%d")
-    note_path = memory_dir / f"{today}.md"
     entry = (
         f"\n### Desktop Lilly session\n"
         f"- User: {cleaned_user[:1000]}\n"
         f"- Lilly: {cleaned_assistant[:1400]}\n"
     )
-    with note_path.open("a", encoding="utf-8") as handle:
+    with target_path.open("a", encoding="utf-8") as handle:
         handle.write(entry)
-    return note_path
+    return target_path
 
 
-def reset_shadow_daily_notes() -> None:
-    memory_dir = get_daily_memory_dir()
+def reset_shadow_daily_notes(character_id: str = "lilly") -> None:
+    memory_dir = get_daily_memory_dir(character_id)
     for note_file in memory_dir.glob("*.md"):
-        note_file.unlink()
+        try:
+            note_file.unlink()
+        except FileNotFoundError:
+            continue
+        except PermissionError:
+            try:
+                note_file.write_text("", encoding="utf-8")
+            except OSError:
+                continue
 
 
 def _parse_daily_note_entries(text: str) -> list[str]:

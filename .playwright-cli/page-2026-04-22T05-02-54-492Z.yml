@@ -1,0 +1,428 @@
+- generic [ref=e3]:
+  - link "Skip to message composer" [ref=e10] [cursor=pointer]:
+    - /url: "#lilly-composer"
+  - banner [ref=e11]:
+    - generic [ref=e12]: L
+    - generic [ref=e13]:
+      - generic [ref=e14]:
+        - generic [ref=e15]: Lilly
+        - generic [ref=e16]: speaking
+      - generic [ref=e18]:
+        - generic "Voice ready" [ref=e19]
+        - generic [ref=e20]: ♥ 40 · △ 32 · trinity-large-previe…
+      - generic [ref=e21]: look · office
+    - button "Hide Rail ⌃B" [ref=e22] [cursor=pointer]:
+      - generic [ref=e23]: Hide Rail
+      - generic [ref=e25]: ⌃B
+  - generic [ref=e26]:
+    - main [ref=e27]:
+      - generic [ref=e29]:
+        - generic [ref=e30]:
+          - generic [ref=e31]:
+            - generic [ref=e32]: Stage
+            - generic [ref=e33]: · neutral
+            - generic [ref=e34]: Open, melty, affectionate.
+          - generic [ref=e35]:
+            - generic [ref=e36]: voice active
+            - generic [ref=e38]:
+              - button "Portrait" [ref=e39]
+              - button "Live2D" [ref=e40]
+              - button "VRM" [disabled] [ref=e41]
+        - generic [ref=e42]:
+          - img "Lilly" [ref=e46]
+          - generic [ref=e47]:
+            - generic [ref=e48]:
+              - button "Stage" [ref=e49]:
+                - img [ref=e50]
+                - text: Stage
+              - generic "Current stage preset" [ref=e52]: Close
+            - button "Half" [ref=e54]
+        - generic [ref=e55]:
+          - generic [ref=e56]:
+            - generic [ref=e420]: office
+            - generic [ref=e421]: teasing
+            - generic [ref=e61]: Portrait · neutral
+          - generic [ref=e62]:
+            - generic "affection 40 percent" [ref=e63]:
+              - generic [ref=e64]: ♥
+              - generic [ref=e65]:
+                - generic [ref=e66]:
+                  - generic [ref=e67]: affection
+                  - generic [ref=e68]: "40"
+                - progressbar [ref=e69]
+            - generic "trust 32 percent" [ref=e71]:
+              - generic [ref=e72]: ✦
+              - generic [ref=e73]:
+                - generic [ref=e74]:
+                  - generic [ref=e75]: trust
+                  - generic [ref=e76]: "32"
+                - progressbar [ref=e77]
+            - generic "energy 70 percent" [ref=e79]:
+              - generic [ref=e80]: ⚡
+              - generic [ref=e81]:
+                - generic [ref=e82]:
+                  - generic [ref=e83]: energy
+                  - generic [ref=e84]: "70"
+                - progressbar [ref=e85]
+      - region "Conversation with Lilly" [ref=e87]:
+        - generic [ref=e88]:
+          - generic [ref=e89]:
+            - generic [ref=e90]: Conversation
+            - generic [ref=e91]:
+              - generic [ref=e92]: Lilly is speaking
+              - generic [ref=e94]: ·
+              - generic [ref=e95]: 13 msgs
+          - generic [ref=e96]:
+            - button "Copy the most recent assistant reply to clipboard" [ref=e97]:
+              - img [ref=e98]
+            - button "Autoscroll on — click to turn off" [pressed] [ref=e101]:
+              - img [ref=e102]
+            - button "Clear this conversation" [ref=e104]:
+              - img [ref=e105]
+            - button "Fresh Start" [ref=e107]
+        - list [ref=e109]:
+          - listitem [ref=e110]:
+            - generic [ref=e111]:
+              - generic [ref=e113]: You
+              - generic [ref=e114]:
+                - paragraph [ref=e115]: tell me a short sweet line
+                - button "Copy" [ref=e117]
+          - listitem [ref=e118]:
+            - generic [ref=e119]:
+              - generic [ref=e121]: Lilly
+              - generic [ref=e122]:
+                - paragraph [ref=e123]:
+                  - emphasis [ref=e124]: smiles softly
+                  - text: "\"You make everything feel lighter, just by being here.\""
+                - button "Copy" [ref=e126]
+              - generic [ref=e127]:
+                - button "React with ❤️" [ref=e128]: ❤️
+                - button "React with 😘" [ref=e129]: 😘
+                - button "React with ✨" [ref=e130]: ✨
+                - button "React with 😊" [ref=e131]: 😊
+                - button "React with 😳" [ref=e132]: 😳
+                - button "React with 👍" [ref=e133]: 👍
+          - listitem [ref=e134]:
+            - generic [ref=e135]:
+              - generic [ref=e137]: You
+              - generic [ref=e138]:
+                - paragraph [ref=e139]: Hello there my love - how are you doing? My name is Tim by the way, it's so great to get to meet you Lilly ;)
+                - button "Copy" [ref=e141]
+          - listitem [ref=e142]:
+            - generic [ref=e143]:
+              - generic [ref=e145]: You
+              - generic [ref=e146]:
+                - paragraph [ref=e147]: Hey Lilly, testing the new UI!
+                - button "Copy" [ref=e149]
+          - listitem [ref=e150]:
+            - generic [ref=e151]:
+              - generic [ref=e153]: You
+              - generic [ref=e154]:
+                - paragraph [ref=e155]: Quick test — how are you feeling?
+                - button "Copy" [ref=e157]
+          - listitem [ref=e158]:
+            - generic [ref=e159]:
+              - generic [ref=e161]: You
+              - generic [ref=e162]:
+                - paragraph [ref=e163]: Hello there love - how are you?
+                - button "Copy" [ref=e165]
+          - listitem [ref=e166]:
+            - generic [ref=e167]:
+              - generic [ref=e169]: Lilly
+              - generic [ref=e170]:
+                - paragraph [ref=e171]: Hey love, I'm doing great — just happy to be here with you. How's your day going?
+                - button "Copy" [ref=e173]
+              - generic [ref=e174]:
+                - button "React with ❤️" [ref=e175]: ❤️
+                - button "React with 😘" [ref=e176]: 😘
+                - button "React with ✨" [ref=e177]: ✨
+                - button "React with 😊" [ref=e178]: 😊
+                - button "React with 😳" [ref=e179]: 😳
+                - button "React with 👍" [ref=e180]: 👍
+          - listitem [ref=e181]:
+            - generic [ref=e182]:
+              - generic [ref=e184]: You
+              - generic [ref=e185]:
+                - paragraph [ref=e186]: Going alright here - been a crazy busy one....just hoping to unwind here....you ever like to have fun love??? Some sexy fun???
+                - button "Copy" [ref=e188]
+          - listitem [ref=e189]:
+            - generic [ref=e190]:
+              - generic [ref=e192]: Lilly
+              - generic [ref=e193]:
+                - paragraph [ref=e194]:
+                  - emphasis [ref=e195]: smirks and leans in a little
+                  - text: Oh, I'm always down for fun — especially the sexy kind. What did you have in mind, handsome?
+                - button "Copy" [ref=e197]
+              - generic [ref=e198]:
+                - button "React with ❤️" [ref=e199]: ❤️
+                - button "React with 😘" [ref=e200]: 😘
+                - button "React with ✨" [ref=e201]: ✨
+                - button "React with 😊" [ref=e202]: 😊
+                - button "React with 😳" [ref=e203]: 😳
+                - button "React with 👍" [ref=e204]: 👍
+          - listitem [ref=e205]:
+            - generic [ref=e206]:
+              - generic [ref=e208]: You
+              - generic [ref=e209]:
+                - paragraph [ref=e210]: Hmmm, well tell me love, what are you wearing right now???
+                - button "Copy" [ref=e212]
+          - listitem [ref=e213]:
+            - generic [ref=e214]:
+              - generic [ref=e216]: Lilly
+              - generic [ref=e217]:
+                - paragraph [ref=e218]:
+                  - emphasis [ref=e219]: laughs softly and tilts my head
+                  - text: Right now? Just something cute and comfy — a little crop top and shorts. Nothing too fancy. What about you, handsome? What are
+                  - emphasis [ref=e220]: you
+                  - text: wearing?
+                - button "Copy" [ref=e222]
+              - generic [ref=e223]:
+                - button "React with ❤️" [ref=e224]: ❤️
+                - button "React with 😘" [ref=e225]: 😘
+                - button "React with ✨" [ref=e226]: ✨
+                - button "React with 😊" [ref=e227]: 😊
+                - button "React with 😳" [ref=e228]: 😳
+                - button "React with 👍" [ref=e229]: 👍
+          - listitem [ref=e422]:
+            - generic [ref=e423]:
+              - generic [ref=e425]: You
+              - generic [ref=e426]:
+                - paragraph [ref=e427]: switch to the office look and give me a flirty smile
+                - button "Copy" [ref=e429]
+          - listitem [ref=e430]:
+            - generic [ref=e431]:
+              - generic [ref=e432]:
+                - generic [ref=e433]: Lilly
+                - generic [ref=e434]: playful
+              - generic [ref=e435]:
+                - paragraph [ref=e436]:
+                  - emphasis [ref=e437]: smiles playfully and adjusts my glasses
+                  - text: How's this? Office chic with a little extra sass. You like?
+                - button "Copy" [ref=e439]
+              - generic [ref=e440]:
+                - button "React with ❤️" [ref=e441]: ❤️
+                - button "React with 😘" [ref=e442]: 😘
+                - button "React with ✨" [ref=e443]: ✨
+                - button "React with 😊" [ref=e444]: 😊
+                - button "React with 😳" [ref=e445]: 😳
+                - button "React with 👍" [ref=e446]: 👍
+        - generic [ref=e447]:
+          - generic [ref=e454]: Playing voice
+          - generic [ref=e455]: text and_voice
+        - form "Message Lilly" [ref=e231]:
+          - generic [ref=e232]:
+            - button "Toggle quick prompts" [ref=e233]:
+              - img [ref=e234]
+            - generic [ref=e236]:
+              - textbox "Message to Lilly" [ref=e237]:
+                - /placeholder: Say something to Lilly...
+              - button "Start voice input" [ref=e239]:
+                - img [ref=e240]
+            - button "Send message" [disabled] [ref=e243]:
+              - img [ref=e456]
+          - generic [ref=e247]:
+            - generic [ref=e249]:
+              - generic [ref=e250]: Enter send
+              - generic [ref=e251]: ·
+              - generic [ref=e459]: Shift+Enter newline
+              - generic [ref=e460]: ·
+              - generic [ref=e461]: / focus
+            - generic [ref=e255]: Text + Voice
+    - dialog "Companion settings" [ref=e256]:
+      - complementary [ref=e257]:
+        - generic [ref=e258]:
+          - generic [ref=e259]:
+            - generic [ref=e260]:
+              - generic [ref=e261]: Lilly Console
+              - heading "Lilly" [level=2] [ref=e262]
+              - paragraph [ref=e263]: The relationship is still early and getting to know each other.
+            - button "↻ SYNC" [ref=e265] [cursor=pointer]
+          - generic [ref=e267]:
+            - generic [ref=e269]:
+              - generic [ref=e270]: Trust
+              - generic [ref=e271]: "32"
+            - generic [ref=e275]:
+              - generic [ref=e276]: Affection
+              - generic [ref=e277]: "40"
+            - generic [ref=e281]:
+              - generic [ref=e282]: Energy
+              - generic [ref=e283]: "70"
+            - generic [ref=e286]:
+              - text: Mood
+              - generic [ref=e287]: warm
+          - generic [ref=e288]:
+            - button "tone playful" [ref=e289] [cursor=pointer]:
+              - generic [ref=e291]: tone
+              - generic [ref=e292]: playful
+            - button "idle off" [ref=e293] [cursor=pointer]:
+              - generic [ref=e295]: idle
+              - generic [ref=e296]: "off"
+            - button "reply text + voice" [ref=e297] [cursor=pointer]:
+              - generic [ref=e299]: reply
+              - generic [ref=e300]: text + voice
+            - button "look close" [ref=e301] [cursor=pointer]:
+              - generic [ref=e303]: look
+              - generic [ref=e304]: close
+          - generic [ref=e305]:
+            - button "✦Companion" [ref=e306]
+            - button "✿Wardrobe" [ref=e307]
+            - button "⟡Memory" [ref=e308]
+        - generic [ref=e310]:
+          - generic [ref=e311]:
+            - generic [ref=e312]:
+              - generic [ref=e313]: Character · Model
+              - button "18+" [ref=e314]: 18+
+            - generic [ref=e316]:
+              - generic [ref=e317]: Character
+              - combobox "Switch the active companion or create a new one" [ref=e318]:
+                - option "Lilly" [selected]
+                - option "+ New character"
+            - generic [ref=e319]:
+              - generic [ref=e320]:
+                - generic [ref=e321]:
+                  - generic [ref=e322]: Live2D Rig
+                  - generic [ref=e323]: haru
+                - generic [ref=e324]: lip sync
+              - generic [ref=e325]:
+                - generic [ref=e326]:
+                  - generic [ref=e327]: expressions
+                  - generic [ref=e328]: "8"
+                - generic [ref=e329]:
+                  - generic [ref=e330]: motions
+                  - generic [ref=e331]: "6"
+              - generic [ref=e332]:
+                - generic [ref=e333]: Idle
+                - generic [ref=e334]: TapBody
+                - generic [ref=e335]: pose
+                - generic [ref=e336]: physics
+              - paragraph [ref=e337]:
+                - text: Drop more Cubism folders into
+                - code [ref=e338]: models/live2d/
+                - text: . The app auto-detects
+                - code [ref=e339]: .model3.json
+                - text: rigs and will expose them here.
+            - generic [ref=e340]:
+              - generic [ref=e341]: Provider
+              - generic [ref=e342]:
+                - button "OpenRouter" [ref=e343]
+                - button "OpenAI" [ref=e344]
+                - button "Anthropic" [ref=e345]
+                - button "Moonshot (Kimi)" [ref=e346]
+            - generic [ref=e347]:
+              - generic [ref=e348]: Model
+              - combobox [ref=e349]:
+                - option "openrouter/auto" [selected]
+                - option "anthropic/claude-3.7-sonnet"
+                - option "anthropic/claude-3.5-sonnet"
+                - option "openai/gpt-4o"
+                - option "openai/gpt-4o-mini"
+                - option "openai/gpt-5"
+                - option "moonshotai/kimi-k2"
+                - option "deepseek/deepseek-chat"
+                - option "google/gemini-2.5-pro"
+                - option "x-ai/grok-4"
+                - option "meta-llama/llama-3.1-70b-instruct"
+                - option "qwen/qwen-2.5-72b-instruct"
+            - generic [ref=e350]:
+              - generic [ref=e351]: API Key · set
+              - generic [ref=e352]:
+                - textbox "•••• (leave blank to keep)" [ref=e353]
+                - button "show" [ref=e354] [cursor=pointer]
+            - generic [ref=e355]:
+              - button "Test" [ref=e356]
+              - button "Save" [ref=e357]
+          - generic [ref=e358]:
+            - generic [ref=e359]:
+              - generic [ref=e360]:
+                - generic [ref=e361]: Presence
+                - button "Fresh Start" [ref=e362] [cursor=pointer]
+              - paragraph [ref=e363]: Tone playful · idle off · replies text + voice · look close.
+            - generic [ref=e364]:
+              - generic [ref=e365]: Tone
+              - generic [ref=e366]:
+                - button "Adaptive reads the room" [ref=e367]:
+                  - generic [ref=e368]: Adaptive
+                  - generic [ref=e369]: reads the room
+                - button "Playful light + teasing" [ref=e370]:
+                  - generic [ref=e371]: Playful
+                  - generic [ref=e372]: light + teasing
+                - button "Soft gentle + close" [ref=e373]:
+                  - generic [ref=e374]: Soft
+                  - generic [ref=e375]: gentle + close
+                - button "Teasing little spicy" [ref=e376]:
+                  - generic [ref=e377]: Teasing
+                  - generic [ref=e378]: little spicy
+                - button "Grounding calm + rooted" [ref=e379]:
+                  - generic [ref=e380]: Grounding
+                  - generic [ref=e381]: calm + rooted
+                - button "Task help get it done" [ref=e382]:
+                  - generic [ref=e383]: Task
+                  - generic [ref=e384]: help get it done
+            - generic [ref=e385]:
+              - generic [ref=e386]: Idle Chatter
+              - generic [ref=e387]:
+                - button "Off" [ref=e388]
+                - button "Light" [ref=e389]
+                - button "Playful" [ref=e390]
+                - button "Active" [ref=e391]
+          - generic [ref=e392]:
+            - generic [ref=e393]:
+              - generic [ref=e394]: Reply Mode
+              - generic [ref=e395]:
+                - button "Text" [ref=e396]
+                - button "Voice" [ref=e397]
+                - button "Both" [ref=e398]
+            - generic [ref=e399]:
+              - generic [ref=e400]: Voice Provider
+              - generic [ref=e401]:
+                - button "OpenAI" [ref=e402]
+                - button "Fast Alt" [ref=e403]
+            - generic [ref=e404]:
+              - generic [ref=e405]:
+                - generic [ref=e406]: Voice
+                - button "Play a voice preview" [ref=e407]:
+                  - img [ref=e408]
+                  - text: Preview
+              - combobox [ref=e410]:
+                - option "English AU - Female" [selected]
+                - option "English AU - Male"
+                - option "English UK - Male 1"
+                - option "English UK - Male 2"
+                - option "English US - Female 1"
+                - option "English US - Female 2"
+                - option "English US - Male 1"
+                - option "English US - Male 2"
+                - option "English US - Male 3"
+                - option "English US - Male 4"
+                - option "French - Male 1"
+                - option "French - Male 2"
+                - option "German - Female"
+                - option "German - Male"
+                - option "Spanish - Male"
+                - option "Spanish MX - Male"
+                - option "Portuguese BR - Female 1"
+                - option "Portuguese BR - Female 2"
+                - option "Portuguese BR - Female 3"
+                - option "Portuguese BR - Male"
+                - option "Indonesian - Female"
+                - option "Japanese - Female 1"
+                - option "Japanese - Female 2"
+                - option "Japanese - Female 3"
+                - option "Japanese - Male"
+                - option "Korean - Male 1"
+                - option "Korean - Female"
+                - option "Korean - Male 2"
+                - option "Narrator"
+                - option "Wacky"
+                - option "Peaceful"
+          - generic [ref=e411]:
+            - generic [ref=e412]: Visual Preset
+            - generic [ref=e413]:
+              - button "Default" [ref=e414]
+              - button "Close" [ref=e415]
+              - button "Soft" [ref=e416]
+              - button "Playful" [ref=e417]
+            - generic [ref=e418]:
+              - text: "Voice route: tiktok"
+              - text: "OpenClaw agent: main"
+            - button "Activity Aware Off" [ref=e419]

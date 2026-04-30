@@ -54,7 +54,7 @@ interface Props {
   loading: boolean;
   streamingText: string;
   characterName: string;
-  onSend: (text: string) => void;
+  onSend: (text: string) => void | Promise<void>;
   onClearConversation?: () => void;
   onFreshStart?: () => void;
   onTypingChange: (isTyping: boolean) => void;
@@ -65,12 +65,16 @@ interface Props {
   composerModeHint?: string;
   ttsLoading?: boolean;
   speaking?: boolean;
+  pendingSpeech?: boolean;
+  userTyping?: boolean;
+  visualNotice?: string | null;
   toneMode?: string;
   replyMode?: string;
   mood?: string;
   reactions?: Record<number, string>;
   onReact?: (index: number, emoji: string) => void;
   onReactionReply?: (emoji: string, assistantText: string) => void;
+  onRetry?: () => void;
 }
 
 const REACTION_EMOJIS = ["❤️", "😘", "✨", "😊", "😳", "👍"];
@@ -92,24 +96,30 @@ export const ChatPanel = memo(function ChatPanel({
   composerModeHint = "Text reply",
   ttsLoading = false,
   speaking = false,
+  pendingSpeech = false,
+  userTyping = false,
+  visualNotice = null,
   toneMode = "adaptive",
   replyMode = "text",
   mood = "neutral",
   reactions = {},
   onReact,
   onReactionReply,
+  onRetry,
 }: Props) {
   const [input, setInput] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [composerExpanded, setComposerExpanded] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [composerFocused, setComposerFocused] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<number | null>(null);
   const stickToBottomRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lastMessageCountRef = useRef(messages.length);
+  const submitLockRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -121,9 +131,14 @@ export const ChatPanel = memo(function ChatPanel({
     const el = scrollRef.current;
     if (el && autoScrollEnabled && stickToBottomRef.current) {
       el.scrollTo({ top: el.scrollHeight, behavior: streamingText ? "auto" : "smooth" });
-      setUnreadCount(0);
+      setShowJumpToLatest(false);
+      window.setTimeout(() => {
+        setUnreadCount(0);
+        setShowJumpToLatest(false);
+      }, 0);
     } else if (messages.length > lastMessageCountRef.current && !stickToBottomRef.current) {
-      setUnreadCount((c) => c + (messages.length - lastMessageCountRef.current));
+      const delta = messages.length - lastMessageCountRef.current;
+      window.setTimeout(() => setUnreadCount((c) => c + delta), 0);
     }
     lastMessageCountRef.current = messages.length;
   }, [messages, streamingText, autoScrollEnabled]);
@@ -132,12 +147,16 @@ export const ChatPanel = memo(function ChatPanel({
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
-    ta.style.height = "0px";
-    ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`;
-  }, [input]);
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight, composerFocused ? 128 : 96)}px`;
+  }, [composerFocused, input]);
 
   const hiddenCount = Math.max(0, totalMessageCount - messages.length);
   const isProcessing = loading || ttsLoading;
+  const voiceQueued = pendingSpeech || ttsLoading;
+  const latestMessageIsStreaming = Boolean(
+    messages[messages.length - 1]?.role === "assistant" && messages[messages.length - 1]?.streaming
+  );
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -178,10 +197,16 @@ export const ChatPanel = memo(function ChatPanel({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || loading) return;
+    if (!input.trim() || isProcessing || submitLockRef.current) return;
+    submitLockRef.current = true;
+    const nextText = input.trim();
     onTypingChange(false);
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    onSend(input.trim());
+    void Promise.resolve(onSend(nextText)).finally(() => {
+      window.setTimeout(() => {
+        submitLockRef.current = false;
+      }, 150);
+    });
     setInput("");
   };
 
@@ -193,24 +218,30 @@ export const ChatPanel = memo(function ChatPanel({
   };
 
   const handleQuickSend = (text: string) => {
-    if (isProcessing) return;
-    onSend(text);
+    if (isProcessing || submitLockRef.current) return;
+    submitLockRef.current = true;
+    void Promise.resolve(onSend(text)).finally(() => {
+      window.setTimeout(() => {
+        submitLockRef.current = false;
+      }, 150);
+    });
   };
 
   const sendDisabled = isProcessing || !input.trim();
 
   const statusLine = useMemo(() => {
     if (speaking) return { text: "Lilly is speaking", color: "text-rose-300", dot: "bg-rose-400" };
-    if (ttsLoading) return { text: "Warming up voice", color: "text-amber-300", dot: "bg-amber-400" };
+    if (voiceQueued) return { text: "Voice queued", color: "text-amber-300", dot: "bg-amber-400" };
     if (loading) return { text: "Lilly is thinking", color: "text-cyan-300", dot: "bg-cyan-400" };
     if (listening) return { text: "Listening", color: "text-rose-300", dot: "bg-rose-400" };
+    if (userTyping) return { text: "Reading you", color: "text-amber-200", dot: "bg-amber-300" };
     return { text: `${characterName} · ${mood}`, color: "text-white/55", dot: "bg-emerald-400" };
-  }, [speaking, ttsLoading, loading, listening, characterName, mood]);
+  }, [speaking, voiceQueued, loading, listening, userTyping, characterName, mood]);
 
   return (
     <section
       aria-label={`Conversation with ${characterName}`}
-      className="surface-glass flex h-full min-h-[560px] flex-col overflow-hidden rounded-[28px] animate-fade-in"
+      className="surface-glass relative flex h-full min-h-[360px] flex-col overflow-hidden rounded-[28px] animate-fade-in md:min-h-[460px] xl:h-[calc(100dvh-150px)] xl:min-h-0"
     >
       {/* Header */}
       <header className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3 md:px-5 md:py-4">
@@ -235,8 +266,9 @@ export const ChatPanel = memo(function ChatPanel({
               onClick={() => void copyMessage(-1, latestAssistant.text)}
               className="grid h-8 w-8 place-items-center rounded-full border border-white/10 bg-white/[0.03] text-white/60 transition hover:bg-white/[0.08] hover:text-white"
               title="Copy last reply"
+              aria-label="Copy the most recent assistant reply to clipboard"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button>
           )}
           {onAutoScrollToggle && (
@@ -249,8 +281,10 @@ export const ChatPanel = memo(function ChatPanel({
                   : "border-white/10 bg-white/[0.03] text-white/55 hover:text-white"
               }`}
               title={autoScrollEnabled ? "Autoscroll on" : "Autoscroll off"}
+              aria-label={`Autoscroll ${autoScrollEnabled ? "on — click to turn off" : "off — click to turn on"}`}
+              aria-pressed={autoScrollEnabled}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><polyline points="6 9 12 15 18 9"/></svg>
             </button>
           )}
           {onClearConversation && (
@@ -260,8 +294,9 @@ export const ChatPanel = memo(function ChatPanel({
               onClick={() => void onClearConversation()}
               className="grid h-8 w-8 place-items-center rounded-full border border-white/10 bg-white/[0.03] text-white/60 transition hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
               title="Clear chat (this session)"
+              aria-label="Clear this conversation"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
             </button>
           )}
           {onFreshStart && (
@@ -282,11 +317,17 @@ export const ChatPanel = memo(function ChatPanel({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="relative flex-1 overflow-y-auto px-5 py-5 scrollbar-thin scrollbar-rose"
+        className="relative min-h-0 flex-1 overflow-y-auto px-4 py-4 scrollbar-thin scrollbar-rose md:px-5 md:py-5"
       >
         {hiddenCount > 0 && (
           <div className="mb-4 rounded-2xl border border-white/[0.07] bg-white/[0.03] px-4 py-2.5 text-center text-[11px] text-white/50">
             Showing {messages.length} most recent of {totalMessageCount} messages · {hiddenCount} older tucked away
+          </div>
+        )}
+
+        {visualNotice && (
+          <div className="mb-4 rounded-2xl border border-cyan-300/25 bg-cyan-300/10 px-4 py-2.5 text-center text-[11px] font-medium text-cyan-50/85">
+            {visualNotice}
           </div>
         )}
 
@@ -324,12 +365,16 @@ export const ChatPanel = memo(function ChatPanel({
         <ul className="space-y-5">
           {messages.map((msg, i) => {
             const isUser = msg.role === "user";
+            const isFailed = !isUser && !!msg.failed;
             const bubbleClass = isUser
               ? "bubble-user rounded-tr-[8px]"
-              : msg.turnKind === "task"
-                ? "bubble-assistant-task rounded-tl-[8px]"
-                : "bubble-assistant rounded-tl-[8px]";
+              : isFailed
+                ? "bubble-assistant rounded-tl-[8px] !border-amber-400/40 !bg-amber-500/[0.10]"
+                : msg.turnKind === "task"
+                  ? "bubble-assistant-task rounded-tl-[8px]"
+                  : "bubble-assistant rounded-tl-[8px]";
             const reaction = reactions[i];
+            const isLastAssistant = !isUser && i === messages.length - 1;
             return (
               <li key={i} className={`flex ${isUser ? "justify-end" : "justify-start"} animate-slide-up`}>
                 <div className={`group flex max-w-[82%] flex-col ${isUser ? "items-end" : "items-start"}`}>
@@ -337,18 +382,28 @@ export const ChatPanel = memo(function ChatPanel({
                     <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">
                       {isUser ? "You" : characterName}
                     </span>
-                    {!isUser && msg.responseMode && (
-                      <span className="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white/55">
-                        {msg.responseMode}
+                    {!isUser && isFailed && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-amber-100">
+                        <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                          <path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                        </svg>
+                        failed
                       </span>
                     )}
-                    {!isUser && msg.expression && msg.expression !== "neutral" && (
-                      <span className="text-[10px] text-rose-200/80">· {msg.expression}</span>
+                    {!isUser && msg.streaming && (
+                      <span className="typing-dots" aria-hidden>
+                        <span />
+                        <span />
+                        <span />
+                      </span>
                     )}
                   </div>
                   <div className={`relative rounded-[22px] px-5 py-3.5 text-[14.5px] leading-relaxed ${bubbleClass}`}>
-                    <p className="whitespace-pre-wrap break-words">
+                    <p className={`whitespace-pre-wrap break-words ${isFailed ? "text-amber-100/85" : ""}`}>
                       {isUser ? msg.text : renderWithStageDirections(msg.text)}
+                      {!isUser && msg.streaming && (
+                        <span className="ml-1 inline-block h-3 w-[2px] align-middle bg-rose-300 animate-pulse" />
+                      )}
                     </p>
                     <div className="absolute -top-4 right-3 flex items-center gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
                       <button
@@ -360,7 +415,26 @@ export const ChatPanel = memo(function ChatPanel({
                       </button>
                     </div>
                   </div>
-                  {!isUser && onReact && (
+                  {isFailed && isLastAssistant && onRetry && (
+                    <div className="mt-2 ml-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onRetry()}
+                        disabled={isProcessing}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/20 px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-amber-50 shadow-[0_4px_14px_-4px_rgba(251,191,36,0.4)] transition hover:-translate-y-0.5 hover:bg-amber-500/30 active:translate-y-0 disabled:opacity-40"
+                        title="Retry the last message"
+                        aria-label="Retry the last message"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                          <polyline points="23 4 23 10 17 10" />
+                          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+                        </svg>
+                        Retry
+                      </button>
+                      <span className="text-[10px] text-white/55">Your message is safe — I'll try again.</span>
+                    </div>
+                  )}
+                  {!isUser && !isFailed && onReact && (
                     <div className="mt-2 ml-2 flex items-center gap-1 opacity-70 transition-opacity hover:opacity-100">
                       {REACTION_EMOJIS.map((e) => {
                         const active = reaction === e;
@@ -397,7 +471,7 @@ export const ChatPanel = memo(function ChatPanel({
             );
           })}
 
-          {streamingText && (
+          {streamingText && !latestMessageIsStreaming && (
             <li className="flex justify-start animate-fade-in">
               <div className="flex max-w-[82%] flex-col items-start">
                 <div className="mb-1 flex items-center gap-2 px-2">
@@ -445,29 +519,8 @@ export const ChatPanel = memo(function ChatPanel({
         <div className="h-4" />
       </div>
 
-      {showJumpToLatest && (
-        <button
-          type="button"
-          onClick={jumpToLatest}
-          className={`absolute bottom-36 right-5 z-10 inline-flex items-center gap-2 rounded-full border px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.18em] shadow-2xl backdrop-blur transition-all hover:-translate-y-0.5 ${
-            unreadCount > 0
-              ? "border-rose-300/50 bg-rose-500/20 text-rose-50 animate-pulse-ring"
-              : "border-white/20 bg-[var(--ink-800)]/90 text-white/80 hover:text-white"
-          }`}
-        >
-          {unreadCount > 0 && (
-            <span className="grid h-5 min-w-[20px] place-items-center rounded-full bg-rose-400 px-1.5 text-[10px] text-white shadow-[0_0_12px_rgba(255,94,143,0.6)]">
-              {unreadCount}
-            </span>
-          )}
-          <span>
-            {unreadCount > 0 ? "New message" : "Jump to latest"} ↓
-          </span>
-        </button>
-      )}
-
       {/* Status stripe */}
-      {(speaking || ttsLoading) && (
+      {(speaking || voiceQueued) && (
         <div className="flex items-center justify-between border-t border-white/[0.07] bg-rose-500/[0.08] px-5 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-200/90">
           <div className="flex items-center gap-2">
             <span className="voice-bars" aria-hidden>
@@ -476,7 +529,7 @@ export const ChatPanel = memo(function ChatPanel({
               <span />
               <span />
             </span>
-            <span>{speaking ? "Playing voice" : "Synthesizing voice"}</span>
+            <span>{speaking ? "Playing voice" : "Voice queued"}</span>
           </div>
           <span className="text-white/50">{replyMode.replace("_", " ")}</span>
         </div>
@@ -484,55 +537,149 @@ export const ChatPanel = memo(function ChatPanel({
 
       {/* Composer */}
       <form
+        id="lilly-composer"
         onSubmit={handleSubmit}
-        className="border-t border-white/[0.07] px-4 py-3"
+        aria-label={`Message ${characterName}`}
+        className={`relative shrink-0 border-t border-white/[0.07] px-3 py-3 transition-colors duration-300 md:px-4 ${
+          listening ? "bg-rose-500/[0.04]" : composerFocused ? "bg-white/[0.015]" : ""
+        }`}
       >
+        {/* Focus accent rail — subtle colored gradient that appears on focus */}
+        <div
+          className={`pointer-events-none absolute inset-x-0 top-0 h-[1px] transition-opacity duration-300 ${
+            composerFocused || listening ? "opacity-100" : "opacity-0"
+          }`}
+          style={{
+            background: listening
+              ? "linear-gradient(90deg, transparent, rgba(255,94,143,0.55), transparent)"
+              : "linear-gradient(90deg, transparent, rgba(255,176,76,0.45), rgba(255,94,143,0.45), transparent)",
+          }}
+          aria-hidden
+        />
+
+        {showJumpToLatest && (
+          <div className="mb-2 flex justify-end">
+            <button
+              type="button"
+              onClick={jumpToLatest}
+              className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] shadow-lg backdrop-blur transition-all hover:-translate-y-0.5 ${
+                unreadCount > 0
+                  ? "border-rose-300/50 bg-rose-500/25 text-rose-50"
+                  : "border-white/20 bg-white/[0.04] text-white/75 hover:text-white"
+              }`}
+            >
+              {unreadCount > 0 && (
+                <span className="grid h-5 min-w-[20px] place-items-center rounded-full bg-rose-400 px-1.5 text-[10px] text-white shadow-[0_0_12px_rgba(255,94,143,0.6)]">
+                  {unreadCount}
+                </span>
+              )}
+              <span>
+                {unreadCount > 0 ? "New message" : "Jump to latest"} ↓
+              </span>
+            </button>
+          </div>
+        )}
+
         {composerExpanded && messages.length > 0 && (
           <div className="mb-3">
             <QuickPrompts onSend={handleQuickSend} toneMode={toneMode} disabled={isProcessing} />
           </div>
         )}
 
-        <div className="flex items-end gap-2.5">
+        <div className="flex items-end gap-2">
           <button
             type="button"
             onClick={() => setComposerExpanded((v) => !v)}
-            className={`grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[0.04] text-white/60 transition hover:bg-white/[0.09] hover:text-white ${
+            className={`grid h-10 w-10 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[0.04] text-white/60 transition hover:bg-white/[0.09] hover:text-white ${
               composerExpanded ? "!border-rose-300/50 !bg-rose-500/20 !text-rose-100" : ""
             }`}
             aria-label="Toggle quick prompts"
-            title="Quick prompts"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              aria-expanded={composerExpanded}
+              title="Quick prompts"
+            >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`transition-transform duration-200 ${composerExpanded ? "rotate-45" : ""}`}
+            >
               <path d="M12 5v14M5 12h14" />
             </svg>
           </button>
 
-          <div className="relative flex-1">
+          <div
+            className={`relative min-w-0 flex-1 rounded-[22px] transition-all duration-200 ${
+              listening
+                ? "ring-2 ring-rose-400/50 ring-offset-2 ring-offset-[var(--ink-900,#0b0b14)]"
+                : composerFocused
+                  ? "ring-2 ring-rose-400/30"
+                  : ""
+            }`}
+          >
             <textarea
               ref={textareaRef}
               rows={1}
               value={input}
               onChange={handleInputChange}
               onKeyDown={onKeyDown}
-              placeholder={`Say something to ${characterName}...`}
+              onFocus={() => setComposerFocused(true)}
+              onBlur={() => setComposerFocused(false)}
+              placeholder={
+                listening
+                  ? "Listening... speak naturally"
+                  : isProcessing
+                    ? `${characterName} is composing a reply...`
+                    : `Say something to ${characterName}...`
+              }
               disabled={isProcessing}
-              className="lilly-input !rounded-[22px] !pl-5 !pr-14 !py-3 max-h-40 resize-none scrollbar-thin"
+              maxLength={4000}
+              aria-label={`Message to ${characterName}`}
+              className="lilly-input min-h-[48px] !rounded-[22px] !pl-5 !pr-14 !py-3 max-h-32 resize-none scrollbar-thin"
             />
             <div className="absolute right-2 top-1/2 -translate-y-1/2">
               <MicButton listening={listening} onToggle={onMicToggle} />
             </div>
+            {/* Character counter — appears only when you're deep into a message */}
+            {input.length > 400 && (
+              <div
+                className={`pointer-events-none absolute -top-2.5 right-3 rounded-full px-1.5 py-0.5 text-[9px] font-semibold tabular-nums ${
+                  input.length > 3800
+                    ? "bg-rose-500/80 text-white"
+                    : input.length > 2500
+                      ? "bg-amber-400/80 text-black"
+                      : "bg-white/10 text-white/70"
+                }`}
+              >
+                {input.length} / 4000
+              </div>
+            )}
           </div>
 
           <button
             type="submit"
             disabled={sendDisabled}
-            className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-rose-500 to-amber-400 text-white shadow-[0_10px_30px_-8px_rgba(255,94,143,0.7)] transition-all hover:-translate-y-0.5 hover:shadow-[0_14px_34px_-6px_rgba(255,94,143,0.8)] active:translate-y-0 disabled:from-white/10 disabled:to-white/10 disabled:text-white/30 disabled:shadow-none"
+            aria-label={isProcessing ? "Sending..." : "Send message"}
+            title={isProcessing ? "Sending..." : input.trim() ? "Send (Enter)" : "Type a message first"}
+            className="group relative grid h-12 w-12 shrink-0 place-items-center rounded-full bg-gradient-to-br from-rose-500 to-amber-400 text-white shadow-[0_10px_30px_-8px_rgba(255,94,143,0.7)] transition-all hover:-translate-y-0.5 hover:shadow-[0_14px_34px_-6px_rgba(255,94,143,0.8)] active:translate-y-0 disabled:from-white/10 disabled:to-white/10 disabled:text-white/30 disabled:shadow-none"
           >
             {isProcessing ? (
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/50 border-t-white" />
             ) : (
-              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <svg
+                className="h-5 w-5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
                 <path d="M22 2L11 13" />
                 <path d="M22 2l-7 20-4-9-9-4 20-7z" />
               </svg>
@@ -540,13 +687,44 @@ export const ChatPanel = memo(function ChatPanel({
           </button>
         </div>
 
-        <div className="mt-2 flex items-center justify-between px-1.5 text-[10px] font-medium text-white/40">
-          <span className="flex items-center gap-3">
-            <span>
-              Press <span className="kbd">Enter</span> to send · <span className="kbd">Shift</span>+<span className="kbd">Enter</span> for new line
-            </span>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1.5 text-[10px] font-medium text-white/40">
+          <span className="flex min-w-0 items-center gap-2">
+            {listening ? (
+              <span className="inline-flex items-center gap-1.5 text-rose-200/90">
+                <span className="voice-bars" aria-hidden>
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <span className="uppercase tracking-[0.22em]">Listening — speak naturally</span>
+              </span>
+            ) : isProcessing ? (
+                <span className="inline-flex items-center gap-1.5 text-cyan-200/90">
+                  <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                  <span className="uppercase tracking-[0.22em]">
+                  {speaking ? "Voice playing" : voiceQueued ? "Voice queued" : `${characterName} is composing`}
+                  </span>
+                </span>
+            ) : (
+              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>
+                  <span className="kbd">Enter</span> send
+                </span>
+                <span className="text-white/20">·</span>
+                <span>
+                  <span className="kbd">Shift</span>+<span className="kbd">Enter</span> newline
+                </span>
+                <span className="hidden sm:inline text-white/20">·</span>
+                <span className="hidden sm:inline">
+                  <span className="kbd">/</span> focus
+                </span>
+              </span>
+            )}
           </span>
-          <span className="uppercase tracking-[0.22em]">{composerModeHint}</span>
+          <span className="shrink-0 uppercase tracking-[0.22em] text-white/55">
+            {composerModeHint}
+          </span>
         </div>
       </form>
     </section>

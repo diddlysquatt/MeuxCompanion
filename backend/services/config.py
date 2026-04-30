@@ -1,27 +1,66 @@
 import json
+import os
+import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
-CONFIG_PATH = Path(__file__).parent.parent.parent / "config.json"
+from dotenv import load_dotenv
+
+ROOT_DIR = Path(__file__).parent.parent.parent
+load_dotenv(dotenv_path=ROOT_DIR / ".env")
+
+CONFIG_PATH = ROOT_DIR / "config.json"
+_CONFIG_WRITE_LOCK = threading.Lock()
 
 LLM_PRESETS = {
     "openai": {
         "name": "OpenAI",
         "base_url": "https://api.openai.com/v1",
         "needs_key": True,
-        "default_model": "gpt-4o",
+        "default_model": "gpt-5.4-mini",
+    },
+    "deepseek": {
+        "name": "DeepSeek",
+        "base_url": "https://api.deepseek.com",
+        "needs_key": True,
+        "default_model": "deepseek-v4-flash",
+        "default_preset_id": "deepseek_v4_flash_companion",
+        "default_reasoning_enabled": False,
+        "default_reasoning_effort": "high",
+    },
+    "anthropic": {
+        "name": "Anthropic",
+        "base_url": "https://api.anthropic.com/v1",
+        "needs_key": True,
+        "default_model": "claude-sonnet-4-6",
+    },
+    "moonshot": {
+        "name": "Moonshot",
+        "base_url": "https://api.moonshot.ai/v1",
+        "needs_key": True,
+        "default_model": "kimi-k2.6",
     },
     "groq": {
         "name": "Groq",
         "base_url": "https://api.groq.com/openai/v1",
         "needs_key": True,
-        "default_model": "llama-3.3-70b-versatile",
+        "default_model": "openai/gpt-oss-20b",
     },
     "openrouter": {
         "name": "OpenRouter",
         "base_url": "https://openrouter.ai/api/v1",
         "needs_key": True,
-        "default_model": "openai/gpt-4o",
+        "default_model": "deepseek/deepseek-v4-flash",
+        "default_preset_id": "openrouter_deepseek_v4_flash",
+        "default_reasoning_enabled": False,
+        "default_reasoning_effort": "high",
+    },
+    "openclaw": {
+        "name": "OpenClaw / OpenFlow",
+        "base_url": "http://127.0.0.1:18789/v1",
+        "needs_key": False,
+        "default_model": "openclaw/main",
     },
     "ollama": {
         "name": "Ollama",
@@ -47,23 +86,59 @@ TTS_PRESETS = {
     "tiktok": {
         "name": "TikTok TTS",
         "needs_key": False,
+        "default_voice": "en_us_001",
     },
     "elevenlabs": {
         "name": "ElevenLabs",
         "needs_key": True,
+        "default_voice": "EXAVITQu4vr4xnSDxMaL",
     },
     "openai_tts": {
         "name": "OpenAI TTS",
         "needs_key": True,
+        "default_voice": "shimmer",
+    },
+    "xai_tts": {
+        "name": "xAI Grok TTS",
+        "needs_key": True,
+        "default_voice": "eve",
     },
 }
 
+LLM_ENV_KEYS = {
+    "openai": ("OPENAI_API_KEY",),
+    "deepseek": ("DEEPSEEK_API_KEY",),
+    "openrouter": ("OPENROUTER_API_KEY",),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+    "moonshot": ("MOONSHOT_API_KEY",),
+    "groq": ("GROQ_API_KEY",),
+    "nectara": ("NECTARA_API_KEY",),
+}
+
+TTS_ENV_KEYS = {
+    "openai_tts": ("OPENAI_API_KEY",),
+    "elevenlabs": ("ELEVENLABS_API_KEY",),
+    "xai_tts": ("XAI_API_KEY",),
+}
+
+FAL_ENV_KEYS = ("FAL_KEY", "FAL_API_KEY", "LILLY_FAL_API_KEY")
+
 DEFAULT_CONFIG = {
     "user": {"name": "", "about": ""},
-    "llm": {"provider": "", "base_url": "", "api_key": None, "model": ""},
-    "tts": {"provider": "tiktok", "api_key": None, "voice": "jp_001"},
+    "llm": {
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com",
+        "api_key": None,
+        "model": "deepseek-v4-flash",
+        "preset_id": "deepseek_v4_flash_companion",
+        "reasoning_enabled": False,
+        "reasoning_effort": "high",
+    },
+    "tts": {"provider": "tiktok", "api_key": None, "voice": "en_us_001"},
     "llm_providers": {},
     "tts_providers": {},
+    "characters": [],
+    "outfits": [],
     "active_character": "",
     "onboarding_complete": False,
     "experience": {
@@ -72,9 +147,10 @@ DEFAULT_CONFIG = {
         "tone_mode": "adaptive",
         "idle_mode": "light",
         "stage_preset": "default",
+        "nsfw_on": False,
         "auto_scroll": True,
         "voice_auto_after_input": True,
-        "stage_style": "centered",
+        "stage_style": "portrait",
         "stage_zoom": 1.05,
         "stage_framing": "half",
         "stage_background": "transparent",
@@ -86,6 +162,7 @@ DEFAULT_CONFIG = {
         "agent_id": "main",
         "session_user": "lilly-desktop",
         "message_channel": "desktop-lilly",
+        "shadow_activity_in_prompt": False,
     },
     "supermemory": {
         "enabled": True,
@@ -94,12 +171,22 @@ DEFAULT_CONFIG = {
         "shadow_sync": True,
     },
     "avatar": {
+        "provider": "fal",
+        "api_key": None,
         "default_model": "fal-ai/ideogram/character",
+        "nsfw_default_model": "fal-ai/flux/dev",
         "edit_model": "fal-ai/flux-pro/kontext",
+        "nsfw_edit_model": "fal-ai/flux-pro/kontext",
         "fallback_models": [
             "fal-ai/ideogram/character/edit",
             "fal-ai/recraft-v3",
         ],
+        "nsfw_fallback_models": [
+            "fal-ai/flux-lora",
+            "fal-ai/recraft-v3",
+        ],
+        "safety_tolerance": "2",
+        "nsfw_safety_tolerance": "6",
         "fal_api_key": None,
         "asset_dir": "data/avatar_assets/lilly",
     },
@@ -117,10 +204,69 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return merged
 
 
+def _first_env_value(names: tuple[str, ...]) -> str | None:
+    for name in names:
+        value = os.getenv(name)
+        if value:
+            return value.strip()
+    return None
+
+
+def _apply_env_provider_fallbacks(config: dict[str, Any]) -> dict[str, Any]:
+    llm_providers = config.setdefault("llm_providers", {})
+    for provider, env_names in LLM_ENV_KEYS.items():
+        api_key = _first_env_value(env_names)
+        if not api_key:
+            continue
+        preset = LLM_PRESETS.get(provider, {})
+        saved = llm_providers.setdefault(provider, {})
+        saved.setdefault("base_url", preset.get("base_url", ""))
+        saved.setdefault("model", preset.get("default_model", ""))
+        saved.setdefault("preset_id", preset.get("default_preset_id", ""))
+        saved.setdefault("reasoning_enabled", preset.get("default_reasoning_enabled", False))
+        saved.setdefault("reasoning_effort", preset.get("default_reasoning_effort", "high"))
+        if not saved.get("api_key"):
+            saved["api_key"] = api_key
+
+    active_llm = config.setdefault("llm", {})
+    active_provider = str(active_llm.get("provider") or "").strip().lower()
+    active_env_key = _first_env_value(LLM_ENV_KEYS.get(active_provider, ()))
+    if active_env_key and not active_llm.get("api_key"):
+        active_llm["api_key"] = active_env_key
+
+    tts_providers = config.setdefault("tts_providers", {})
+    for provider, env_names in TTS_ENV_KEYS.items():
+        api_key = _first_env_value(env_names)
+        if not api_key:
+            continue
+        preset = TTS_PRESETS.get(provider, {})
+        saved = tts_providers.setdefault(provider, {})
+        saved.setdefault("voice", preset.get("default_voice", ""))
+        if not saved.get("api_key"):
+            saved["api_key"] = api_key
+
+    active_tts = config.setdefault("tts", {})
+    active_tts_provider = str(active_tts.get("provider") or "").strip().lower()
+    active_tts_env_key = _first_env_value(TTS_ENV_KEYS.get(active_tts_provider, ()))
+    if active_tts_env_key and not active_tts.get("api_key"):
+        active_tts["api_key"] = active_tts_env_key
+
+    fal_key = _first_env_value(FAL_ENV_KEYS)
+    avatar = config.setdefault("avatar", {})
+    if fal_key:
+        avatar.setdefault("provider", "fal")
+        if not avatar.get("fal_api_key"):
+            avatar["fal_api_key"] = fal_key
+        if not avatar.get("api_key"):
+            avatar["api_key"] = fal_key
+
+    return config
+
+
 def load_config() -> dict:
     """Load config from disk. Returns default if file missing or invalid."""
     if not CONFIG_PATH.exists():
-        return json.loads(json.dumps(DEFAULT_CONFIG))
+        return _apply_env_provider_fallbacks(json.loads(json.dumps(DEFAULT_CONFIG)))
     try:
         data = json.loads(CONFIG_PATH.read_text())
         merged = json.loads(json.dumps(DEFAULT_CONFIG))
@@ -129,9 +275,9 @@ def load_config() -> dict:
                 merged[key] = _deep_merge(merged[key], value)
             else:
                 merged[key] = value
-        return merged
+        return _apply_env_provider_fallbacks(merged)
     except (json.JSONDecodeError, OSError):
-        return json.loads(json.dumps(DEFAULT_CONFIG))
+        return _apply_env_provider_fallbacks(json.loads(json.dumps(DEFAULT_CONFIG)))
 
 
 def save_config(config: dict) -> None:
@@ -144,6 +290,9 @@ def save_config(config: dict) -> None:
             "base_url": llm.get("base_url", ""),
             "api_key": llm.get("api_key"),
             "model": llm.get("model", ""),
+            "preset_id": llm.get("preset_id", ""),
+            "reasoning_enabled": bool(llm.get("reasoning_enabled")),
+            "reasoning_effort": llm.get("reasoning_effort", "high"),
         }
 
     tts = config.get("tts", {})
@@ -154,7 +303,32 @@ def save_config(config: dict) -> None:
             "voice": tts.get("voice", ""),
         }
 
-    CONFIG_PATH.write_text(json.dumps(config, indent=2))
+    payload = json.dumps(config, indent=2)
+    with _CONFIG_WRITE_LOCK:
+        tmp_path = CONFIG_PATH.with_name(
+            f".{CONFIG_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        last_error: PermissionError | None = None
+        for attempt in range(5):
+            tmp_path.write_text(payload, encoding="utf-8")
+            try:
+                tmp_path.replace(CONFIG_PATH)
+                return
+            except PermissionError as exc:
+                last_error = exc
+                time.sleep(0.05 * (attempt + 1))
+
+        try:
+            CONFIG_PATH.write_text(payload, encoding="utf-8")
+        except PermissionError:
+            if last_error:
+                raise last_error
+            raise
+        finally:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def mask_config(config: dict) -> dict:
@@ -178,6 +352,7 @@ def mask_config(config: dict) -> dict:
     for section, key_name in (
         ("openclaw", "gateway_token"),
         ("supermemory", "api_key"),
+        ("avatar", "api_key"),
         ("avatar", "fal_api_key"),
     ):
         value = masked.get(section, {}).get(key_name)

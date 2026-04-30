@@ -4,15 +4,32 @@ export interface Character {
   live2d_model: string;
   voice: string;
   default_emotion: string;
-  source_type?: "markdown" | "directory";
+  source_type?: "markdown" | "directory" | "config";
 }
 
 export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   expression?: string;
+  modelExpression?: string;
   responseMode?: "playful" | "soft" | "teasing" | "grounding" | "task-focused" | string;
   turnKind?: "casual" | "emotional" | "task" | string;
+  failed?: boolean;
+  wantsVoice?: boolean;
+  streaming?: boolean;
+}
+
+export interface WardrobeAction {
+  source?: string;
+  outfit_id?: string;
+  outfit_name?: string;
+  category?: string;
+  preview_asset_id?: string | null;
+  expression_key?: string;
+  expression_base_asset_id?: string | null;
+  expression_variants?: Record<string, string>;
+  talk_variants?: Record<string, string>;
+  look_pack_status?: "ready" | "partial" | "missing" | string;
 }
 
 export interface MemoryRecord {
@@ -31,6 +48,24 @@ export interface CharacterState {
   mood: string;
   energy: number;
   relationship_summary: string;
+  visual_state?: {
+    asset_id?: string | null;
+    outfit_id?: string | null;
+    outfit_name?: string;
+    category?: string | null;
+    expression?: string | null;
+    source?: string;
+    updated_at?: string | null;
+  };
+  previous_visual_state?: {
+    asset_id?: string | null;
+    outfit_id?: string | null;
+    outfit_name?: string;
+    category?: string | null;
+    expression?: string | null;
+    source?: string;
+    updated_at?: string | null;
+  };
   updated_at?: string | null;
 }
 
@@ -56,7 +91,21 @@ export interface ModelInfo {
   model_file: string;
   path: string;
   mapping: ModelMapping | null;
+  expression_mapping?: Record<string, string> | null;
   animations?: AnimationInfo[];
+  capabilities?: {
+    has_lipsync: boolean;
+    lip_sync_params?: string[];
+    expression_count?: number;
+    loose_expression_count?: number;
+    loose_expression_files?: string[];
+    motion_groups?: string[];
+    motion_count?: number;
+    has_physics?: boolean;
+    has_pose?: boolean;
+    has_userdata?: boolean;
+    param_ids?: string[];
+  } | null;
 }
 
 export interface Voice {
@@ -65,13 +114,17 @@ export interface Voice {
 }
 
 export interface AvatarAsset {
+  character_id?: string;
   id: string;
   kind: "base" | "edit" | string;
+  provider?: string;
   model: string;
   prompt: string;
   tags: string[];
   category?: "canonical" | "casual" | "office" | "teasing" | "soft" | string;
+  slot?: "top" | "bottom" | "shoes" | "extras" | "fullbody" | string;
   is_primary?: boolean;
+  hidden?: boolean;
   source_url: string;
   local_url: string;
   local_path: string;
@@ -79,6 +132,36 @@ export interface AvatarAsset {
   height?: number | null;
   seed?: number | null;
   parent_asset_id?: string | null;
+  expression_key?: string | null;
+  expression_variant_of?: string | null;
+  talk_variant?: boolean;
+  expression_variants?: Record<string, string>;
+  talk_variants?: Record<string, string>;
+  image_usable?: boolean;
+  image_status?: "ok" | "all_black" | "corrupt" | "missing" | string;
+  image_mean_luminance?: number | null;
+}
+
+export interface AvatarOutfit {
+  id: string;
+  character_id: string;
+  name: string;
+  tags: string[];
+  slots: {
+    top?: string | null;
+    bottom?: string | null;
+    shoes?: string | null;
+    extras?: string | null;
+    fullbody?: string | null;
+  };
+  preview_asset_id?: string | null;
+  expression_base_asset_id?: string | null;
+  expression_variants?: Record<string, string>;
+  talk_variants?: Record<string, string>;
+  look_pack_status?: "ready" | "partial" | "missing" | string;
+  look_pack_missing?: string[];
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface ShadowMemoryNote {
@@ -100,22 +183,34 @@ export interface ShadowMemoryProfile {
 }
 
 export interface LillySettings {
+  active_character?: string;
   llm: {
     provider: string;
     base_url: string;
     api_key?: string | null;
     model: string;
+    preset_id?: string;
+    reasoning_enabled?: boolean;
+    reasoning_effort?: "high" | "max" | string;
   };
   tts: {
     provider: string;
     api_key?: string | null;
     voice: string;
   };
+  tts_providers?: Record<
+    string,
+    {
+      api_key?: string | null;
+      voice?: string;
+    }
+  >;
   experience: {
     reply_mode: "text" | "voice" | "auto_voice" | "text_and_voice" | string;
     tone_mode: "adaptive" | "playful" | "soft" | "teasing" | "grounding" | "task-focused" | string;
     idle_mode: "off" | "light" | "playful" | "active_companion" | string;
     stage_preset: "default" | "close" | "soft_portrait" | "playful" | string;
+    nsfw_on: boolean;
     auto_scroll: boolean;
     voice_auto_after_input: boolean;
     stage_style: "portrait" | "live2d" | "vrm" | string;
@@ -129,6 +224,7 @@ export interface LillySettings {
     agent_id: string;
     session_user: string;
     message_channel: string;
+    shadow_activity_in_prompt?: boolean;
   };
   supermemory: {
     enabled: boolean;
@@ -136,8 +232,15 @@ export interface LillySettings {
     shadow_sync: boolean;
   };
   avatar: {
+    provider?: string;
+    api_key?: string | null;
+    fal_api_key?: string | null;
     default_model: string;
+    nsfw_default_model?: string;
     edit_model: string;
+    nsfw_edit_model?: string;
     fallback_models: string[];
+    safety_tolerance?: string;
+    asset_dir?: string;
   };
 }

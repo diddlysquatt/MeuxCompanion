@@ -1,8 +1,10 @@
 import base64
+import hashlib
 import json as _json
 import requests
 import threading
 import time
+from collections import OrderedDict
 from typing import Optional
 
 from backend.services.config import load_config
@@ -56,6 +58,10 @@ _session.headers.update({"Content-Type": "application/json"})
 _endpoint_status: dict[str, tuple[bool, float]] = {}
 _ENDPOINT_TTL = 60.0
 _endpoint_lock = threading.Lock()
+_tts_cache: OrderedDict[str, tuple[str, float]] = OrderedDict()
+_tts_cache_lock = threading.Lock()
+_TTS_CACHE_TTL = 60.0 * 60.0
+_TTS_CACHE_MAX_ENTRIES = 128
 
 
 def _endpoint_ok(endpoint_index: int) -> bool:
@@ -73,6 +79,44 @@ def _endpoint_ok(endpoint_index: int) -> bool:
     with _endpoint_lock:
         _endpoint_status[base_url] = (ok, time.monotonic())
     return ok
+
+
+def _normalize_cache_text(text: str) -> str:
+    return " ".join((text or "").split()).strip()
+
+
+def _make_tts_cache_key(provider: str, voice: str, text: str) -> str:
+    normalized_text = _normalize_cache_text(text)
+    digest = hashlib.sha256(normalized_text.encode("utf-8")).hexdigest()
+    return f"{provider}:{voice}:{digest}"
+
+
+def _get_cached_tts_audio(provider: str, voice: str, text: str) -> Optional[str]:
+    cache_key = _make_tts_cache_key(provider, voice, text)
+    with _tts_cache_lock:
+        cached = _tts_cache.get(cache_key)
+        if not cached:
+            return None
+        audio_b64, cached_at = cached
+        if (time.monotonic() - cached_at) > _TTS_CACHE_TTL:
+            _tts_cache.pop(cache_key, None)
+            return None
+        _tts_cache.move_to_end(cache_key)
+        return audio_b64
+
+
+def _store_cached_tts_audio(provider: str, voice: str, text: str, audio_b64: str) -> None:
+    cache_key = _make_tts_cache_key(provider, voice, text)
+    with _tts_cache_lock:
+        _tts_cache[cache_key] = (audio_b64, time.monotonic())
+        _tts_cache.move_to_end(cache_key)
+        while len(_tts_cache) > _TTS_CACHE_MAX_ENTRIES:
+            _tts_cache.popitem(last=False)
+
+
+def clear_tts_cache() -> None:
+    with _tts_cache_lock:
+        _tts_cache.clear()
 
 
 def _split_string(string: str, chunk_size: int) -> list[str]:
@@ -116,18 +160,24 @@ def generate_tts(text: str, voice: str = "jp_001") -> Optional[str]:
     if not text or voice not in VOICES:
         return None
 
+    normalized_text = _normalize_cache_text(text)
+    cached_audio = _get_cached_tts_audio("tiktok", voice, normalized_text)
+    if cached_audio:
+        return cached_audio
+
     for endpoint_index, endpoint in enumerate(ENDPOINTS):
         try:
             if not _endpoint_ok(endpoint_index):
                 continue
 
-            if len(text) < TEXT_BYTE_LIMIT:
-                audio = _generate_audio(text, voice, endpoint)
+            if len(normalized_text) < TEXT_BYTE_LIMIT:
+                audio = _generate_audio(normalized_text, voice, endpoint)
                 audio_b64 = _extract_base64(audio, endpoint_index)
                 if audio_b64 and audio_b64 != "error":
+                    _store_cached_tts_audio("tiktok", voice, normalized_text, audio_b64)
                     return audio_b64
             else:
-                text_parts = _split_string(text, 299)
+                text_parts = _split_string(normalized_text, 299)
                 audio_parts: list[Optional[str]] = [None] * len(text_parts)
 
                 def gen_thread(part: str, idx: int):
@@ -148,7 +198,9 @@ def generate_tts(text: str, voice: str = "jp_001") -> Optional[str]:
                 if all(p is not None for p in audio_parts):
                     # Decode each part, concatenate raw bytes, re-encode
                     raw = b"".join(base64.b64decode(p) for p in audio_parts)
-                    return base64.b64encode(raw).decode("utf-8")
+                    audio_b64 = base64.b64encode(raw).decode("utf-8")
+                    _store_cached_tts_audio("tiktok", voice, normalized_text, audio_b64)
+                    return audio_b64
 
         except requests.RequestException:
             continue
@@ -184,6 +236,14 @@ OPENAI_TTS_VOICES = {
     "shimmer": "Shimmer - airy",
 }
 
+XAI_TTS_VOICES = {
+    "eve": "Eve - energetic",
+    "ara": "Ara - warm",
+    "rex": "Rex - clear",
+    "sal": "Sal - smooth",
+    "leo": "Leo - authoritative",
+}
+
 
 def _generate_elevenlabs(text: str, voice: str, api_key: str) -> Optional[str]:
     """Generate TTS via ElevenLabs API."""
@@ -216,6 +276,22 @@ def _generate_openai_tts(text: str, voice: str, api_key: str) -> Optional[str]:
         return None
 
 
+def _generate_xai_tts(text: str, voice: str, api_key: str) -> Optional[str]:
+    """Generate TTS via xAI's /v1/tts endpoint."""
+    try:
+        response = _session.post(
+            "https://api.x.ai/v1/tts",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={"text": text, "voice_id": voice, "language": "en", "optimize_streaming_latency": 1},
+            timeout=12,
+        )
+        if response.status_code == 200 and response.content:
+            return base64.b64encode(response.content).decode("utf-8")
+    except requests.RequestException:
+        pass
+    return None
+
+
 def generate_tts_auto(text: str) -> Optional[str]:
     """Generate TTS using the provider configured in config.json."""
     config = load_config()
@@ -223,13 +299,68 @@ def generate_tts_auto(text: str) -> Optional[str]:
     provider = tts_config.get("provider", "tiktok")
     voice = tts_config.get("voice", "jp_001")
     api_key = tts_config.get("api_key")
+    normalized_text = _normalize_cache_text(text)
+    if not normalized_text:
+        return None
+
+    cached_audio = _get_cached_tts_audio(provider, voice, normalized_text)
+    if cached_audio:
+        return cached_audio
 
     if provider == "elevenlabs" and api_key:
-        return _generate_elevenlabs(text, voice, api_key)
+        audio_b64 = _generate_elevenlabs(normalized_text, voice, api_key)
     elif provider == "openai_tts" and api_key:
-        return _generate_openai_tts(text, voice, api_key)
+        audio_b64 = _generate_openai_tts(normalized_text, voice, api_key)
+    elif provider == "xai_tts" and api_key:
+        audio_b64 = _generate_xai_tts(normalized_text, voice, api_key)
     else:
-        return generate_tts(text, voice)
+        return generate_tts(normalized_text, voice)
+
+    if audio_b64:
+        _store_cached_tts_audio(provider, voice, normalized_text, audio_b64)
+    return audio_b64
+
+
+def generate_tts_with_overrides(
+    text: str,
+    *,
+    voice: str | None = None,
+    provider: str | None = None,
+    api_key: str | None = None,
+) -> Optional[str]:
+    """Generate TTS using the configured provider, with optional preview overrides."""
+    config = load_config()
+    current_tts = config.get("tts", {})
+    target_provider = provider or current_tts.get("provider", "tiktok")
+    saved_provider = config.get("tts_providers", {}).get(target_provider, {})
+    target_voice = voice or saved_provider.get("voice") or current_tts.get("voice", "jp_001")
+    target_api_key = api_key if api_key is not None else (
+        saved_provider.get("api_key") or current_tts.get("api_key")
+    )
+    normalized_text = _normalize_cache_text(text)
+    if not normalized_text:
+        return None
+
+    cached_audio = _get_cached_tts_audio(target_provider, target_voice, normalized_text)
+    if cached_audio:
+        return cached_audio
+
+    if target_provider == "elevenlabs" and target_api_key:
+        audio_b64 = _generate_elevenlabs(normalized_text, target_voice, target_api_key)
+        if audio_b64:
+            _store_cached_tts_audio(target_provider, target_voice, normalized_text, audio_b64)
+        return audio_b64
+    if target_provider == "openai_tts" and target_api_key:
+        audio_b64 = _generate_openai_tts(normalized_text, target_voice, target_api_key)
+        if audio_b64:
+            _store_cached_tts_audio(target_provider, target_voice, normalized_text, audio_b64)
+        return audio_b64
+    if target_provider == "xai_tts" and target_api_key:
+        audio_b64 = _generate_xai_tts(normalized_text, target_voice, target_api_key)
+        if audio_b64:
+            _store_cached_tts_audio(target_provider, target_voice, normalized_text, audio_b64)
+        return audio_b64
+    return generate_tts(normalized_text, target_voice)
 
 
 def list_voices_for_provider(provider: str) -> list[dict]:
@@ -238,5 +369,7 @@ def list_voices_for_provider(provider: str) -> list[dict]:
         return [{"id": k, "name": v} for k, v in ELEVENLABS_VOICES.items()]
     elif provider == "openai_tts":
         return [{"id": k, "name": v} for k, v in OPENAI_TTS_VOICES.items()]
+    elif provider == "xai_tts":
+        return [{"id": k, "name": v} for k, v in XAI_TTS_VOICES.items()]
     else:
         return list_voices()

@@ -4,6 +4,7 @@ import type { CharacterState, MemoryRecord } from "../types";
 interface Props {
   characterId?: string;
   characterName: string;
+  liveState?: CharacterState | null;
   onConversationCleared?: () => void;
   onStateChanged?: () => void;
 }
@@ -18,6 +19,31 @@ function meterGradient(value: number) {
   if (value >= 0.7) return "from-emerald-400 to-cyan-400";
   if (value >= 0.35) return "from-amber-400 to-rose-400";
   return "from-white/20 to-white/30";
+}
+
+function resolveDisplayState(
+  liveState?: CharacterState | null,
+  fetchedState?: CharacterState | null,
+): CharacterState | null {
+  if (!liveState) return fetchedState ?? null;
+  if (!fetchedState) return liveState;
+
+  const liveTime = Date.parse(liveState.updated_at ?? "");
+  const fetchedTime = Date.parse(fetchedState.updated_at ?? "");
+  const hasLiveTime = Number.isFinite(liveTime);
+  const hasFetchedTime = Number.isFinite(fetchedTime);
+
+  if (hasLiveTime && hasFetchedTime) {
+    return fetchedTime >= liveTime ? fetchedState : liveState;
+  }
+  if (hasFetchedTime) return fetchedState;
+  if (hasLiveTime) return liveState;
+  return fetchedState;
+}
+
+function formatVisualValue(value?: string | null) {
+  const normalized = String(value || "").replace(/[_-]+/g, " ").trim();
+  return normalized || "none";
 }
 
 function StateMeter({ label, value }: { label: string; value: number }) {
@@ -35,8 +61,14 @@ function StateMeter({ label, value }: { label: string; value: number }) {
   );
 }
 
-export function MemoryStatePanel({ characterId, characterName, onConversationCleared, onStateChanged }: Props) {
-  const [state, setState] = useState<CharacterState | null>(null);
+export function MemoryStatePanel({
+  characterId,
+  characterName,
+  liveState,
+  onConversationCleared,
+  onStateChanged,
+}: Props) {
+  const [fetchedState, setFetchedState] = useState<CharacterState | null>(null);
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MemoryRecord[]>([]);
@@ -51,12 +83,12 @@ export function MemoryStatePanel({ characterId, characterName, onConversationCle
       const res = await fetch(`/api/memory/${characterId}?limit=24`);
       if (!res.ok) throw new Error("Failed to load companion memory");
       const data: MemoryResponse = await res.json();
-      setState(data.state);
+      setFetchedState(data.state);
       setMemories(data.memories);
       setResults([]);
     } catch (err) {
       console.error("Memory panel refresh error:", err);
-      setState(null);
+      setFetchedState(null);
       setMemories([]);
       setResults([]);
     } finally {
@@ -67,6 +99,8 @@ export function MemoryStatePanel({ characterId, characterName, onConversationCle
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  const displayState = resolveDisplayState(liveState, fetchedState);
 
   const handleSearch = useCallback(async () => {
     if (!characterId || !query.trim()) {
@@ -184,11 +218,11 @@ export function MemoryStatePanel({ characterId, characterName, onConversationCle
 
       <div className="lilly-card space-y-3">
         <div className="section-label">Relational State</div>
-        <StateMeter label="Trust" value={state?.trust ?? 0} />
-        <StateMeter label="Affection" value={state?.affection ?? 0} />
-        <StateMeter label="Energy" value={state?.energy ?? 0.5} />
+        <StateMeter label="Trust" value={displayState?.trust ?? 0} />
+        <StateMeter label="Affection" value={displayState?.affection ?? 0} />
+        <StateMeter label="Energy" value={displayState?.energy ?? 0.5} />
         <div className="rounded-xl bg-white/[0.02] px-3 py-2.5 text-xs leading-relaxed text-white/70">
-          {state?.relationship_summary || "The relationship is still forming."}
+          {displayState?.relationship_summary || "The relationship is still forming."}
         </div>
         <button
           type="button"
@@ -198,6 +232,28 @@ export function MemoryStatePanel({ characterId, characterName, onConversationCle
         >
           {busyAction === "state" ? "Resetting..." : "Reset State"}
         </button>
+      </div>
+
+      <div className="lilly-card space-y-3">
+        <div className="section-label">Visual State</div>
+        <div className="grid gap-2 md:grid-cols-2">
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/50">Current</div>
+            <div className="mt-2 space-y-1 text-xs text-white/80">
+              <div>Outfit: {formatVisualValue(displayState?.visual_state?.outfit_name || displayState?.visual_state?.category)}</div>
+              <div>Expression: {formatVisualValue(displayState?.visual_state?.expression)}</div>
+              <div>Source: {formatVisualValue(displayState?.visual_state?.source)}</div>
+            </div>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/50">Previous</div>
+            <div className="mt-2 space-y-1 text-xs text-white/65">
+              <div>Outfit: {formatVisualValue(displayState?.previous_visual_state?.outfit_name || displayState?.previous_visual_state?.category)}</div>
+              <div>Expression: {formatVisualValue(displayState?.previous_visual_state?.expression)}</div>
+              <div>Source: {formatVisualValue(displayState?.previous_visual_state?.source)}</div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div className="lilly-card space-y-3">

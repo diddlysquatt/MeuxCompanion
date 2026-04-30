@@ -116,6 +116,17 @@ npm run dev
 
 Frontend dev server runs on [http://localhost:5173](http://localhost:5173).
 
+### Browser Smoke Test
+
+Build the frontend, start the integrated app on `http://127.0.0.1:8012`, then run:
+
+```bash
+cd frontend
+npm run smoke:browser
+```
+
+The smoke script exercises the chat composer with a mocked stream, Look Studio look-pack controls, mocked image generation, mocked voice preview, provider staging controls, and the Live2D-to-portrait renderer toggle. It uses an installed `playwright` package when present, or the Codex bundled Playwright runtime when available.
+
 ## Providers
 
 ### LLM
@@ -126,12 +137,15 @@ Supported presets in-app:
 
 | Provider | Base URL | API Key |
 |---|---|---|
+| DeepSeek | `https://api.deepseek.com` | Required |
 | OpenAI | `https://api.openai.com/v1` | Required |
 | Groq | `https://api.groq.com/openai/v1` | Required |
 | OpenRouter | `https://openrouter.ai/api/v1` | Required |
 | Ollama | `http://localhost:11434/v1` | Not required |
 | Nectara | `https://api-nectara.chipling.xyz/v1` | Required |
 | Custom | Any OpenAI-compatible endpoint | Varies |
+
+DeepSeek presets are available for `deepseek-v4-flash` as the fast companion default and `deepseek-v4-pro` for deeper reasoning. OpenRouter fallback presets use `deepseek/deepseek-v4-flash` and `deepseek/deepseek-v4-pro`.
 
 ### TTS
 
@@ -142,6 +156,7 @@ Supported presets in-app:
 | TikTok TTS | Not required | Default local-friendly option |
 | ElevenLabs | Required | High quality cloud voices |
 | OpenAI TTS | Required | OpenAI voice models |
+| xAI Grok TTS | Required | Cloud voices from the xAI provider |
 
 ## Character System
 

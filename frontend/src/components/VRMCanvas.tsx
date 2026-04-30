@@ -42,8 +42,10 @@ export const VRMCanvas = memo(function VRMCanvas({
   useEffect(() => {
     if (!modelPath || modelPath === lastPathRef.current) return;
     lastPathRef.current = modelPath;
-    setLoading(true);
-    setError(null);
+    queueMicrotask(() => {
+      setLoading(true);
+      setError(null);
+    });
     loadModel(modelPath)
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);

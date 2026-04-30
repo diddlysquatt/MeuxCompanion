@@ -3,7 +3,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,6 +35,11 @@ app.include_router(config_router)
 app.include_router(memory_router)
 app.include_router(avatar_router)
 
+
+@app.get("/api/health")
+async def health_check():
+    return {"status": "ok", "app": "lilly-companion"}
+
 # Serve Live2D models as static files
 models_dir = Path(__file__).parent / "models" / "live2d"
 if models_dir.exists():
@@ -47,7 +52,7 @@ if vrm_dir.exists():
 
 # Serve built frontend in production
 frontend_dist = Path(__file__).parent / "frontend" / "dist"
-generated_avatar_dir = Path(__file__).parent / "data" / "avatar_assets" / "lilly"
+generated_avatar_dir = Path(__file__).parent / "data" / "avatar_assets"
 generated_avatar_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/generated/avatar", StaticFiles(directory=str(generated_avatar_dir)), name="generated-avatar")
 
@@ -56,6 +61,8 @@ if frontend_dist.exists():
 
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API route not found")
         file_path = frontend_dist / full_path
         if file_path.exists() and file_path.is_file():
             return FileResponse(file_path)

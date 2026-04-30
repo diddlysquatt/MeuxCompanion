@@ -7,6 +7,7 @@ from backend.services.supermemory_client import (
     _PROFILE_CACHE,
     _PROFILE_FAILURES,
     get_supermemory_profile_safe,
+    resolve_supermemory_settings,
     summarize_supermemory_profile,
 )
 
@@ -68,6 +69,27 @@ class SupermemoryClientTests(unittest.TestCase):
         ):
             self.assertEqual(get_supermemory_profile_safe("wardrobe"), cached_payload)
             self.assertEqual(get_supermemory_profile_safe("wardrobe"), cached_payload)
+
+    def test_resolve_supermemory_settings_scopes_container_to_character(self):
+        with patch(
+            "backend.services.supermemory_client.load_config",
+            return_value={
+                "supermemory": {
+                    "enabled": True,
+                    "api_key": "sm_test_key",
+                    "container_tag": "lilly_companion",
+                    "shadow_sync": True,
+                }
+            },
+        ), patch(
+            "backend.services.supermemory_client.get_default_user_id",
+            return_value="desktop-user",
+        ):
+            settings = resolve_supermemory_settings("raven")
+
+        self.assertTrue(settings["enabled"])
+        self.assertEqual(settings["root_tag"], "lilly_companion")
+        self.assertEqual(settings["container_tag"], "lilly_companion__desktop-user__raven")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,2 @@
+[     850ms] [ERROR] Desktop refresh error: SyntaxError: Failed to execute 'json' on 'Response': Unexpected token '<', "<!doctype "... is not valid JSON
+    at http://127.0.0.1:8012/assets/index-Dq0XMq6D.js:10:11963 @ http://127.0.0.1:8012/assets/index-Dq0XMq6D.js:9

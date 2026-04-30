@@ -1,12 +1,48 @@
 import { useState, useCallback, useRef } from "react";
-import type { ChatMessage } from "../types";
+import type { ChatMessage, WardrobeAction } from "../types";
 import type { SentenceTask } from "./useAudioQueue";
 
 interface SendMessageOptions {
   visibleUserMessage?: boolean;
+  isRetry?: boolean;
+  wantsVoice?: boolean;
+}
+
+interface StreamSentenceEvent {
+  type: "sentence";
+  index: number;
+  expression: string;
+  model_expression?: string;
+  text: string;
+  streaming_text?: string;
+}
+
+interface StreamAudioUnavailableEvent {
+  type: "audio_unavailable";
+  index: number;
+  expression?: string;
+  model_expression?: string;
+  text?: string;
+}
+
+interface AbortActiveResponseOptions {
+  keepResolvedText?: boolean;
 }
 
 const MAX_VISIBLE_MESSAGES = 40;
+
+// Phrases that indicate a failed / dropped streaming reply.
+// Used to de-dupe and mark them in the UI.
+const FAILED_REPLY_MARKERS = [
+  "Sorry, the connection dropped before I could finish",
+  "Sorry, I couldn't get that response through cleanly",
+  "Sorry, I couldn't respond right now",
+];
+
+function isFailedReply(text: string): boolean {
+  if (!text) return false;
+  return FAILED_REPLY_MARKERS.some((marker) => text.includes(marker));
+}
 
 function trimVisibleMessages(messages: ChatMessage[]): ChatMessage[] {
   if (messages.length <= MAX_VISIBLE_MESSAGES) {
@@ -15,29 +51,144 @@ function trimVisibleMessages(messages: ChatMessage[]): ChatMessage[] {
   return messages.slice(-MAX_VISIBLE_MESSAGES);
 }
 
+function joinResolvedSegments(segments: string[]): string {
+  return segments
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+}
+
+function cleanAssistantDisplayText(text: string): string {
+  return String(text || "")
+    .replace(/<<\/?[^>]*>>\s*/g, "")
+    .replace(/\[expression:\s*[^\]]+\]\s*/gi, "")
+    .replace(/\[(?:emotion|mood|tone|stage direction|internal):[^\]]+\]\s*/gi, "")
+    .replace(/(^|\s)\*([^*\n]{1,90})\*/g, (match, prefix: string, inner: string) => {
+      const lower = inner.trim().toLowerCase();
+      const looksLikeStageDirection =
+        /\b(smiles?|laughs?|blushes?|whispers?|leans?|sighs?|giggles?|looks?|touches?|winks?|nods?|tilts?|breathes?|grins?|pouts?|raises?|pauses?)\b/.test(lower) ||
+        /\b(softly|teasingly|playfully|sultry|flirty|tenderly|quietly)\b/.test(lower);
+      return looksLikeStageDirection ? prefix : match;
+    })
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function useChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const [totalMessageCount, setTotalMessageCount] = useState(0);
+  const activeRequestIdRef = useRef(0);
+  const activeAbortControllerRef = useRef<AbortController | null>(null);
+  const activeAbortStateRef = useRef<{ requestId: number; keepResolvedText: boolean } | null>(null);
   const onSentenceRef = useRef<((task: SentenceTask) => void) | null>(null);
   const onAudioRef = useRef<((index: number, audio: string) => void) | null>(null);
+  const onAudioUnavailableRef = useRef<((task: SentenceTask) => void) | null>(null);
+  const onWardrobeActionRef = useRef<((action: WardrobeAction) => void) | null>(null);
+  const streamingDraftRef = useRef<{ requestId: number } | null>(null);
 
   const sendMessage = useCallback(
     async (characterId: string, text: string, options: SendMessageOptions = {}) => {
+      activeAbortControllerRef.current?.abort();
+      streamingDraftRef.current = null;
+      setMessages((prev) => prev.map((message) => (
+        message.streaming ? { ...message, streaming: false } : message
+      )));
       if (options.visibleUserMessage ?? true) {
         const userMsg: ChatMessage = { role: "user", text };
         setMessages((prev) => trimVisibleMessages([...prev, userMsg]));
         setTotalMessageCount((prev) => prev + 1);
       }
+
+      const requestId = activeRequestIdRef.current + 1;
+      activeRequestIdRef.current = requestId;
+      const controller = new AbortController();
+      activeAbortControllerRef.current = controller;
+      activeAbortStateRef.current = { requestId, keepResolvedText: false };
       setLoading(true);
       setStreamingText("");
+
+      let rawTailText = "";
+      let streamingBaseText = "";
+      let lastExpression = "neutral";
+      let responseMode = "playful";
+      let turnKind = "casual";
+      let streamFailed = false;
+      const resolvedSegments: string[] = [];
+      const isCurrentRequest = () => activeRequestIdRef.current === requestId;
+      const wantsVoice = options.wantsVoice ?? false;
+
+      const upsertStreamingDraft = (textValue: string) => {
+        const nextText = textValue.trim();
+        if (!nextText || !isCurrentRequest()) return;
+        setMessages((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          if (
+            streamingDraftRef.current?.requestId === requestId &&
+            last?.role === "assistant" &&
+            last.streaming
+          ) {
+            next[next.length - 1] = {
+              ...last,
+              text: nextText,
+              expression: lastExpression,
+              responseMode,
+              turnKind,
+              wantsVoice,
+            };
+            return trimVisibleMessages(next);
+          }
+
+          streamingDraftRef.current = { requestId };
+          return trimVisibleMessages([
+            ...next,
+            {
+              role: "assistant",
+              text: nextText,
+              expression: lastExpression,
+              responseMode,
+              turnKind,
+              wantsVoice,
+              streaming: true,
+            },
+          ]);
+        });
+      };
+
+      const finalizeAssistant = (assistantMsg: ChatMessage) => {
+        if (!isCurrentRequest()) return;
+        setMessages((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          if (
+            streamingDraftRef.current?.requestId === requestId &&
+            last?.role === "assistant" &&
+            last.streaming
+          ) {
+            next[next.length - 1] = { ...assistantMsg, streaming: false };
+            return trimVisibleMessages(next);
+          }
+          return trimVisibleMessages([...next, assistantMsg]);
+        });
+        streamingDraftRef.current = null;
+        setTotalMessageCount((prev) => prev + 1);
+      };
 
       try {
         const res = await fetch("/api/chat/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ character_id: characterId, message: text }),
+          signal: controller.signal,
+          body: JSON.stringify({
+            character_id: characterId,
+            message: text,
+            is_retry: options.isRetry ?? false,
+            wants_voice: options.wantsVoice ?? false,
+          }),
         });
 
         if (!res.ok) throw new Error("Chat request failed");
@@ -46,10 +197,6 @@ export function useChat() {
         if (!reader) throw new Error("No reader");
 
         const decoder = new TextDecoder();
-        let displayText = "";
-        let lastExpression = "neutral";
-        let responseMode = "playful";
-        let turnKind = "casual";
         let buffer = "";
 
         while (true) {
@@ -70,25 +217,59 @@ export function useChat() {
               if (data.type === "meta") {
                 responseMode = data.response_mode?.style ?? responseMode;
                 turnKind = data.response_mode?.turn_kind ?? turnKind;
+                if (data.wardrobe_action) {
+                  onWardrobeActionRef.current?.(data.wardrobe_action as WardrobeAction);
+                }
               } else if (data.type === "text") {
-                // Streaming text for display (raw from LLM, may contain tags)
-                displayText += data.text;
-                // Strip expression tags for display
-                const cleanDisplay = displayText
-                  .replace(/<<\/?[^>]*>>\s*/g, "")
-                  .replace(/\[expression:\s*[^\]]+\]\s*/g, "");
-                setStreamingText(cleanDisplay);
+                rawTailText += data.text;
+                const cleanTail = cleanAssistantDisplayText(rawTailText);
+                const nextStreamingText = [streamingBaseText, cleanTail.trim()].filter(Boolean).join(" ").trim();
+                if (isCurrentRequest()) {
+                  setStreamingText(nextStreamingText);
+                  upsertStreamingDraft(nextStreamingText);
+                }
               } else if (data.type === "sentence") {
+                const sentence = data as StreamSentenceEvent;
+                const cleanSentenceText = cleanAssistantDisplayText(sentence.text);
                 // Per-sentence event with expression
-                lastExpression = data.expression;
-                onSentenceRef.current?.({
-                  index: data.index,
-                  expression: data.expression,
-                  text: data.text,
-                });
+                lastExpression = sentence.expression;
+                resolvedSegments[sentence.index] = cleanSentenceText;
+                rawTailText = "";
+                streamingBaseText =
+                  typeof sentence.streaming_text === "string" && sentence.streaming_text.trim()
+                    ? cleanAssistantDisplayText(sentence.streaming_text)
+                    : joinResolvedSegments(resolvedSegments);
+                if (streamingBaseText && isCurrentRequest()) {
+                  setStreamingText(streamingBaseText);
+                  upsertStreamingDraft(streamingBaseText);
+                }
+                if (isCurrentRequest()) {
+                  onSentenceRef.current?.({
+                    index: sentence.index,
+                    expression: sentence.expression,
+                    modelExpression: sentence.model_expression ?? sentence.expression,
+                    text: cleanSentenceText,
+                  });
+                }
               } else if (data.type === "audio") {
                 // Audio data for a sentence
-                onAudioRef.current?.(data.index, data.audio);
+                if (isCurrentRequest()) {
+                  onAudioRef.current?.(data.index, data.audio);
+                }
+              } else if (data.type === "audio_unavailable") {
+                const audioUnavailable = data as StreamAudioUnavailableEvent;
+                if (isCurrentRequest()) {
+                  onAudioUnavailableRef.current?.({
+                    index: audioUnavailable.index,
+                    expression: audioUnavailable.expression ?? lastExpression,
+                    modelExpression: audioUnavailable.model_expression ?? audioUnavailable.expression ?? lastExpression,
+                    text: audioUnavailable.text ?? "",
+                  });
+                }
+              } else if (data.type === "error") {
+                streamFailed = true;
+              } else if (data.type === "done") {
+                if (data.failed) streamFailed = true;
               }
             } catch {
               // skip malformed JSON
@@ -97,51 +278,184 @@ export function useChat() {
         }
 
         // Strip tags from final display text
-        const cleanFull = displayText
-          .replace(/<<\/?[^>]*>>\s*/g, "")
-          .replace(/\[expression:\s*[^\]]+\]\s*/g, "");
+        const cleanFull = [streamingBaseText, rawTailText]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
+        const resolvedFull = joinResolvedSegments(resolvedSegments);
+        const finalResolvedText = cleanAssistantDisplayText(resolvedFull || cleanFull);
+        const failed = streamFailed || isFailedReply(finalResolvedText);
+        const finalText =
+          failed && !finalResolvedText.trim()
+            ? "The connection dropped before I could finish — tap retry and I'll try again."
+            : finalResolvedText;
         const assistantMsg: ChatMessage = {
           role: "assistant",
-          text: cleanFull,
+          text: finalText,
           expression: lastExpression,
+          modelExpression: undefined,
           responseMode,
           turnKind,
+          failed,
+          wantsVoice: options.wantsVoice ?? false,
         };
-        setMessages((prev) => trimVisibleMessages([...prev, assistantMsg]));
-        setTotalMessageCount((prev) => prev + 1);
-        setStreamingText("");
+        if (isCurrentRequest()) {
+          finalizeAssistant(assistantMsg);
+          setStreamingText("");
+        }
         return assistantMsg;
       } catch (err) {
+        const aborted = err instanceof DOMException
+          ? err.name === "AbortError"
+          : typeof err === "object" && err !== null && "name" in err && err.name === "AbortError";
+        if (aborted) {
+          const abortState = activeAbortStateRef.current;
+          const partialResolvedText = joinResolvedSegments(resolvedSegments);
+          if (isCurrentRequest()) {
+            setStreamingText("");
+            if (
+              abortState?.requestId === requestId &&
+              abortState.keepResolvedText &&
+              partialResolvedText
+            ) {
+              const assistantMsg: ChatMessage = {
+                role: "assistant",
+                text: partialResolvedText,
+                expression: lastExpression,
+                modelExpression: undefined,
+                responseMode,
+                turnKind,
+                failed: false,
+                wantsVoice: options.wantsVoice ?? false,
+              };
+              finalizeAssistant(assistantMsg);
+              return assistantMsg;
+            }
+            const draftRequestId = (streamingDraftRef.current as { requestId: number } | null)?.requestId;
+            if (draftRequestId === requestId) {
+              setMessages((prev) => {
+                const next = [...prev];
+                const last = next[next.length - 1];
+                if (last?.role === "assistant" && last.streaming) {
+                  next.pop();
+                  return trimVisibleMessages(next);
+                }
+                return prev;
+              });
+              streamingDraftRef.current = null;
+            }
+          }
+          return null;
+        }
+
         console.error("Chat error:", err);
         const errorMsg: ChatMessage = {
           role: "assistant",
           text: "Sorry, I couldn't respond right now...",
           expression: "neutral",
+          modelExpression: undefined,
           responseMode: "grounding",
           turnKind: "task",
+          failed: true,
+          wantsVoice: options.wantsVoice ?? false,
         };
-        setMessages((prev) => trimVisibleMessages([...prev, errorMsg]));
-        setTotalMessageCount((prev) => prev + 1);
-        setStreamingText("");
+        if (isCurrentRequest()) {
+          finalizeAssistant(errorMsg);
+          setStreamingText("");
+        }
         return errorMsg;
       } finally {
-        setLoading(false);
+        if (activeRequestIdRef.current === requestId) {
+          activeAbortControllerRef.current = null;
+          activeAbortStateRef.current = null;
+          setLoading(false);
+        }
       }
     },
     []
   );
 
+  const abortActiveResponse = useCallback((options: AbortActiveResponseOptions = {}) => {
+    const controller = activeAbortControllerRef.current;
+    const abortState = activeAbortStateRef.current;
+    if (!controller || !abortState) {
+      return false;
+    }
+    activeAbortStateRef.current = {
+      ...abortState,
+      keepResolvedText: options.keepResolvedText ?? true,
+    };
+    controller.abort();
+    return true;
+  }, []);
+
+  const retryLast = useCallback(
+    async (characterId: string, options: { wantsVoice?: boolean } = {}) => {
+      // Pop the last assistant bubble from the UI and ask the backend to retry.
+      let lastUserText: string | null = null;
+      let retryWantsVoice = options.wantsVoice ?? false;
+      setMessages((prev) => {
+        const next = [...prev];
+        // Drop trailing assistant bubble(s) — these were the failed reply
+        while (next.length > 0 && next[next.length - 1].role === "assistant") {
+          const dropped = next.pop();
+          if (typeof dropped?.wantsVoice === "boolean") {
+            retryWantsVoice = dropped.wantsVoice;
+          }
+        }
+        // Find the last user message to re-send
+        for (let i = next.length - 1; i >= 0; i--) {
+          if (next[i].role === "user") {
+            lastUserText = next[i].text;
+            break;
+          }
+        }
+        return next;
+      });
+      // Mirror this on the backend — drop trailing assistant turn from the session file
+      try {
+        await fetch(`/api/chat/drop_last?character_id=${encodeURIComponent(characterId)}`, {
+          method: "POST",
+        });
+      } catch (err) {
+        console.error("Drop last error:", err);
+      }
+      if (!lastUserText) return;
+      // Re-send the last user message without re-adding it visibly (it's still in the list)
+      // and flag is_retry so the backend doesn't duplicate the user turn in the session log.
+      await sendMessage(characterId, lastUserText, {
+        visibleUserMessage: false,
+        isRetry: true,
+        wantsVoice: retryWantsVoice,
+      });
+    },
+    [sendMessage]
+  );
+
   const loadHistory = useCallback(async (characterId: string) => {
     try {
+      // One-shot cleanup of any "connection dropped" rows left from previous backend hiccups.
+      try {
+        await fetch(`/api/chat/prune_failed?character_id=${encodeURIComponent(characterId)}`, {
+          method: "POST",
+        });
+      } catch {
+        /* best-effort cleanup */
+      }
+
       const res = await fetch(`/api/chat/history/${characterId}?limit=24`);
       if (!res.ok) throw new Error("Failed to load chat history");
       const data = await res.json();
       const restored: ChatMessage[] = (data.messages || [])
         .filter((msg: { role?: string; content?: string }) => msg.role === "user" || msg.role === "assistant")
-        .map((msg: { role: "user" | "assistant"; content: string }) => ({
-          role: msg.role,
-          text: msg.content,
-        }));
+        .map((msg: { role: "user" | "assistant"; content: string }) => {
+          const text = msg.role === "assistant" ? cleanAssistantDisplayText(msg.content) : msg.content;
+          return {
+            role: msg.role,
+            text,
+            failed: msg.role === "assistant" && isFailedReply(text),
+          };
+        });
       setMessages(trimVisibleMessages(restored));
       setTotalMessageCount(restored.length);
       setStreamingText("");
@@ -156,6 +470,12 @@ export function useChat() {
   }, []);
 
   const clearMessages = useCallback(async (characterId?: string) => {
+    const controller = activeAbortControllerRef.current;
+    const abortState = activeAbortStateRef.current;
+    if (controller && abortState) {
+      activeAbortStateRef.current = { ...abortState, keepResolvedText: false };
+      controller.abort();
+    }
     if (characterId) {
       try {
         await fetch(`/api/chat/clear?character_id=${encodeURIComponent(characterId)}`, {
@@ -178,15 +498,27 @@ export function useChat() {
     onAudioRef.current = cb;
   }, []);
 
+  const setOnAudioUnavailable = useCallback((cb: (task: SentenceTask) => void) => {
+    onAudioUnavailableRef.current = cb;
+  }, []);
+
+  const setOnWardrobeAction = useCallback((cb: (action: WardrobeAction) => void) => {
+    onWardrobeActionRef.current = cb;
+  }, []);
+
   return {
     messages,
     totalMessageCount,
     loading,
     streamingText,
     sendMessage,
+    retryLast,
     loadHistory,
     clearMessages,
     setOnSentence,
     setOnAudio,
+    setOnAudioUnavailable,
+    setOnWardrobeAction,
+    abortActiveResponse,
   };
 }

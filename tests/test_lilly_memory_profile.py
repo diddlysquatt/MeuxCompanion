@@ -13,9 +13,10 @@ class LillyMemoryProfileTests(unittest.TestCase):
     def test_memory_profile_endpoint_reads_shadow_memory_files(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             workspace = Path(tmpdir) / "workspace"
-            memory_dir = workspace / "lilly_companion" / "memory"
+            memory_root = workspace / "MEMORY" / "characters" / "lilly"
+            memory_dir = memory_root / "memory"
             memory_dir.mkdir(parents=True, exist_ok=True)
-            (workspace / "MEMORY.md").write_text(
+            (memory_root / "MEMORY.md").write_text(
                 "# MEMORY.md\n\n## Identity / Preferred Name\n- Lilly\n\n## Preferences and Dislikes\n- Likes espresso.\n",
                 encoding="utf-8",
             )

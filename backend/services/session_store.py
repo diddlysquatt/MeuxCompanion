@@ -104,6 +104,98 @@ def clear_session_history(character_id: str = "", user_id: str | None = None) ->
             session_file.unlink()
 
 
+_DEFAULT_ERROR_MARKERS = (
+    "Sorry, the connection dropped before I could finish",
+    "Sorry, I couldn't get that response through cleanly",
+)
+
+
+def _rewrite_session_file(path: Path, keep_records: list[dict]) -> None:
+    if not keep_records:
+        if path.exists():
+            path.unlink()
+        return
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8") as handle:
+        for record in keep_records:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    tmp.replace(path)
+
+
+def prune_failed_messages(
+    character_id: str,
+    user_id: str | None = None,
+    markers: tuple[str, ...] = _DEFAULT_ERROR_MARKERS,
+) -> int:
+    """Remove known failed assistant replies from a session file.
+
+    Also trims an immediately-preceding user message if the next assistant
+    turn was an error, since that user prompt never produced a real reply.
+
+    Returns the number of removed records.
+    """
+    path = get_session_path(character_id, user_id)
+    if not path.exists():
+        return 0
+
+    with _SESSION_LOCK:
+        records: list[dict] = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+
+        kept: list[dict] = []
+        removed = 0
+        for record in records:
+            role = record.get("role")
+            content = str(record.get("content", ""))
+            is_failed = role == "assistant" and any(m in content for m in markers)
+            if is_failed:
+                removed += 1
+                # Also drop the user turn that immediately preceded this failed reply.
+                if kept and kept[-1].get("role") == "user":
+                    kept.pop()
+                    removed += 1
+                continue
+            kept.append(record)
+
+        _rewrite_session_file(path, kept)
+        return removed
+
+
+def drop_last_assistant_turn(
+    character_id: str,
+    user_id: str | None = None,
+) -> bool:
+    """Remove the last assistant message (used before retrying). Returns True if removed."""
+    path = get_session_path(character_id, user_id)
+    if not path.exists():
+        return False
+
+    with _SESSION_LOCK:
+        records: list[dict] = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+
+        for i in range(len(records) - 1, -1, -1):
+            if records[i].get("role") == "assistant":
+                del records[i]
+                _rewrite_session_file(path, records)
+                return True
+    return False
+
+
 def get_remote_session_version(character_id: str, user_id: str | None = None) -> int:
     path = _get_remote_session_path(character_id, user_id)
     if not path.exists():

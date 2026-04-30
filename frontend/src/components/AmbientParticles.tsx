@@ -20,6 +20,11 @@ const MOOD_HUES: Record<string, string[]> = {
   sad: ["#7eeaff", "#565e7c", "#b28bff"],
 };
 
+function deterministicUnit(index: number, salt: number): number {
+  const raw = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
+  return raw - Math.floor(raw);
+}
+
 /**
  * Floating pastel particles that slowly drift over the avatar to make the
  * stage feel alive. Colors come from the current mood palette; density and
@@ -36,12 +41,12 @@ export const AmbientParticles = memo(function AmbientParticles({
     return Array.from({ length: count }).map((_, i) => ({
       id: i,
       color: palette[i % palette.length],
-      left: Math.round(Math.random() * 100),
-      delay: Math.round(Math.random() * 8 * 10) / 10,
-      duration: 9 + Math.round(Math.random() * 12),
-      size: 2 + Math.round(Math.random() * 3),
-      drift: (Math.random() - 0.5) * 40,
-      opacity: 0.18 + Math.random() * 0.3,
+      left: Math.round(deterministicUnit(i, 1) * 100),
+      delay: Math.round(deterministicUnit(i, 2) * 8 * 10) / 10,
+      duration: 9 + Math.round(deterministicUnit(i, 3) * 12),
+      size: 2 + Math.round(deterministicUnit(i, 4) * 3),
+      drift: (deterministicUnit(i, 5) - 0.5) * 40,
+      opacity: 0.18 + deterministicUnit(i, 6) * 0.3,
     }));
   }, [mood, speaking, density]);
 

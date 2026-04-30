@@ -12,6 +12,7 @@ from backend.services.state_store import (
     load_character_state,
     reset_character_state,
     save_character_state,
+    update_character_visual_state,
 )
 from backend.services.supermemory_client import (
     get_supermemory_profile_safe,
@@ -22,11 +23,21 @@ from backend.services.supermemory_client import (
 router = APIRouter()
 
 
+def _resolve_profile_character_id(explicit_character_id: str | None = None) -> str:
+    if explicit_character_id:
+        return explicit_character_id
+    configured = str(load_config().get("active_character") or "").strip()
+    return configured or "lilly"
+
+
 @router.get("/api/memory/profile")
-def get_lilly_memory_profile():
-    shadow = build_shadow_memory_profile()
+def get_lilly_memory_profile(character_id: str | None = Query(default=None)):
+    resolved_character_id = _resolve_profile_character_id(character_id)
+    shadow = build_shadow_memory_profile(character_id=resolved_character_id)
     supermemory_enabled = load_config().get("supermemory", {}).get("enabled", True)
-    supermemory = summarize_supermemory_profile(get_supermemory_profile_safe()) if supermemory_enabled else {
+    supermemory = summarize_supermemory_profile(
+        get_supermemory_profile_safe(character_id=resolved_character_id)
+    ) if supermemory_enabled else {
         "enabled": False,
         "container_tag": None,
         "static": [],
@@ -35,6 +46,7 @@ def get_lilly_memory_profile():
         "summary": "",
     }
     return {
+        "character_id": resolved_character_id,
         **shadow,
         "supermemory": supermemory,
     }
@@ -81,6 +93,7 @@ class MemoryClearRequest(BaseModel):
 
 
 class LillyProfileResetRequest(BaseModel):
+    character_id: str = "lilly"
     clear_supermemory: bool = True
     clear_daily_notes: bool = True
     clear_local_memories: bool = True
@@ -91,22 +104,25 @@ class LillyProfileResetRequest(BaseModel):
 @router.post("/api/memory/profile/reset")
 def reset_lilly_memory_profile(body: LillyProfileResetRequest | None = Body(default=None)):
     body = body or LillyProfileResetRequest()
+    character_id = body.character_id or "lilly"
     supermemory_result = None
     if body.clear_supermemory:
-        supermemory_result = reset_supermemory_container()
+        supermemory_result = reset_supermemory_container(character_id=character_id)
     if body.clear_daily_notes:
-        reset_shadow_daily_notes()
+        reset_shadow_daily_notes(character_id=character_id)
     if body.clear_local_memories:
-        clear_memories("lilly")
+        clear_memories(character_id)
     if body.reset_local_state:
-        reset_character_state("lilly")
+        reset_character_state(character_id)
     if body.clear_conversation:
-        clear_session_history(character_id="lilly")
-        rotate_remote_session(character_id="lilly")
+        clear_session_history(character_id=character_id)
+        rotate_remote_session(character_id=character_id)
 
-    shadow = build_shadow_memory_profile()
+    shadow = build_shadow_memory_profile(character_id=character_id)
     supermemory_enabled = load_config().get("supermemory", {}).get("enabled", True)
-    supermemory = summarize_supermemory_profile(get_supermemory_profile_safe()) if supermemory_enabled else {
+    supermemory = summarize_supermemory_profile(
+        get_supermemory_profile_safe(character_id=character_id)
+    ) if supermemory_enabled else {
         "enabled": False,
         "container_tag": None,
         "static": [],
@@ -119,8 +135,8 @@ def reset_lilly_memory_profile(body: LillyProfileResetRequest | None = Body(defa
         "shadow": shadow,
         "supermemory": supermemory,
         "supermemory_result": supermemory_result,
-        "state": load_character_state("lilly"),
-        "local_memories": list_memories("lilly", limit=20),
+        "state": load_character_state(character_id),
+        "local_memories": list_memories(character_id, limit=20),
     }
 
 
@@ -150,13 +166,21 @@ class StateUpdateRequest(BaseModel):
     mood: str | None = None
     energy: float | None = None
     relationship_summary: str | None = None
+    visual_state: dict | None = None
+    previous_visual_state: dict | None = None
 
 
 @router.post("/api/state/{character_id}")
 def update_character_state(character_id: str, body: StateUpdateRequest):
     _require_character(character_id)
     ensure_memory_store(character_id)
-    updated = save_character_state(character_id, body.model_dump(exclude_none=True))
+    patch = body.model_dump(exclude_none=True)
+    updated = load_character_state(character_id)
+    visual_state = patch.pop("visual_state", None)
+    if visual_state is not None:
+        updated = update_character_visual_state(character_id, visual_state)
+    if patch:
+        updated = save_character_state(character_id, patch)
     return {"character_id": character_id, "state": updated}
 
 
