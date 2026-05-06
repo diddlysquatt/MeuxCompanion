@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import threading
 import time
 import uuid
@@ -21,6 +22,7 @@ NSFW_NEGATIVE_PROMPTS = {
     "default": "low quality, deformed hands, extra limbs, bad anatomy, censored, mosaic",
 }
 NSFW_PROMPT_SUFFIX = "mature 18+ content, tasteful adult artistic shot, anatomically coherent"
+LORA_ACCEPTING_MODELS = {"fal-ai/flux-lora", "fal-ai/flux-2/lora", "fal-ai/lora"}
 BROKEN_IMAGE_MAX_MEAN_LUMINANCE = 1.0
 _AVATAR_METADATA_WRITE_LOCK = threading.Lock()
 _OUTFIT_CONFIG_WRITE_LOCK = threading.Lock()
@@ -112,6 +114,13 @@ SENSUAL_EXPRESSION_KEYS = {
 }
 
 
+class FalRefusalError(RuntimeError):
+    def __init__(self, reason: str = "model_refused", detail: str | None = None):
+        super().__init__(detail or reason)
+        self.reason = reason
+        self.detail = detail or reason
+
+
 def _normalize_character_id(character_id: str | None) -> str:
     normalized = str(character_id or "lilly").strip().lower().replace(" ", "_")
     normalized = "".join(ch for ch in normalized if ch.isalnum() or ch in {"_", "-"})
@@ -158,6 +167,34 @@ def _asset_root(character_id: str = "lilly") -> Path:
     root = _resolve_asset_base_dir() / _normalize_character_id(character_id)
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def delete_avatar_assets_for_character(character_id: str) -> bool:
+    normalized_character_id = _normalize_character_id(character_id)
+    if normalized_character_id == "lilly":
+        return False
+
+    deleted = False
+    root = _resolve_asset_base_dir() / normalized_character_id
+    if root.exists():
+        shutil.rmtree(root, ignore_errors=True)
+        deleted = True
+
+    with _OUTFIT_CONFIG_WRITE_LOCK:
+        config = load_config()
+        outfits = config.get("outfits", [])
+        if isinstance(outfits, list):
+            kept = [
+                record
+                for record in outfits
+                if not isinstance(record, dict)
+                or _normalize_character_id(record.get("character_id")) != normalized_character_id
+            ]
+            if len(kept) != len(outfits):
+                config["outfits"] = kept
+                save_config(config)
+                deleted = True
+    return deleted
 
 
 def _get_fal_key() -> str | None:
@@ -386,7 +423,7 @@ def list_avatar_assets(character_id: str = "lilly") -> list[dict]:
     for asset in assets:
         parent_id = asset.get("expression_variant_of")
         expression_key = asset.get("expression_key")
-        if not parent_id or not expression_key:
+        if not parent_id or not expression_key or not asset.get("image_usable", True):
             continue
         parent = by_id.get(parent_id)
         if not parent:
@@ -428,6 +465,16 @@ def _save_asset_record(record: dict) -> dict:
             _write_metadata_record(other)
     _write_metadata_record(normalized)
     return normalized
+
+
+def _save_generated_asset_record(record: dict) -> dict:
+    saved = _save_asset_record(record)
+    if saved.get("image_usable", True):
+        return saved
+    saved["hidden"] = True
+    _write_metadata_record(saved)
+    status = saved.get("image_status") or "unusable"
+    raise RuntimeError(f"Generated image failed validation: {status}. The broken asset was hidden for review.")
 
 
 def get_avatar_asset(asset_id: str, character_id: str | None = None) -> dict | None:
@@ -481,7 +528,7 @@ def update_avatar_asset_meta(
             other["is_primary"] = False
             _write_metadata_record(other)
 
-    return _save_asset_record(record)
+    return _save_generated_asset_record(record)
 
 
 def list_portrait_expression_presets() -> list[dict]:
@@ -513,7 +560,9 @@ def _build_expression_edit_prompt(
     sensual_clause = ""
     if preset.get("sensual"):
         sensual_clause = (
-            " Keep the performance mature, alluring, and tastefully adult with magnetic eye contact and feminine confidence."
+            " Keep the performance tastefully adult, mature, and polished with magnetic eye contact."
+            if nsfw
+            else " Keep the performance mature and polished with magnetic eye contact."
         )
     elif nsfw:
         sensual_clause = (
@@ -523,7 +572,7 @@ def _build_expression_edit_prompt(
     return (
         "Keep the exact same character, same hair, same face structure, same outfit, same pose, same framing, "
         "same lighting, and same background as the reference image. "
-        f"Only change the facial performance to {preset['prompt']}, {speaking_clause}.{sensual_clause}{extra_clause}"
+        f"Only change the facial performance to {preset['prompt'] if normalized_expression != 'talking' else 'natural conversational expression'}, {speaking_clause}.{sensual_clause}{extra_clause}"
     )
 
 
@@ -535,6 +584,8 @@ def generate_expression_variant(
     talk_variant: bool = False,
     nsfw: bool = False,
     prompt_suffix: str | None = None,
+    base_model: str | None = None,
+    loras: list[dict] | None = None,
 ) -> dict:
     normalized_expression = _normalize_expression_key(expression_key)
     if not normalized_expression:
@@ -569,6 +620,8 @@ def generate_expression_variant(
         character_id=character_id,
         slot=source.get("slot"),
         nsfw=nsfw,
+        base_model=base_model,
+        loras=loras,
     )
     generated["category"] = source.get("category")
     generated["slot"] = source.get("slot")
@@ -587,6 +640,8 @@ def generate_expression_pack(
     include_talk_variants: bool = False,
     nsfw: bool = False,
     prompt_suffix: str | None = None,
+    base_model: str | None = None,
+    loras: list[dict] | None = None,
 ) -> list[dict]:
     keys = expression_keys or PORTRAIT_EXPRESSION_KEYS
     generated_assets: list[dict] = []
@@ -602,6 +657,8 @@ def generate_expression_pack(
                 talk_variant=False,
                 nsfw=nsfw,
                 prompt_suffix=prompt_suffix,
+                base_model=base_model,
+                loras=loras,
             )
         )
         if include_talk_variants:
@@ -613,9 +670,151 @@ def generate_expression_pack(
                     talk_variant=True,
                     nsfw=nsfw,
                     prompt_suffix=prompt_suffix,
+                    base_model=base_model,
+                    loras=loras,
                 )
             )
     return generated_assets
+
+
+def _fal_text_looks_refused(text: str) -> bool:
+    lowered = str(text or "").lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "has_nsfw_concepts",
+            "safety checker",
+            "safety policy",
+            "moderation",
+            "policy",
+            "refused",
+            "not allowed",
+            "content violation",
+        )
+    )
+
+
+def _raise_if_fal_refused(result: dict, detail: str | None = None) -> None:
+    if result.get("has_nsfw_concepts") is True:
+        raise FalRefusalError(detail=detail or "fal response flagged has_nsfw_concepts")
+    if isinstance(result.get("error"), str) and _fal_text_looks_refused(result["error"]):
+        raise FalRefusalError(detail=result["error"])
+
+
+def _summarize_fal_error_body(response: requests.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text[:400]
+    if isinstance(body, dict):
+        detail = body.get("detail") or body.get("error") or body.get("message") or body
+        return str(detail)[:400]
+    return str(body)[:400]
+
+
+def _normalize_loras(loras: list[dict] | None = None) -> list[dict]:
+    normalized: list[dict] = []
+    for item in loras or []:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "").strip()
+        if not path:
+            continue
+        try:
+            scale = float(item.get("scale", 1.0))
+        except (TypeError, ValueError):
+            scale = 1.0
+        normalized.append({"path": path, "scale": scale})
+    return normalized
+
+
+def _normalize_lora_preset(item: dict) -> dict | None:
+    if not isinstance(item, dict):
+        return None
+    path = str(item.get("path") or "").strip()
+    preset_id = str(item.get("id") or path or uuid.uuid4().hex[:10]).strip()
+    label = str(item.get("label") or Path(urlparse(path).path).name or "Custom LoRA").strip()
+    try:
+        default_scale = float(item.get("defaultScale", item.get("default_scale", item.get("scale", 1.0))))
+    except (TypeError, ValueError):
+        default_scale = 1.0
+    return {
+        "id": preset_id,
+        "label": label,
+        "path": path,
+        "defaultScale": default_scale,
+        "source": str(item.get("source") or "user").strip() or "user",
+        "blurb": str(item.get("blurb") or "").strip(),
+    }
+
+
+def _normalize_lora_selection_item(item: dict) -> dict | None:
+    if not isinstance(item, dict):
+        return None
+    path = str(item.get("path") or "").strip()
+    if not path:
+        return None
+    try:
+        scale = float(item.get("scale", 1.0))
+    except (TypeError, ValueError):
+        scale = 1.0
+    return {
+        "id": str(item.get("id") or path).strip(),
+        "label": str(item.get("label") or Path(urlparse(path).path).name or "Custom LoRA").strip(),
+        "path": path,
+        "scale": scale,
+    }
+
+
+def get_lora_library() -> dict:
+    avatar = load_config().get("avatar", {})
+    library = [
+        normalized
+        for item in avatar.get("lora_library", [])
+        if (normalized := _normalize_lora_preset(item))
+    ]
+    selection = [
+        normalized
+        for item in avatar.get("lora_selection", [])
+        if (normalized := _normalize_lora_selection_item(item))
+    ]
+    return {"library": library, "selection": selection}
+
+
+def save_lora_library(library: list[dict] | None = None, selection: list[dict] | None = None) -> dict:
+    config = load_config()
+    avatar = config.setdefault("avatar", {})
+    if library is not None:
+        avatar["lora_library"] = [
+            normalized
+            for item in library
+            if (normalized := _normalize_lora_preset(item))
+        ]
+    if selection is not None:
+        avatar["lora_selection"] = [
+            normalized
+            for item in selection
+            if (normalized := _normalize_lora_selection_item(item))
+        ]
+    save_config(config)
+    return get_lora_library()
+
+
+def _model_accepts_loras(model_id: str) -> bool:
+    cleaned_model_id = str(model_id or "").strip()
+    return cleaned_model_id in LORA_ACCEPTING_MODELS or "lora" in cleaned_model_id.lower()
+
+
+def _payload_for_model(model_id: str, payload: dict, loras: list[dict] | None = None) -> dict:
+    model_payload = dict(payload)
+    normalized_loras = _normalize_loras(loras)
+    if model_id == "fal-ai/lora":
+        model_payload.setdefault("model_name", "stabilityai/stable-diffusion-xl-base-1.0")
+    if normalized_loras and _model_accepts_loras(model_id):
+        model_payload["loras"] = normalized_loras
+    else:
+        model_payload.pop("loras", None)
+    return model_payload
 
 
 def _fal_request(model_id: str, payload: dict) -> dict:
@@ -633,12 +832,18 @@ def _fal_request(model_id: str, payload: dict) -> dict:
         timeout=180,
     )
     if response.status_code >= 400:
-        raise RuntimeError(f"fal request failed: {response.status_code} {response.text[:400]}")
-    return response.json()
+        detail = _summarize_fal_error_body(response)
+        if _fal_text_looks_refused(detail):
+            raise FalRefusalError(detail=f"fal request refused: {response.status_code} {detail}")
+        raise RuntimeError(f"fal request failed: {response.status_code} {detail}")
+    result = response.json()
+    _raise_if_fal_refused(result)
+    return result
 
 
-def _fal_request_with_fallbacks(model_ids: list[str], payload: dict) -> tuple[str, dict]:
+def _fal_request_with_fallbacks(model_ids: list[str], payload: dict, *, loras: list[dict] | None = None) -> tuple[str, dict]:
     errors: list[str] = []
+    refusals: list[str] = []
     seen: set[str] = set()
     for model_id in model_ids:
         cleaned_model_id = str(model_id or "").strip()
@@ -646,9 +851,16 @@ def _fal_request_with_fallbacks(model_ids: list[str], payload: dict) -> tuple[st
             continue
         seen.add(cleaned_model_id)
         try:
-            return cleaned_model_id, _fal_request(cleaned_model_id, payload)
+            model_payload = _payload_for_model(cleaned_model_id, payload, loras=loras)
+            return cleaned_model_id, _fal_request(cleaned_model_id, model_payload)
+        except FalRefusalError as exc:
+            refusals.append(f"{cleaned_model_id}: {exc.detail}")
         except RuntimeError as exc:
             errors.append(f"{cleaned_model_id}: {exc}")
+    if refusals and not errors:
+        raise FalRefusalError(detail=" | ".join(refusals))
+    if refusals:
+        errors.extend(refusals)
     raise RuntimeError("fal request failed for all configured models: " + " | ".join(errors))
 
 
@@ -689,7 +901,7 @@ def _resolve_avatar_models(nsfw: bool = False) -> tuple[str, str, list[str], str
     fallback_models = [str(model).strip() for model in avatar.get("fallback_models", []) if str(model).strip()]
     safety_tolerance = str(avatar.get("safety_tolerance", "2"))
     if nsfw:
-        default_model = avatar.get("nsfw_default_model", "fal-ai/flux/dev")
+        default_model = avatar.get("nsfw_default_model", "fal-ai/flux-lora")
         edit_model = avatar.get("nsfw_edit_model", edit_model)
         fallback_models = [
             str(model).strip()
@@ -709,6 +921,8 @@ def generate_base_avatar(
     character_id: str = "lilly",
     slot: str | None = None,
     nsfw: bool = False,
+    base_model: str | None = None,
+    loras: list[dict] | None = None,
 ) -> dict:
     avatar = load_config().get("avatar", {})
     provider = avatar.get("provider", "fal")
@@ -716,7 +930,7 @@ def generate_base_avatar(
         raise RuntimeError(f"Unsupported image provider: {provider}")
 
     configured_model, _, fallback_models, safety_tolerance = _resolve_avatar_models(nsfw=nsfw)
-    model_id = configured_model
+    model_id = str(base_model or configured_model).strip() or configured_model
     normalized_tags = tags or ["default"]
     effective_prompt = prompt
     if nsfw and NSFW_PROMPT_SUFFIX.lower() not in prompt.lower():
@@ -743,7 +957,10 @@ def generate_base_avatar(
         payload["negative_prompt"] = _build_nsfw_negative_prompt(model_id)
 
     candidate_models = [model_id, *fallback_models]
-    model_id, result = _fal_request_with_fallbacks(candidate_models, payload)
+    if loras:
+        model_id, result = _fal_request_with_fallbacks(candidate_models, payload, loras=loras)
+    else:
+        model_id, result = _fal_request_with_fallbacks(candidate_models, payload)
     first_image = _extract_first_image(result)
     image_url = first_image.get("url")
     if not image_url:
@@ -771,7 +988,7 @@ def generate_base_avatar(
         "seed": result.get("seed"),
         "parent_asset_id": None,
     }
-    return _save_asset_record(record)
+    return _save_generated_asset_record(record)
 
 
 def edit_avatar_asset(
@@ -783,6 +1000,8 @@ def edit_avatar_asset(
     character_id: str | None = None,
     slot: str | None = None,
     nsfw: bool = False,
+    base_model: str | None = None,
+    loras: list[dict] | None = None,
 ) -> dict:
     source = get_avatar_asset(asset_id, character_id=character_id)
     if not source:
@@ -794,7 +1013,7 @@ def edit_avatar_asset(
         raise RuntimeError(f"Unsupported image provider: {provider}")
 
     _, configured_edit_model, fallback_models, safety_tolerance = _resolve_avatar_models(nsfw=nsfw)
-    selected_model = model_id or configured_edit_model
+    selected_model = str(base_model or model_id or configured_edit_model).strip() or configured_edit_model
     image_url = source.get("source_url")
     if not image_url:
         raise RuntimeError("Selected asset does not have a source URL for editing.")
@@ -813,7 +1032,10 @@ def edit_avatar_asset(
         payload["negative_prompt"] = _build_nsfw_negative_prompt(selected_model)
 
     candidate_models = [selected_model, *fallback_models]
-    selected_model, result = _fal_request_with_fallbacks(candidate_models, payload)
+    if loras:
+        selected_model, result = _fal_request_with_fallbacks(candidate_models, payload, loras=loras)
+    else:
+        selected_model, result = _fal_request_with_fallbacks(candidate_models, payload)
     first_image = _extract_first_image(result)
     edited_url = first_image.get("url")
     if not edited_url:
@@ -971,17 +1193,17 @@ def _resolve_outfit_expression_pack(
         if not derived_talk_variants:
             derived_talk_variants = _normalize_asset_id_map(base_asset.get("talk_variants"))
 
-    known_asset_ids = set(by_id)
-    if known_asset_ids:
+    usable_asset_ids = {asset_id for asset_id, asset in by_id.items() if asset.get("image_usable", True)}
+    if usable_asset_ids:
         derived_expression_variants = {
             key: value
             for key, value in derived_expression_variants.items()
-            if value in known_asset_ids
+            if value in usable_asset_ids
         }
         derived_talk_variants = {
             key: value
             for key, value in derived_talk_variants.items()
-            if value in known_asset_ids
+            if value in usable_asset_ids
         }
 
     return {

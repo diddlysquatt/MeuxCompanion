@@ -17,6 +17,7 @@ interface Props {
   currentExpression: string;
   forceTalkingVariant?: boolean;
   selectedModel: ModelInfo | null;
+  live2dModels: ModelInfo[];
   vrmModel: ModelInfo | null;
   speaking: boolean;
   pendingSpeech?: boolean;
@@ -36,6 +37,8 @@ interface Props {
   onStageBackgroundChange: (background: string) => void;
   onStagePresetChange: (preset: string) => void;
   onStageStyleChange: (style: StageStyle) => void;
+  onLive2DModelChange: (modelId: string) => Promise<void> | void;
+  onOpenLookStudio?: () => void;
 }
 
 const STAGE_STYLES: { id: StageStyle; label: string; hint: string }[] = [
@@ -106,6 +109,26 @@ function isRenderableAsset(asset: AvatarAsset | null | undefined): asset is Avat
   return asset != null && asset.image_usable !== false;
 }
 
+function formatLive2DRigLabel(model: ModelInfo): string {
+  const trimmed = model.id
+    .replace(/^eikanya_/i, "")
+    .replace(/^galgame_live2d_/i, "")
+    .replace(/^live2d_/i, "")
+    .replace(/_/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const name = trimmed
+    ? trimmed.replace(/\b\w/g, (char) => char.toUpperCase())
+    : model.model_file.replace(/\.model3\.json$/i, "");
+  const capabilities = model.capabilities;
+  const details = [
+    capabilities?.has_lipsync ? "lip sync" : null,
+    capabilities?.motion_count ? `${capabilities.motion_count} motions` : null,
+    capabilities?.expression_count ? `${capabilities.expression_count} expressions` : null,
+  ].filter(Boolean);
+  return details.length ? `${name} - ${details.join(", ")}` : name;
+}
+
 function resolveVariantAssetId(
   variants: Record<string, string> | undefined,
   expressionKey: string,
@@ -161,6 +184,7 @@ export function LillyStage({
   currentExpression,
   forceTalkingVariant = false,
   selectedModel,
+  live2dModels,
   vrmModel,
   speaking,
   pendingSpeech = false,
@@ -180,12 +204,16 @@ export function LillyStage({
   onStageBackgroundChange,
   onStagePresetChange,
   onStageStyleChange,
+  onLive2DModelChange,
+  onOpenLookStudio,
 }: Props) {
+  const [rigSaving, setRigSaving] = useState(false);
   const [showControls, setShowControls] = useState(false);
   const [stageIdle, setStageIdle] = useState(false);
   const [portraitAudioState, setPortraitAudioState] = useState({ mouthOpen: 0, volume: 0 });
   const [portraitTalkHoldUntilMs, setPortraitTalkHoldUntilMs] = useState(0);
-  const voicePresence = speaking || pendingSpeech;
+  const [portraitTalkHoldActive, setPortraitTalkHoldActive] = useState(false);
+  const voicePresence = speaking || pendingSpeech || Boolean(forceTalkingVariant);
 
   // Declare stage "idle" after ~28s of no activity (speaking, listening, typing).
   // This drops the aurora ring into a calmer, slower state so the UI feels like it's resting.
@@ -209,6 +237,21 @@ export function LillyStage({
     if (stageStyle === "vrm" && !hasVRM) return hasLive2D ? "live2d" : "portrait";
     return stageStyle as StageStyle;
   }, [stageStyle, hasLive2D, hasVRM]);
+  const selectedLive2DModelId = selectedModel?.type === "live2d" ? selectedModel.id : live2dModels[0]?.id ?? "";
+  const handleLive2DRigChange = useCallback(
+    async (modelId: string) => {
+      if (!modelId || modelId === selectedLive2DModelId) return;
+      setRigSaving(true);
+      try {
+        onStageFramingChange("full");
+        onStageZoomChange(1);
+        await onLive2DModelChange(modelId);
+      } finally {
+        setRigSaving(false);
+      }
+    },
+    [onLive2DModelChange, onStageFramingChange, onStageZoomChange, selectedLive2DModelId]
+  );
 
   useEffect(() => {
     if (effectiveStyle !== "portrait") {
@@ -233,10 +276,22 @@ export function LillyStage({
       });
       if (mouthOpen > 0.1) {
         setPortraitTalkHoldUntilMs(Date.now() + 220);
+        setPortraitTalkHoldActive(true);
       }
     }, 80);
     return () => window.clearInterval(timer);
   }, [effectiveStyle, getAudioLevels, getPendingSpeechLevel, voicePresence]);
+
+  useEffect(() => {
+    if (!voicePresence || portraitTalkHoldUntilMs <= Date.now()) {
+      const timeout = window.setTimeout(() => setPortraitTalkHoldActive(false), 0);
+      return () => window.clearTimeout(timeout);
+    }
+    const timeout = window.setTimeout(() => {
+      setPortraitTalkHoldActive(false);
+    }, Math.max(0, portraitTalkHoldUntilMs - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [portraitTalkHoldUntilMs, voicePresence]);
 
   const assetById = useMemo(
     () => new Map(assets.map((item) => [item.id, item])),
@@ -272,7 +327,7 @@ export function LillyStage({
     const talkVariants = portraitBaseAsset.talk_variants ?? {};
     const mouthOpen = portraitAudioState.mouthOpen;
     const useTalkingVariant =
-      forceTalkingVariant || (voicePresence && (mouthOpen > 0.1 || Date.now() < portraitTalkHoldUntilMs));
+      forceTalkingVariant || (voicePresence && (mouthOpen > 0.1 || portraitTalkHoldActive));
     if (useTalkingVariant) {
       const talkId =
         resolveVariantAssetId(talkVariants, portraitDisplayExpressionKey) ??
@@ -289,7 +344,7 @@ export function LillyStage({
       return expressionVariant;
     }
     return portraitBaseAsset;
-  }, [assetById, forceTalkingVariant, portraitAudioState.mouthOpen, portraitBaseAsset, portraitDisplayExpressionKey, portraitTalkHoldUntilMs, voicePresence]);
+  }, [assetById, forceTalkingVariant, portraitAudioState.mouthOpen, portraitBaseAsset, portraitDisplayExpressionKey, portraitTalkHoldActive, voicePresence]);
 
   const resolvedPortraitExpression = useMemo(() => {
     if (effectiveStyle !== "portrait") return null;
@@ -299,19 +354,6 @@ export function LillyStage({
   const stageExpressionLabel = effectiveStyle === "portrait"
     ? portraitDisplayExpressionKey
     : currentExpression;
-  const portraitVariantLabel = useMemo(() => {
-    if (effectiveStyle !== "portrait" || !portraitDisplayAsset) return null;
-    if (!portraitDisplayAsset.expression_variant_of) return "base";
-    return portraitDisplayAsset.talk_variant ? "talking" : "expression";
-  }, [effectiveStyle, portraitDisplayAsset]);
-  const portraitCoverageLabel = useMemo(() => {
-    if (effectiveStyle !== "portrait" || !portraitBaseAsset) return null;
-    const faces = Object.keys(portraitBaseAsset.expression_variants ?? {}).length;
-    const talking = Object.keys(portraitBaseAsset.talk_variants ?? {}).length;
-    if (!faces && !talking) return "0 faces";
-    return `${faces} faces / ${talking} talk`;
-  }, [effectiveStyle, portraitBaseAsset]);
-
   useEffect(() => {
     onResolvedPortraitExpressionChange?.(resolvedPortraitExpression);
   }, [onResolvedPortraitExpressionChange, resolvedPortraitExpression]);
@@ -368,16 +410,6 @@ export function LillyStage({
             <span className="lilly-pill !py-0.5 !px-2 !text-[9px] !tracking-[0.18em] !text-rose-200 !border-rose-300/40 !bg-rose-500/15">
               · {stageExpressionLabel}
             </span>
-            {portraitVariantLabel && (
-              <span className="lilly-pill !py-0.5 !px-2 !text-[9px] !tracking-[0.18em]">
-                {portraitVariantLabel}
-              </span>
-            )}
-            {portraitCoverageLabel && (
-              <span className="hidden rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white/45 md:inline-flex">
-                {portraitCoverageLabel}
-              </span>
-            )}
             <span className="hidden truncate text-[11px] italic text-white/55 md:inline">{tagline}</span>
           </div>
 
@@ -422,17 +454,48 @@ export function LillyStage({
                 );
               })}
             </div>
+            {effectiveStyle === "live2d" && live2dModels.length > 0 && (
+              <label className="flex max-w-[260px] items-center gap-1.5 rounded-full border border-rose-300/35 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-100">
+                <span className="shrink-0 text-rose-100/70">Rig</span>
+                <select
+                  value={selectedLive2DModelId}
+                  disabled={rigSaving}
+                  onChange={(event) => void handleLive2DRigChange(event.target.value)}
+                  className="min-w-0 flex-1 bg-transparent text-[10px] font-semibold uppercase tracking-[0.12em] text-white outline-none disabled:opacity-50 [&_option]:bg-[var(--ink-800)]"
+                  title="Change Live2D rig"
+                  aria-label="Change Live2D rig"
+                >
+                  {live2dModels.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {formatLive2DRigLabel(model)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
         </header>
 
         {/* Stage canvas — portrait-friendly on desktop, compact+wide on mobile so
             the avatar is visible but the chat below stays dominant. */}
-        <div className="relative mx-3 mt-3 h-[280px] overflow-hidden rounded-[22px] border border-white/[0.06] bg-[rgba(6,8,14,0.65)] shadow-inner sm:h-[340px] md:mx-auto md:mt-4 md:aspect-[3/4] md:h-auto md:max-w-[520px] md:rounded-[26px] lg:max-w-[560px] xl:max-w-[600px]">
+        <div className="group/stage relative mx-3 mt-3 h-[280px] overflow-hidden rounded-[22px] border border-white/[0.06] bg-[rgba(6,8,14,0.65)] shadow-inner sm:h-[340px] md:mx-auto md:mt-4 md:aspect-[3/4] md:h-auto md:max-w-[520px] md:rounded-[26px] lg:max-w-[560px] xl:max-w-[600px]">
           <div
             className="absolute inset-0"
             style={{ background: stageBg }}
             aria-hidden
           />
+          {onOpenLookStudio && (
+            <button
+              type="button"
+              onClick={onOpenLookStudio}
+              className="absolute right-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-rose-300/45 bg-[rgba(6,8,14,0.7)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-100 opacity-0 backdrop-blur transition focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 group-hover/stage:opacity-100 group-focus-within/stage:opacity-100"
+              title="Open Look Studio"
+              aria-label="Open Look Studio"
+            >
+              <span aria-hidden>✿</span>
+              Look Studio
+            </button>
+          )}
 
           {/* Subtle soft floor */}
           <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-40 bg-gradient-to-t from-[rgba(0,0,0,0.5)] via-transparent to-transparent" />
@@ -467,6 +530,7 @@ export function LillyStage({
                   stagePreset={stagePreset}
                   onStagePresetChange={onStagePresetChange}
                   getAudioLevels={getAudioLevels}
+                  getPendingSpeechLevel={getPendingSpeechLevel}
                   modelMapping={selectedModel.mapping ?? null}
                 />
               </Suspense>
@@ -484,14 +548,15 @@ export function LillyStage({
                 />
               </Suspense>
             ) : portraitDisplayAsset ? (
-              <div className="relative flex h-full items-end justify-center">
+              <div className={`relative flex h-full justify-center ${stageFraming === "full" ? "items-end" : "items-center"}`}>
                 <img
+                  key={`${portraitDisplayAsset.id}:${portraitDisplayAsset.local_url}`}
                   src={portraitDisplayAsset.local_url}
                   alt={characterName}
-                  className="max-h-full max-w-full select-none object-contain drop-shadow-[0_30px_60px_rgba(0,0,0,0.6)] transition-transform duration-700"
+                  className="max-h-[94%] max-w-[94%] select-none object-contain drop-shadow-[0_30px_60px_rgba(0,0,0,0.6)] transition-transform duration-700"
                   style={{
-                    transform: `scale(${assetScale}) scaleY(${1 + portraitAudioState.mouthOpen * 0.025}) translateY(${stageFraming === "half" ? "0%" : "6%"})`,
-                    transformOrigin: "bottom center",
+                    transform: `scale(${assetScale}) scaleY(${1 + portraitAudioState.mouthOpen * 0.025})`,
+                    transformOrigin: stageFraming === "full" ? "bottom center" : "center",
                   }}
                   draggable={false}
                 />
@@ -508,165 +573,111 @@ export function LillyStage({
             )}
           </div>
 
-          {/* Stage controls — compact when collapsed, full panel when open */}
-          <div className="absolute inset-x-4 bottom-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowControls((v) => !v)}
-                aria-expanded={showControls}
-                className={`inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[var(--ink-800)]/85 px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/70 backdrop-blur transition hover:text-white ${
-                  showControls ? "!border-rose-300/50 !bg-rose-500/20 !text-rose-100" : ""
-                }`}
-                title={showControls ? "Hide stage controls" : "Show stage controls (presets, zoom, framing)"}
-              >
-                <svg
-                  viewBox="0 0 16 16"
-                  className={`h-3 w-3 transition-transform ${showControls ? "rotate-180" : ""}`}
-                  aria-hidden
-                >
-                  <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                {showControls ? "Hide" : "Stage"}
-              </button>
-              {/* Always-visible active preset indicator */}
-              {!showControls && (
-                <span
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[var(--ink-800)]/60 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/55 backdrop-blur"
-                  title="Current stage preset"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-rose-300/80" />
-                  {(STAGE_PRESETS.find((p) => p.id === stagePreset)?.label ?? stagePreset)}
-                </span>
-              )}
+          {/* Single consolidated bottom toolbar — preset chip · framing · zoom · background popover */}
+          <div className="absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 rounded-full border border-white/12 bg-[var(--ink-800)]/85 px-1 py-0.5 text-[10px] backdrop-blur">
+              {STAGE_PRESETS.map((preset) => {
+                const active = stagePreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onStagePresetChange(preset.id)}
+                    className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                      active
+                        ? "bg-gradient-to-r from-rose-500/85 to-amber-400/85 text-white shadow-[0_4px_14px_-4px_rgba(255,94,143,0.6)]"
+                        : "text-white/60 hover:text-white"
+                    }`}
+                    aria-pressed={active}
+                    title={`Stage preset: ${preset.label}`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Compact framing quick-toggle always available */}
-            {!showControls && (
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => onStageFramingChange(stageFraming === "full" ? "half" : "full")}
-                className="rounded-full border border-white/15 bg-[var(--ink-800)]/85 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/75 backdrop-blur transition hover:text-white"
+                className="rounded-full border border-white/12 bg-[var(--ink-800)]/85 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/75 backdrop-blur transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
                 title={`Switch to ${stageFraming === "full" ? "half" : "full"} body framing`}
               >
                 {stageFraming === "half" ? "Half" : "Full"}
               </button>
-            )}
-          </div>
-
-          {/* Expanded controls panel */}
-          {showControls && (
-            <div className="absolute inset-x-4 bottom-12 space-y-2.5 rounded-[20px] border border-white/10 bg-[var(--ink-800)]/92 p-3 shadow-xl backdrop-blur animate-slide-up">
-              {/* Row 1 — zoom + framing */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-1 py-0.5">
-                  <button
-                    type="button"
-                    onClick={() => adjustZoom(-0.05)}
-                    className="grid h-7 w-7 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white"
-                    title="Zoom out"
-                  >
-                    −
-                  </button>
-                  <span className="min-w-[3.5ch] text-center text-[10px] font-semibold tabular-nums text-white/80">
-                    {Math.round(stageZoom * 100)}%
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => adjustZoom(0.05)}
-                    className="grid h-7 w-7 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white"
-                    title="Zoom in"
-                  >
-                    +
-                  </button>
-                </div>
+              <div className="flex items-center gap-1 rounded-full border border-white/12 bg-[var(--ink-800)]/85 px-1 py-0.5 text-[10px] backdrop-blur">
                 <button
                   type="button"
-                  onClick={() => onStageFramingChange(stageFraming === "full" ? "half" : "full")}
-                  className="rounded-full border border-white/15 bg-white/[0.03] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/80 hover:text-white"
-                  title="Toggle framing"
+                  onClick={() => adjustZoom(-0.05)}
+                  className="grid h-6 w-6 place-items-center rounded-full text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                  title="Zoom out"
+                  aria-label="Zoom out"
                 >
-                  {stageFraming === "half" ? "Half body" : "Full body"}
+                  −
+                </button>
+                <span className="min-w-[3ch] text-center text-[10px] font-semibold tabular-nums text-white/80">
+                  {Math.round(stageZoom * 100)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => adjustZoom(0.05)}
+                  className="grid h-6 w-6 place-items-center rounded-full text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                  title="Zoom in"
+                  aria-label="Zoom in"
+                >
+                  +
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowControls((v) => !v)}
+                aria-expanded={showControls}
+                className={`rounded-full border border-white/12 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] backdrop-blur transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                  showControls
+                    ? "border-rose-300/50 bg-rose-500/20 text-rose-100"
+                    : "bg-[var(--ink-800)]/85 text-white/70 hover:text-white"
+                }`}
+                title="Backgrounds"
+              >
+                BG
+              </button>
+            </div>
+          </div>
 
-              {/* Row 2 — presets */}
-              <div>
-                <div className="mb-1.5 text-[9px] font-semibold uppercase tracking-[0.26em] text-white/40">Preset</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {STAGE_PRESETS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => onStagePresetChange(p.id)}
-                      className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] transition ${
-                        stagePreset === p.id
-                          ? "bg-gradient-to-r from-rose-500/90 to-amber-400/90 text-white shadow-[0_6px_18px_-6px_rgba(255,94,143,0.6)]"
-                          : "border border-white/15 bg-white/[0.02] text-white/65 hover:text-white"
-                      }`}
-                      aria-pressed={stagePreset === p.id}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Row 3 — background */}
-              <div>
-                <div className="mb-1.5 text-[9px] font-semibold uppercase tracking-[0.26em] text-white/40">Background</div>
-                <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin">
-                  {BG_OPTIONS.map((bg) => (
-                    <button
-                      key={bg.name}
-                      type="button"
-                      onClick={() => onStageBackgroundChange(bg.value)}
-                      className={`flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] transition ${
-                        stageBackground === bg.value
-                          ? "border-rose-300/50 bg-rose-500/15 text-rose-100"
-                          : "border-white/10 bg-white/[0.02] text-white/65 hover:text-white"
-                      }`}
-                    >
-                      <span
-                        className="h-3 w-3 rounded-full border border-white/20"
-                        style={{
-                          background: bg.value === "transparent" ? "rgba(255,255,255,0.06)" : bg.value,
-                        }}
-                      />
-                      {bg.name}
-                    </button>
-                  ))}
-                </div>
+          {showControls && (
+            <div className="absolute right-3 bottom-14 space-y-1.5 rounded-[18px] border border-white/12 bg-[var(--ink-800)]/95 p-2.5 shadow-xl backdrop-blur animate-slide-up">
+              <div className="text-[9px] font-semibold uppercase tracking-[0.26em] text-white/40">Background</div>
+              <div className="grid grid-cols-2 gap-1">
+                {BG_OPTIONS.map((bg) => (
+                  <button
+                    key={bg.name}
+                    type="button"
+                    onClick={() => {
+                      onStageBackgroundChange(bg.value);
+                      setShowControls(false);
+                    }}
+                    className={`flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                      stageBackground === bg.value
+                        ? "border-rose-300/50 bg-rose-500/15 text-rose-100"
+                        : "border-white/10 bg-white/[0.02] text-white/65 hover:text-white"
+                    }`}
+                  >
+                    <span
+                      className="h-2.5 w-2.5 rounded-full border border-white/20"
+                      style={{ background: bg.value === "transparent" ? "rgba(255,255,255,0.06)" : bg.value }}
+                    />
+                    {bg.name}
+                  </button>
+                ))}
               </div>
             </div>
           )}
         </div>
 
-        {/* Bottom strip — tight model/asset tags + inline state meters.
-            Keeps total stage chrome small so the avatar has room. */}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pb-3 pt-2 md:px-5 md:pb-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(portraitDisplayAsset?.tags ?? []).slice(0, 3).map((tag) => (
-              <span key={tag} className="lilly-pill !py-0.5 !px-2 !text-[9px]">{tag}</span>
-            ))}
-            {portraitBaseAsset?.is_primary && (
-              <span className="lilly-pill lilly-pill-active !py-0.5 !px-2 !text-[9px]">Primary</span>
-            )}
-            {!portraitDisplayAsset?.tags?.length && effectiveStyle === "live2d" && (
-              <span className="lilly-pill !py-0.5 !px-2 !text-[9px]">Live2D · Haru</span>
-            )}
-            {!portraitDisplayAsset?.tags?.length && effectiveStyle === "vrm" && vrmModel && (
-              <span className="lilly-pill !py-0.5 !px-2 !text-[9px]">VRM · {vrmModel.id}</span>
-            )}
-            {effectiveStyle === "portrait" && (
-              <span className="lilly-pill !py-0.5 !px-2 !text-[9px]">
-                Portrait · {portraitDisplayExpressionKey.replace(/_/g, " ")}
-              </span>
-            )}
-            {!portraitDisplayAsset?.tags?.length && effectiveStyle === "portrait" && (
-              <span className="lilly-pill !py-0.5 !px-2 !text-[9px]">Portrait</span>
-            )}
-          </div>
+        {/* Bottom strip — inline state meters only. Tag/Primary/Portrait pills
+            were noisy duplicates; the chat header already shows the active look. */}
+        <div className="mt-2 flex items-center justify-end px-4 pb-3 pt-2 md:px-5 md:pb-4">
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/60">
             <StageStateMeter label="affection" value={state?.affection ?? 0} from="#ff5e8f" to="#ffb04c" icon="♥" />
             <StageStateMeter label="trust"     value={state?.trust     ?? 0} from="#7eeaff" to="#b28bff" icon="✦" />

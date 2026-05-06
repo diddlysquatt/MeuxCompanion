@@ -170,6 +170,17 @@ def reset_shadow_daily_notes(character_id: str = "lilly") -> None:
                 continue
 
 
+def delete_shadow_memory(character_id: str) -> bool:
+    normalized = _normalize_character_id(character_id)
+    if normalized == "lilly":
+        return False
+    root = get_openclaw_workspace() / CHARACTER_MEMORY_ROOT / normalized
+    if not root.exists():
+        return False
+    shutil.rmtree(root, ignore_errors=True)
+    return True
+
+
 def _parse_daily_note_entries(text: str) -> list[str]:
     chunks = [chunk.strip() for chunk in text.split("### Desktop Lilly session") if chunk.strip()]
     entries: list[str] = []

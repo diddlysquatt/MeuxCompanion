@@ -1,0 +1,16 @@
+[    8481ms] [LOG] 
+ %c %c %c PixiJS 6.5.10 - ✰ WebGL 2 ✰  %c  %c  http://www.pixijs.com/  %c %c ♥%c♥%c♥ 
+
+ background: #ff66a5; padding:5px 0; background: #ff66a5; padding:5px 0; color: #ff66a5; background: #030307; padding:5px 0; background: #ff66a5; padding:5px 0; background: #ffc3dc; padding:5px 0; background: #ff66a5; padding:5px 0; color: #ff2424; background: #fff; padding:5px 0; color: #ff2424; background: #fff; padding:5px 0; color: #ff2424; background: #fff; padding:5px 0; @ http://127.0.0.1:8000/assets/display-C0S9ByND.js:7
+[    8527ms] [LOG] [CSM][I]Live2D Cubism Core version: 05.01.0000 (83951616)
+ @ http://127.0.0.1:8000/assets/cubism4.es-CFtFbHBW.js:0
+[    8527ms] [LOG] [CSM][I]CubismFramework.startUp() is complete.
+ @ http://127.0.0.1:8000/assets/cubism4.es-CFtFbHBW.js:0
+[    8528ms] [LOG] [CSM][I]CubismFramework.initialize() is complete.
+ @ http://127.0.0.1:8000/assets/cubism4.es-CFtFbHBW.js:0
+[    8555ms] [LOG] Live2D Cubism SDK Core Version 5.1.0 @ https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js:8
+[    8598ms] [LOG] [Live2D] Model loaded: /static/live2d/haru/Haru.model3.json @ http://127.0.0.1:8000/assets/Live2DCanvas-BFDKww4T.js:1
+[    8598ms] [LOG] [Live2D] Expressions: [F01, F02, F03, F04, F05, F06, F07, F08] @ http://127.0.0.1:8000/assets/Live2DCanvas-BFDKww4T.js:1
+[    8598ms] [LOG] [Live2D] Motion groups: [Idle, TapBody] @ http://127.0.0.1:8000/assets/Live2DCanvas-BFDKww4T.js:1
+[  149117ms] SyntaxError: Failed to execute 'querySelector' on 'Document': 'header p.text-[11px]' is not a valid selector.
+    at eval (eval at <anonymous> (eval at evaluate (:302:30)), <anonymous>:1:284)

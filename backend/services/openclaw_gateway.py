@@ -13,6 +13,7 @@ from backend.services.companion_feel import (
     resolve_response_mode,
 )
 from backend.services.config import load_config
+from backend.services.expressions import build_face_token_prompt_block
 from backend.services.llm import chat_stream
 from backend.services.prompt_builder import build_chat_prompt
 from backend.services.shadow_memory import build_shadow_memory_profile, get_character_memory_root
@@ -94,6 +95,7 @@ def build_nsfw_prompt_block(character_id: str) -> str:
         "NSFW mode is enabled.",
         "Consensual adult content between fictional adults is allowed when the user clearly invites it.",
         "Use first-person intimacy and desire, sensual detail, confident flirtation, and direct adult language instead of therapy or policy-heavy framing.",
+        "Never sexualize minors, non-consent, coercion, incapacitation, incest, animals, or real-person impersonation.",
         "Do not narrate safety rules, apologize for being adult, or describe your emotional delivery as bracketed stage direction.",
         "Do not escalate into explicit sexual content unprompted; stay at flirting until the user pushes it further.",
     ]
@@ -207,6 +209,8 @@ def build_lilly_system_prompt(character_id: str, query: str = "", nsfw: bool | N
         "",
         "Active reply guidance for this turn:",
         build_response_style_prompt(response_mode),
+        "",
+        build_face_token_prompt_block(),
     ]
 
     sections.extend(["", build_wardrobe_prompt_block(character_id, request=wardrobe_request)])

@@ -1,0 +1,786 @@
+{
+  "release_imports": [
+    {
+      "id": "eikanya_release_hailunna_4",
+      "source": "C:\\Users\\timse\\Desktop\\LillyCompanion\\vendor_downloads\\Eikanya_Live2d-model\\live2dv3_web_extracted\\live2d\\assets\\hailunna_4\\hailunna_4.model3.json",
+      "files": 21,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_release_xuefeng_3",
+      "source": "C:\\Users\\timse\\Desktop\\LillyCompanion\\vendor_downloads\\Eikanya_Live2d-model\\live2dv3_web_extracted\\live2d\\assets\\xuefeng_3\\xuefeng_3.model3.json",
+      "files": 19,
+      "missing": [],
+      "skipped": false
+    }
+  ],
+  "tree_truncated": true,
+  "tree_model3_imports": [
+    {
+      "id": "eikanya_live2d_senko_normals_senko",
+      "source": "Live2D/Senko_Normals/senko.model3.json",
+      "files": 8,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_fox_hime_zero_mori_miko_mori_miko",
+      "source": "galgame live2d/Fox Hime Zero/mori_miko/mori_miko.model3.json",
+      "files": 89,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_fox_hime_zero_mori_mikoc_mori_mikoc",
+      "source": "galgame live2d/Fox Hime Zero/mori_mikoc/mori_mikoc.model3.json",
+      "files": 89,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_fox_hime_zero_mori_mikocfs_mori_mikocfs",
+      "source": "galgame live2d/Fox Hime Zero/mori_mikocfs/mori_mikocfs.model3.json",
+      "files": 89,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_fox_hime_zero_mori_suit_mori_suit",
+      "source": "galgame live2d/Fox Hime Zero/mori_suit/mori_suit.model3.json",
+      "files": 89,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_fox_hime_zero_ruri_miko_ruri_miko",
+      "source": "galgame live2d/Fox Hime Zero/ruri_miko/ruri_miko.model3.json",
+      "files": 90,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_adult_live2d_akira_akira_st01_n",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/adult/live2d/akira/akira_st01_n.model3.json",
+      "files": 10,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_adult_live2d_akira_akira_st02_n",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/adult/live2d/akira/akira_st02_n.model3.json",
+      "files": 10,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_adult_live2d_iori_iori_st01_n",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/adult/live2d/iori/iori_st01_n.model3.json",
+      "files": 10,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_adult_live2d_iori_iori_st02_n",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/adult/live2d/iori/iori_st02_n.model3.json",
+      "files": 10,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_adult_live2d_nodoka_nodoka_st01_n",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/adult/live2d/nodoka/nodoka_st01_n.model3.json",
+      "files": 10,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_adult_live2d_nodoka_nodoka_st02_n",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/adult/live2d/nodoka/nodoka_st02_n.model3.json",
+      "files": 10,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_akira_akira_st01_rw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/akira/akira_st01_rw.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_akira_akira_st01_uw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/akira/akira_st01_uw.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_akira_akira_st01_w",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/akira/akira_st01_w.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_akira_akira_st02_rw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/akira/akira_st02_rw.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_akira_akira_st02_uw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/akira/akira_st02_uw.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_akira_akira_st02_w",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/akira/akira_st02_w.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_iori_iori_st01_rw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/iori/iori_st01_rw.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_iori_iori_st01_uw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/iori/iori_st01_uw.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_iori_iori_st01_w",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/iori/iori_st01_w.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_iori_iori_st02_rw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/iori/iori_st02_rw.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_iori_iori_st02_uw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/iori/iori_st02_uw.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_iori_iori_st02_w",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/iori/iori_st02_w.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_kuroneko_kuroneko",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/kuroneko/kuroneko.model3.json",
+      "files": 3,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_nodoka_nodoka_st01_cos",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/nodoka/nodoka_st01_cos.model3.json",
+      "files": 37,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_nodoka_nodoka_st01_rw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/nodoka/nodoka_st01_rw.model3.json",
+      "files": 37,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_nodoka_nodoka_st01_uw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/nodoka/nodoka_st01_uw.model3.json",
+      "files": 37,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_nodoka_nodoka_st01_w",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/nodoka/nodoka_st01_w.model3.json",
+      "files": 37,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_nodoka_nodoka_st02_rw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/nodoka/nodoka_st02_rw.model3.json",
+      "files": 37,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_nodoka_nodoka_st02_uw",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/nodoka/nodoka_st02_uw.model3.json",
+      "files": 37,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_love³_love_cube_live2d_nodoka_nodoka_st02_w",
+      "source": "galgame live2d/LOVE³-LOVE CUBE-/live2d/nodoka/nodoka_st02_w.model3.json",
+      "files": 37,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets10_assets_sharedassets10_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets10.assets/sharedassets10.assets.model3.json",
+      "files": 10,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets100_assets_sharedassets100_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets100.assets/sharedassets100.assets.model3.json",
+      "files": 4,
+      "missing": [
+        "galgame live2d/UnHolY ToRturEr/sharedassets100.assets/textures/yuka.png"
+      ],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets12_assets_03_sharedassets12_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets12.assets/03/sharedassets12.assets.model3.json",
+      "files": 44,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets12_assets_05_sharedassets12_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets12.assets/05/sharedassets12.assets.model3.json",
+      "files": 44,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets12_assets_08_sharedassets12_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets12.assets/08/sharedassets12.assets.model3.json",
+      "files": 44,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets12_assets_09_sharedassets12_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets12.assets/09/sharedassets12.assets.model3.json",
+      "files": 44,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets12_assets_10_sharedassets12_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets12.assets/10/sharedassets12.assets.model3.json",
+      "files": 44,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets12_assets_11_sharedassets12_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets12.assets/11/sharedassets12.assets.model3.json",
+      "files": 44,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets15_assets_13_sharedassets15_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets15.assets/13/sharedassets15.assets.model3.json",
+      "files": 21,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets15_assets_14_sharedassets15_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets15.assets/14/sharedassets15.assets.model3.json",
+      "files": 21,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets15_assets_15_sharedassets15_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets15.assets/15/sharedassets15.assets.model3.json",
+      "files": 21,
+      "missing": [
+        "galgame live2d/UnHolY ToRturEr/sharedassets15.assets/15/textures/廃聖堂のコピー.png"
+      ],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets15_assets_18_sharedassets15_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets15.assets/18/sharedassets15.assets.model3.json",
+      "files": 21,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets2_assets_01_sharedassets2_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets2.assets/01/sharedassets2.assets.model3.json",
+      "files": 33,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets2_assets_02_sharedassets2_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets2.assets/02/sharedassets2.assets.model3.json",
+      "files": 33,
+      "missing": [
+        "galgame live2d/UnHolY ToRturEr/sharedassets2.assets/02/textures/textures_00.png"
+      ],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets27_assets_sharedassets27_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/sharedassets27.assets.model3.json",
+      "files": 3,
+      "missing": [
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/01kokyu.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/01kokyuB.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/01kokyuZ.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/02honban.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/02spurt0.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/02spurt0Z.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/02start.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/02zengi.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/03honban.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/03sounyu.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/03sounyuZ.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/03spurt.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/04finish.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/04honban.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/04zettyo.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/05spurt0.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/06spurt1.motion3.json",
+        "galgame live2d/UnHolY ToRturEr/sharedassets27.assets/motions/07zettyo.motion3.json"
+      ],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets30_assets_20_sharedassets30_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets30.assets/20/sharedassets30.assets.model3.json",
+      "files": 22,
+      "missing": [
+        "galgame live2d/UnHolY ToRturEr/sharedassets30.assets/20/textures/壁.png",
+        "galgame live2d/UnHolY ToRturEr/sharedassets30.assets/20/textures/手コキ背景.png"
+      ],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets30_assets_21_sharedassets30_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets30.assets/21/sharedassets30.assets.model3.json",
+      "files": 22,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets30_assets_22_sharedassets30_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets30.assets/22/sharedassets30.assets.model3.json",
+      "files": 22,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets30_assets_23_sharedassets30_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets30.assets/23/sharedassets30.assets.model3.json",
+      "files": 22,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets36_assets_01_sharedassets36_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets36.assets/01/sharedassets36.assets.model3.json",
+      "files": 13,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets36_assets_02_sharedassets36_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets36.assets/02/sharedassets36.assets.model3.json",
+      "files": 13,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets37_assets_sharedassets37_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets37.assets/sharedassets37.assets.model3.json",
+      "files": 14,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets46_assets_sharedassets46_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets46.assets/sharedassets46.assets.model3.json",
+      "files": 13,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets47_assets_sharedassets47_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets47.assets/sharedassets47.assets.model3.json",
+      "files": 12,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets54_assets_sharedassets54_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets54.assets/sharedassets54.assets.model3.json",
+      "files": 12,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets58_assets_sharedassets58_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets58.assets/sharedassets58.assets.model3.json",
+      "files": 3,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets61_assets_sharedassets61_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets61.assets/sharedassets61.assets.model3.json",
+      "files": 13,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets76_assets_sharedassets76_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets76.assets/sharedassets76.assets.model3.json",
+      "files": 6,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_unholy_torturer_sharedassets90_assets_sharedassets90_assets",
+      "source": "galgame live2d/UnHolY ToRturEr/sharedassets90.assets/sharedassets90.assets.model3.json",
+      "files": 7,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_a02_a02",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/a02/a02.model3.json",
+      "files": 30,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_a13_a13",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/a13/a13.model3.json",
+      "files": 29,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_a13_g01",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/a13/g01.model3.json",
+      "files": 29,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_a2_a2",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/a2/a2.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_b03_b03",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/b03/b03.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_b1_b1",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/b1/b1.model3.json",
+      "files": 3,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_b12_b12",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/b12/b12.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_b2_b2",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/b2/b2.model3.json",
+      "files": 4,
+      "missing": [
+        "galgame live2d/[200228] [North Box] モノノ系彼女/b2/textures/texture_00 #682"
+      ],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_c02_c02",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/c02/c02.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_c08_c08",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/c08/c08.model3.json",
+      "files": 3,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_c1_c1",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/c1/c1.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_c10_c10",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/c10/c10.model3.json",
+      "files": 5,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_c2_c2",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/c2/c2.model3.json",
+      "files": 4,
+      "missing": [
+        "galgame live2d/[200228] [North Box] モノノ系彼女/c2/textures/texture_01 #1283.png"
+      ],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_c3_c3",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/c3/c3.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_d03_d03",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/d03/d03.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_d04_d04",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/d04/d04.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_d1_d1",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/d1/d1.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_e1_e1",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/e1/e1.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_e10_e10",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/e10/e10.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_e11_e11",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/e11/e11.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200228_north_box_モノノ系彼女_e2_e2",
+      "source": "galgame live2d/[200228] [North Box] モノノ系彼女/e2/e2.model3.json",
+      "files": 4,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200229_同人ゲーム_マメック星_雑貨屋さんの若女将_rj279692_2d用irap1a1",
+      "source": "galgame live2d/[200229][同人ゲーム][マメック星] 雑貨屋さんの若女将 [RJ279692]/2d用iraP1a1.model3.json",
+      "files": 10,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200328_虚夢浮遊物体_ソムニア掌編_薔薇色_rj282471_roze_roze",
+      "source": "galgame live2d/[200328][虚夢浮遊物体] ソムニア掌編―薔薇色― [RJ282471]/Roze/Roze.model3.json",
+      "files": 7,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200502_らぷらす_プリンセスハーレム_rj280657_アズール_アズール_後背位第一画面12",
+      "source": "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/アズール/アズール 後背位第一画面12.model3.json",
+      "files": 15,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200502_らぷらす_プリンセスハーレム_rj280657_アズール_アズール_後背位第二画面39",
+      "source": "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/アズール/アズール 後背位第二画面39.model3.json",
+      "files": 15,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200502_らぷらす_プリンセスハーレム_rj280657_チャロ_チャロ",
+      "source": "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/チャロ.model3.json",
+      "files": 3,
+      "missing": [
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/001.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/002.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/003.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/004.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/005.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/006.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/007.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/008.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/009.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/010.motion3.json",
+        "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/チャロ/motions/011.motion3.json"
+      ],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200502_らぷらす_プリンセスハーレム_rj280657_フローラ_フローラ1_100",
+      "source": "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/フローラ/フローラ1_100.model3.json",
+      "files": 6,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_200502_らぷらす_プリンセスハーレム_rj280657_フローラ_フローラ2_20",
+      "source": "galgame live2d/[200502][らぷらす] プリンセスハーレム [RJ280657]/フローラ/フローラ2_20.model3.json",
+      "files": 6,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_heart_doris_heart",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_Heart/Doris_Heart.model3.json",
+      "files": 7,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_blowjob_doris_blowjob",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_blowjob/Doris_blowjob.model3.json",
+      "files": 92,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_epilogue_doris_epilogue",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_epilogue/Doris_epilogue.model3.json",
+      "files": 24,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_goddess_doris_goddess",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_goddess/Doris_goddess.model3.json",
+      "files": 18,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_interval_1_doris_interval_1",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_interval_1/Doris_interval_1.model3.json",
+      "files": 15,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_interval_2_doris_interval_2",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_interval_2/Doris_interval_2.model3.json",
+      "files": 23,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_prologue",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_prologue/.model3.json",
+      "files": 24,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_prologue_doris_prologue",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_prologue/Doris_prologue.model3.json",
+      "files": 0,
+      "missing": [],
+      "skipped": true,
+      "invalid_model3": "Illegal trailing comma before end of array: line 14 column 6 (char 307)"
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_ride",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_ride/.model3.json",
+      "files": 18,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_ride_doris_ride",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_ride/Doris_ride.model3.json",
+      "files": 0,
+      "missing": [],
+      "skipped": true,
+      "invalid_model3": "Illegal trailing comma before end of object: line 54 column 5 (char 932)"
+    },
+    {
+      "id": "eikanya_galgame_live2d_mountbatten_live2dで動くイソップ寓話_doris_talk_doris_talk",
+      "source": "galgame live2d/[MountBatten] Live2Dで動くイソップ寓話/Doris_talk/Doris_talk.model3.json",
+      "files": 12,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_ryoheylab_jk催眠でどスケベ淫語っ_ホテルでねっとりおち_ぽフェラ",
+      "source": "galgame live2d/[ryoheyLab.] JK催眠でどスケベ淫語っ ～ホテルでねっとりおち●ぽフェラ～/.model3.json",
+      "files": 63,
+      "missing": [],
+      "skipped": false
+    },
+    {
+      "id": "eikanya_galgame_live2d_ryoheylab_jk催眠でどスケベ淫語っ_ホテルでねっとりおち_ぽフェラ_cg",
+      "source": "galgame live2d/[ryoheyLab.] JK催眠でどスケベ淫語っ ～ホテルでねっとりおち●ぽフェラ～/cg.model3.json",
+      "files": 0,
+      "missing": [],
+      "skipped": true,
+      "invalid_model3": "Expecting ',' delimiter: line 209 column 1 (char 8673)"
+    }
+  ],
+  "imported_or_present": 104,
+  "created": 101,
+  "skipped_existing": 3,
+  "missing_file_count": 36
+}

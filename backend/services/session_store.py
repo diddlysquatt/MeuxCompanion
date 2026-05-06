@@ -87,6 +87,26 @@ def append_session_message(
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+def ensure_initial_greeting(
+    character_id: str,
+    character_name: str | None = None,
+    user_id: str | None = None,
+) -> bool:
+    """Seed exactly one assistant greeting for a fresh local session."""
+    existing = load_session_history(character_id, user_id=user_id, limit=1)
+    if existing:
+        return False
+    display_name = (character_name or character_id or "Lilly").strip() or "Lilly"
+    append_session_message(
+        character_id,
+        "assistant",
+        f"Hey, it's {display_name}. It's good to see you. What's on your mind?",
+        user_id=user_id,
+        metadata={"system_seeded": True, "kind": "initial_greeting"},
+    )
+    return True
+
+
 def clear_session_history(character_id: str = "", user_id: str | None = None) -> None:
     resolved_user_id = user_id or get_default_user_id()
     session_dir = DATA_DIR / "users" / resolved_user_id / "sessions"
@@ -102,6 +122,19 @@ def clear_session_history(character_id: str = "", user_id: str | None = None) ->
 
         for session_file in session_dir.glob("*.jsonl"):
             session_file.unlink()
+
+
+def delete_session_records(character_id: str, user_id: str | None = None) -> bool:
+    resolved_user_id = user_id or get_default_user_id()
+    session_path = DATA_DIR / "users" / resolved_user_id / "sessions" / f"{character_id}.jsonl"
+    remote_path = DATA_DIR / "users" / resolved_user_id / "remote_sessions" / f"{character_id}.json"
+    deleted = False
+    with _SESSION_LOCK:
+        for path in (session_path, remote_path):
+            if path.exists():
+                path.unlink()
+                deleted = True
+    return deleted
 
 
 _DEFAULT_ERROR_MARKERS = (

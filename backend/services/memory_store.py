@@ -1,4 +1,5 @@
 import json
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -51,6 +52,16 @@ def ensure_memory_store(character_id: str, user_id: str | None = None) -> Path:
             )
 
     return memory_dir
+
+
+def delete_memory_store(character_id: str, user_id: str | None = None) -> bool:
+    resolved_user_id = user_id or get_default_user_id()
+    memory_dir = DATA_DIR / "users" / resolved_user_id / "memories" / character_id
+    if not memory_dir.exists():
+        return False
+    with _MEMORY_LOCK:
+        shutil.rmtree(memory_dir, ignore_errors=True)
+    return True
 
 
 def append_memory(

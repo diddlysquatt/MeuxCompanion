@@ -51,8 +51,35 @@ LLM_PRESETS = {
         "name": "OpenRouter",
         "base_url": "https://openrouter.ai/api/v1",
         "needs_key": True,
-        "default_model": "deepseek/deepseek-v4-flash",
-        "default_preset_id": "openrouter_deepseek_v4_flash",
+        "default_model": "x-ai/grok-4.3",
+        "default_preset_id": "openrouter_xai_grok_4_3",
+        "models": [
+            "openrouter/auto",
+            "x-ai/grok-4.3",
+            "x-ai/grok-4.3-fast",
+            "openrouter/owl-alpha",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "poolside/laguna-xs.2:free",
+            "anthropic/claude-opus-4.6",
+            "anthropic/claude-opus-4.6-fast",
+            "anthropic/claude-opus-4.5",
+            "anthropic/claude-sonnet-4.6",
+            "qwen/qwen3-next-80b-a3b-instruct:free",
+            "qwen/qwen3-next-80b-a3b-thinking:free",
+            "qwen/qwen3-coder:free",
+            "qwen/qwen3-coder",
+            "qwen/qwen3-max",
+            "qwen/qwen3-plus",
+            "qwen/qwen3-omni",
+            "qwen/qwen3-vl-plus",
+            "qwen/qwen3-vl-max",
+            "qwen/qwq-32b",
+            "moonshotai/kimi-k2.6",
+            "deepseek/deepseek-v4-flash",
+            "deepseek/deepseek-v4-pro",
+            "google/gemini-3.1-pro",
+            "openai/gpt-5.4-mini",
+        ],
         "default_reasoning_enabled": False,
         "default_reasoning_effort": "high",
     },
@@ -122,6 +149,9 @@ TTS_ENV_KEYS = {
 }
 
 FAL_ENV_KEYS = ("FAL_KEY", "FAL_API_KEY", "LILLY_FAL_API_KEY")
+RUNPOD_ENV_KEYS = ("RUNPOD_API_KEY", "RUNPOD_KEY", "RUNPOD_TOKEN", "LILLY_RUNPOD_API_KEY")
+RUNPOD_ENDPOINT_ENV_KEYS = ("RUNPOD_ENDPOINT_ID", "LILLY_RUNPOD_ENDPOINT_ID")
+XAI_ENV_KEYS = ("XAI_API_KEY", "LILLY_XAI_API_KEY")
 
 DEFAULT_CONFIG = {
     "user": {"name": "", "about": ""},
@@ -170,11 +200,54 @@ DEFAULT_CONFIG = {
         "container_tag": "lilly_companion",
         "shadow_sync": True,
     },
+    "mempalace": {
+        "enabled": True,
+        "auto_export": True,
+        "auto_mine": False,
+        "export_filename": "mempalace_export.md",
+    },
+    "voice_realtime": {
+        "enabled": False,
+        "provider": "xai",
+        "model": "grok-voice-think-fast-1.0",
+        "voice": "eve",
+        "api_key": None,
+        "websocket_url": "wss://api.x.ai/v1/realtime",
+        "ephemeral_token_ttl_seconds": 300,
+        "turn_detection": "server_vad",
+    },
+    "runpod": {
+        "enabled": False,
+        "api_key": None,
+        "endpoint_id": "",
+        "base_url": "https://api.runpod.ai/v2",
+        "default_workflow": "lilly_flux_lora_portrait",
+        "result_dir": "data/runpod_results",
+        "workflows": {
+            "lilly_flux_lora_portrait": {
+                "label": "Flux LoRA portrait",
+                "engine": "comfyui",
+                "model_family": "flux",
+                "workflow_file": "workflows/comfyui/lilly_flux_lora_portrait.json",
+                "supports_loras": True,
+                "supports_image_reference": False,
+            },
+            "lilly_sdxl_lora_portrait": {
+                "label": "SDXL LoRA portrait",
+                "engine": "comfyui",
+                "model_family": "sdxl",
+                "workflow_file": "workflows/comfyui/lilly_sdxl_lora_portrait.json",
+                "supports_loras": True,
+                "supports_image_reference": False,
+            },
+        },
+        "lora_registry": [],
+    },
     "avatar": {
         "provider": "fal",
         "api_key": None,
         "default_model": "fal-ai/ideogram/character",
-        "nsfw_default_model": "fal-ai/flux/dev",
+        "nsfw_default_model": "fal-ai/flux-lora",
         "edit_model": "fal-ai/flux-pro/kontext",
         "nsfw_edit_model": "fal-ai/flux-pro/kontext",
         "fallback_models": [
@@ -259,6 +332,19 @@ def _apply_env_provider_fallbacks(config: dict[str, Any]) -> dict[str, Any]:
             avatar["fal_api_key"] = fal_key
         if not avatar.get("api_key"):
             avatar["api_key"] = fal_key
+
+    runpod_key = _first_env_value(RUNPOD_ENV_KEYS)
+    runpod_endpoint = _first_env_value(RUNPOD_ENDPOINT_ENV_KEYS)
+    runpod = config.setdefault("runpod", {})
+    if runpod_key and not runpod.get("api_key"):
+        runpod["api_key"] = runpod_key
+    if runpod_endpoint and not runpod.get("endpoint_id"):
+        runpod["endpoint_id"] = runpod_endpoint
+
+    xai_key = _first_env_value(XAI_ENV_KEYS)
+    voice_realtime = config.setdefault("voice_realtime", {})
+    if xai_key and not voice_realtime.get("api_key"):
+        voice_realtime["api_key"] = xai_key
 
     return config
 
@@ -354,6 +440,8 @@ def mask_config(config: dict) -> dict:
         ("supermemory", "api_key"),
         ("avatar", "api_key"),
         ("avatar", "fal_api_key"),
+        ("voice_realtime", "api_key"),
+        ("runpod", "api_key"),
     ):
         value = masked.get(section, {}).get(key_name)
         if value and isinstance(value, str) and len(value) > 8:

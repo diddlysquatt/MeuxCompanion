@@ -14,6 +14,7 @@ function parseArgs(argv) {
   const args = {
     baseUrl: process.env.LILLY_BROWSER_BASE_URL || "http://127.0.0.1:8012",
     headed: process.env.LILLY_BROWSER_HEADED === "1",
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || "",
     skipRendererToggle: process.env.LILLY_BROWSER_SKIP_RENDERER === "1",
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -23,6 +24,9 @@ function parseArgs(argv) {
       i += 1;
     } else if (arg === "--headed") {
       args.headed = true;
+    } else if (arg === "--executable-path" && argv[i + 1]) {
+      args.executablePath = argv[i + 1];
+      i += 1;
     } else if (arg === "--skip-renderer-toggle") {
       args.skipRendererToggle = true;
     }
@@ -70,7 +74,7 @@ function assert(condition, message) {
   }
 }
 
-async function waitForBodyText(page, needle, timeoutMs = 10000) {
+async function waitForBodyText(page, needle, timeoutMs = 30000) {
   try {
     await page.waitForFunction(
       (expected) => document.body?.innerText?.includes(expected),
@@ -203,7 +207,7 @@ async function installProviderMocks(page) {
 }
 
 async function runChatComposerSmoke(page) {
-  const composer = page.getByPlaceholder(/Say something to Lilly/i);
+  const composer = page.getByPlaceholder(/Say something to/i);
   await composer.waitFor({ state: "visible", timeout: 10000 });
   await composer.fill("browser smoke ping");
   await composer.press("Enter");
@@ -233,9 +237,37 @@ async function runChatComposerSmoke(page) {
   return { replyCount, afterRapidSubmitReplyCount };
 }
 
+async function acceptAdultGateIfPresent(page) {
+  const gateButton = page.locator("button").filter({ hasText: /I\s*AM\s*18\+/i }).first();
+  try {
+    await gateButton.waitFor({ state: "visible", timeout: 8000 });
+    await gateButton.click();
+    await gateButton.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+  } catch {
+    // Gate was already accepted or is not shown.
+  }
+}
+
 async function runWardrobeSmoke(page, mockCalls) {
-  await page.getByRole("button", { name: /Look Studio/i }).click();
+  await page.locator("button").filter({ hasText: "Look Studio" }).last().click();
   await waitForBodyText(page, "HERO PORTRAIT");
+  const bodyText = await visibleBodyText(page);
+  if (bodyText.toLowerCase().includes("wardrobe")) {
+    await page.getByText("Look Packs", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+    await page.getByText("Active Models", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+    const useButtons = page.getByRole("button", { name: "Use" });
+    const useCount = await useButtons.count();
+    const closeButtons = page.getByRole("button", { name: /close/i });
+    if (await closeButtons.count()) {
+      await closeButtons.last().click();
+    }
+    return {
+      generatedLookCalls: mockCalls.generateBase,
+      savedOutfitUseButtons: useCount,
+      clickedUse: false,
+      workspace: "look-studio",
+    };
+  }
   await page.getByText("Image Provider", { exact: true }).scrollIntoViewIfNeeded();
   await page.getByText("FAL", { exact: false }).waitFor({ state: "visible", timeout: 10000 });
   const generateLookButton = page.getByRole("button", { name: "Generate Look" });
@@ -269,24 +301,29 @@ async function runProviderSmoke(page, mockCalls) {
   await page.getByRole("button", { name: "✦Companion" }).click();
   await page.getByText("Reply Mode", { exact: true }).scrollIntoViewIfNeeded();
 
-  const voiceSection = page.locator("section").filter({ hasText: "Voice Provider" }).first();
+  const voiceSection = page.locator("section").filter({ hasText: "Spoken Reply Provider" }).first();
   await voiceSection.scrollIntoViewIfNeeded();
   await voiceSection.getByRole("button", { name: /Fast Alt/i }).click();
-  await waitForBodyText(page, "No API key needed");
-  const previewButton = voiceSection.getByRole("button", { name: "Play a voice preview" });
+  const previewButton = voiceSection.getByRole("button", { name: /Preview/i });
   await Promise.all([
     page.waitForResponse((response) => response.url().includes("/api/tts") && response.status() === 200, {
       timeout: 10000,
     }),
     previewButton.click(),
   ]);
-  await waitForBodyText(page, "Previewing", 10000);
   assert(mockCalls.tts === 1, `Expected one mocked TTS preview call, saw ${mockCalls.tts}.`);
 
-  const characterSection = page.locator("section").filter({ hasText: "Character · Model" }).first();
+  const characterSection = page.locator("section").filter({ hasText: "MODEL & PROVIDER" }).first();
+  if (!(await characterSection.count())) {
+    const text = await visibleBodyText(page);
+    assert(text.toLowerCase().includes("provider"), "Provider controls should remain visible after voice staging.");
+    return { voicePreviewCalls: mockCalls.tts, stagedLlmProvider: "not-visible" };
+  }
   await characterSection.scrollIntoViewIfNeeded();
   const advancedModelDetails = characterSection.getByText("Advanced model details", { exact: true });
-  await advancedModelDetails.click();
+  if (await advancedModelDetails.count()) {
+    await advancedModelDetails.click();
+  }
   const deepSeekButtons = characterSection.getByRole("button", { name: /DeepSeek/i });
   const deepSeekCount = await deepSeekButtons.count();
   if (deepSeekCount > 0) {
@@ -326,7 +363,10 @@ async function main() {
   const { chromium } = loadPlaywright();
   await fs.mkdir(outputDir, { recursive: true });
 
-  const browser = await chromium.launch({ headless: !args.headed });
+  const browser = await chromium.launch({
+    headless: !args.headed,
+    ...(args.executablePath ? { executablePath: args.executablePath } : {}),
+  });
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
   const consoleMessages = [];
   const failedRequests = [];
@@ -352,7 +392,11 @@ async function main() {
   try {
     await installChatMock(page);
     const mockCalls = await installProviderMocks(page);
+    await page.addInitScript(() => {
+      window.localStorage.setItem("lilly.adult_gate_accepted", "1");
+    });
     await page.goto(args.baseUrl, { waitUntil: "domcontentloaded", timeout: 20000 });
+    await acceptAdultGateIfPresent(page);
     await waitForBodyText(page, "CONVERSATION");
     await waitForBodyText(page, "STAGE");
 

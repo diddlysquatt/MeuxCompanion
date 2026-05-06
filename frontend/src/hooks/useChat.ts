@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from "react";
 import type { ChatMessage, WardrobeAction } from "../types";
 import type { SentenceTask } from "./useAudioQueue";
+import { EXPRESSION_BY_ID, FACE_TOKEN_REGEX } from "../data/expressionPalette";
 
 interface SendMessageOptions {
   visibleUserMessage?: boolean;
@@ -59,9 +60,27 @@ function joinResolvedSegments(segments: string[]): string {
     .trim();
 }
 
+// Tracks the most recent [face: X] token observed mid-stream so the parent
+// can swap the portrait in real time. Returns the latest expression id
+// (or null) and strips the token from text before display.
+export function extractLatestFaceToken(text: string): { latest: string | null; cleaned: string } {
+  let latest: string | null = null;
+  const cleaned = String(text || "").replace(FACE_TOKEN_REGEX, (_match, key?: string) => {
+    if (key) {
+      const normalized = String(key).trim().toLowerCase();
+      if (EXPRESSION_BY_ID.has(normalized)) {
+        latest = normalized;
+      }
+    }
+    return "";
+  });
+  return { latest, cleaned };
+}
+
 function cleanAssistantDisplayText(text: string): string {
   return String(text || "")
     .replace(/<<\/?[^>]*>>\s*/g, "")
+    .replace(FACE_TOKEN_REGEX, "")
     .replace(/\[expression:\s*[^\]]+\]\s*/gi, "")
     .replace(/\[(?:emotion|mood|tone|stage direction|internal):[^\]]+\]\s*/gi, "")
     .replace(/(^|\s)\*([^*\n]{1,90})\*/g, (match, prefix: string, inner: string) => {
@@ -88,6 +107,7 @@ export function useChat() {
   const onAudioRef = useRef<((index: number, audio: string) => void) | null>(null);
   const onAudioUnavailableRef = useRef<((task: SentenceTask) => void) | null>(null);
   const onWardrobeActionRef = useRef<((action: WardrobeAction) => void) | null>(null);
+  const onLiveExpressionRef = useRef<((expression: string) => void) | null>(null);
   const streamingDraftRef = useRef<{ requestId: number } | null>(null);
 
   const sendMessage = useCallback(
@@ -222,6 +242,14 @@ export function useChat() {
                 }
               } else if (data.type === "text") {
                 rawTailText += data.text;
+                // Detect [face: X] tokens as they stream and push expression
+                // updates immediately so the portrait swaps on the same beat
+                // the LLM "feels" — not when the sentence finishes.
+                const { latest: liveFace } = extractLatestFaceToken(rawTailText);
+                if (liveFace && liveFace !== lastExpression && isCurrentRequest()) {
+                  lastExpression = liveFace;
+                  onLiveExpressionRef.current?.(liveFace);
+                }
                 const cleanTail = cleanAssistantDisplayText(rawTailText);
                 const nextStreamingText = [streamingBaseText, cleanTail.trim()].filter(Boolean).join(" ").trim();
                 if (isCurrentRequest()) {
@@ -231,7 +259,9 @@ export function useChat() {
               } else if (data.type === "sentence") {
                 const sentence = data as StreamSentenceEvent;
                 const cleanSentenceText = cleanAssistantDisplayText(sentence.text);
-                // Per-sentence event with expression
+                // If the SSE event already supplies an expression we trust it,
+                // but a mid-sentence [face: X] token can override it for that
+                // beat. Backend should still consider this the canonical event.
                 lastExpression = sentence.expression;
                 resolvedSegments[sentence.index] = cleanSentenceText;
                 rawTailText = "";
@@ -506,6 +536,10 @@ export function useChat() {
     onWardrobeActionRef.current = cb;
   }, []);
 
+  const setOnLiveExpression = useCallback((cb: (expression: string) => void) => {
+    onLiveExpressionRef.current = cb;
+  }, []);
+
   return {
     messages,
     totalMessageCount,
@@ -519,6 +553,7 @@ export function useChat() {
     setOnAudio,
     setOnAudioUnavailable,
     setOnWardrobeAction,
+    setOnLiveExpression,
     abortActiveResponse,
   };
 }

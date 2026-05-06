@@ -53,6 +53,7 @@ interface Props {
   totalMessageCount: number;
   loading: boolean;
   streamingText: string;
+  characterId: string;
   characterName: string;
   onSend: (text: string) => void | Promise<void>;
   onClearConversation?: () => void;
@@ -75,6 +76,10 @@ interface Props {
   onReact?: (index: number, emoji: string) => void;
   onReactionReply?: (emoji: string, assistantText: string) => void;
   onRetry?: () => void;
+  branchName?: string;
+  branchCount?: number;
+  onOpenBranches?: () => void;
+  onMessageAction?: (action: "edit" | "regenerate" | "branch" | "delete", index: number, message: ChatMessage) => void;
 }
 
 const REACTION_EMOJIS = ["❤️", "😘", "✨", "😊", "😳", "👍"];
@@ -84,6 +89,7 @@ export const ChatPanel = memo(function ChatPanel({
   totalMessageCount,
   loading,
   streamingText,
+  characterId,
   characterName,
   onSend,
   onClearConversation,
@@ -106,6 +112,10 @@ export const ChatPanel = memo(function ChatPanel({
   onReact,
   onReactionReply,
   onRetry,
+  branchName = "Main",
+  branchCount = 1,
+  onOpenBranches,
+  onMessageAction,
 }: Props) {
   const [input, setInput] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -128,10 +138,23 @@ export const ChatPanel = memo(function ChatPanel({
   }, []);
 
   useEffect(() => {
+    stickToBottomRef.current = true;
+    lastMessageCountRef.current = 0;
+    scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+    const resetTimer = window.setTimeout(() => {
+      setUnreadCount(0);
+      setShowJumpToLatest(false);
+      setCopiedIdx(null);
+      setInput("");
+      setComposerExpanded(false);
+    }, 0);
+    return () => window.clearTimeout(resetTimer);
+  }, [characterId]);
+
+  useEffect(() => {
     const el = scrollRef.current;
     if (el && autoScrollEnabled && stickToBottomRef.current) {
       el.scrollTo({ top: el.scrollHeight, behavior: streamingText ? "auto" : "smooth" });
-      setShowJumpToLatest(false);
       window.setTimeout(() => {
         setUnreadCount(0);
         setShowJumpToLatest(false);
@@ -257,6 +280,16 @@ export const ChatPanel = memo(function ChatPanel({
               {totalMessageCount} {totalMessageCount === 1 ? "msg" : "msgs"}
               {hiddenCount > 0 ? ` · ${hiddenCount} older` : ""}
             </span>
+            <button
+              type="button"
+              onClick={onOpenBranches}
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/60 transition hover:border-cyan-300/35 hover:text-cyan-100"
+              title="Conversation branches"
+            >
+              <span>Branch</span>
+              <span className="max-w-[96px] truncate text-white/85">{branchName}</span>
+              {branchCount > 1 && <span className="text-cyan-200/75">{branchCount}</span>}
+            </button>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -305,7 +338,7 @@ export const ChatPanel = memo(function ChatPanel({
               disabled={isProcessing}
               onClick={() => void onFreshStart()}
               className="hidden items-center gap-1.5 rounded-full border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-100 transition hover:bg-rose-500/25 disabled:opacity-40 sm:inline-flex"
-              title="Reset memory + conversation"
+              title="Clear this chat only. Memories stay intact."
             >
               Fresh Start
             </button>
@@ -406,12 +439,43 @@ export const ChatPanel = memo(function ChatPanel({
                       )}
                     </p>
                     <div className="absolute -top-4 right-3 flex items-center gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+                      {isUser ? (
+                        <button
+                          type="button"
+                          onClick={() => onMessageAction?.("edit", i, msg)}
+                          className="rounded-full border border-white/20 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-white/80 shadow-lg transition hover:text-white"
+                        >
+                          Edit
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onMessageAction?.("regenerate", i, msg)}
+                          className="rounded-full border border-white/20 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-white/80 shadow-lg transition hover:text-white"
+                        >
+                          Regen
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onMessageAction?.("branch", i, msg)}
+                        className="rounded-full border border-white/20 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-white/80 shadow-lg transition hover:text-white"
+                      >
+                        Branch
+                      </button>
                       <button
                         type="button"
                         onClick={() => void copyMessage(i, msg.text)}
                         className="rounded-full border border-white/20 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-white/80 shadow-lg transition hover:text-white"
                       >
                         {copiedIdx === i ? "Copied" : "Copy"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onMessageAction?.("delete", i, msg)}
+                        className="rounded-full border border-rose-300/25 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-rose-100/85 shadow-lg transition hover:text-rose-50"
+                      >
+                        Delete
                       </button>
                     </div>
                   </div>

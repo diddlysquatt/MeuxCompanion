@@ -2,20 +2,50 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.services.avatar_assets import (
+    FalRefusalError,
     delete_avatar_outfit,
     edit_avatar_asset,
     generate_base_avatar,
     generate_expression_pack,
     generate_expression_variant,
+    get_lora_library,
     list_avatar_assets,
     list_portrait_expression_presets,
     list_avatar_outfits,
     resolve_missing_look_pack_jobs,
+    save_lora_library,
     save_avatar_outfit,
     update_avatar_asset_meta,
 )
+from backend.services.adult_safety import check_adult_image_prompt
 
 router = APIRouter()
+
+
+class FalLoraRequest(BaseModel):
+    path: str = Field(min_length=1)
+    scale: float = 1.0
+
+
+class LoraPresetRequest(BaseModel):
+    id: str
+    label: str
+    path: str = ""
+    defaultScale: float = 1.0
+    source: str = "user"
+    blurb: str = ""
+
+
+class SelectedLoraRequest(BaseModel):
+    id: str
+    label: str
+    path: str = Field(min_length=1)
+    scale: float = 1.0
+
+
+class SaveLoraLibraryRequest(BaseModel):
+    library: list[LoraPresetRequest] | None = None
+    selection: list[SelectedLoraRequest] | None = None
 
 
 class GenerateAvatarRequest(BaseModel):
@@ -26,6 +56,8 @@ class GenerateAvatarRequest(BaseModel):
     character_id: str = "lilly"
     slot: str | None = None
     nsfw: bool = False
+    base_model: str | None = None
+    loras: list[FalLoraRequest] | None = None
 
 
 class EditAvatarRequest(BaseModel):
@@ -36,6 +68,8 @@ class EditAvatarRequest(BaseModel):
     character_id: str | None = None
     slot: str | None = None
     nsfw: bool = False
+    base_model: str | None = None
+    loras: list[FalLoraRequest] | None = None
 
 
 class AvatarMetaUpdateRequest(BaseModel):
@@ -72,6 +106,8 @@ class GenerateExpressionVariantRequest(BaseModel):
     talk_variant: bool = False
     nsfw: bool = False
     prompt_suffix: str | None = None
+    base_model: str | None = None
+    loras: list[FalLoraRequest] | None = None
 
 
 class GenerateExpressionPackRequest(BaseModel):
@@ -81,6 +117,8 @@ class GenerateExpressionPackRequest(BaseModel):
     include_talk_variants: bool = False
     nsfw: bool = False
     prompt_suffix: str | None = None
+    base_model: str | None = None
+    loras: list[FalLoraRequest] | None = None
 
 
 class MissingLookPackRequest(BaseModel):
@@ -106,6 +144,18 @@ def get_expression_library():
     return {"expressions": list_portrait_expression_presets()}
 
 
+@router.get("/api/avatar/loras")
+def get_avatar_loras():
+    return get_lora_library()
+
+
+@router.post("/api/avatar/loras")
+def save_avatar_loras(body: SaveLoraLibraryRequest):
+    library = [item.dict() for item in body.library] if body.library is not None else None
+    selection = [item.dict() for item in body.selection] if body.selection is not None else None
+    return save_lora_library(library=library, selection=selection)
+
+
 @router.post("/api/avatar/look-pack/missing")
 def get_missing_look_pack_jobs(body: MissingLookPackRequest):
     try:
@@ -124,6 +174,13 @@ def get_missing_look_pack_jobs(body: MissingLookPackRequest):
 @router.post("/api/avatar/generate-base")
 def generate_avatar_base(body: GenerateAvatarRequest):
     try:
+        safety = check_adult_image_prompt(
+            body.prompt,
+            nsfw=body.nsfw,
+            has_reference_images=bool(body.reference_image_urls),
+        )
+        if not safety.allowed:
+            return {"asset": None, "blocked": True, "reason": safety.reason, "category": safety.category}
         asset = generate_base_avatar(
             prompt=body.prompt,
             reference_image_urls=body.reference_image_urls,
@@ -132,7 +189,11 @@ def generate_avatar_base(body: GenerateAvatarRequest):
             character_id=body.character_id,
             slot=body.slot,
             nsfw=body.nsfw,
+            base_model=body.base_model,
+            loras=[item.dict() for item in body.loras] if body.loras else None,
         )
+    except FalRefusalError as exc:
+        return {"asset": None, "refused": True, "reason": exc.reason, "detail": exc.detail}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"asset": asset}
@@ -141,6 +202,9 @@ def generate_avatar_base(body: GenerateAvatarRequest):
 @router.post("/api/avatar/edit")
 def edit_avatar(body: EditAvatarRequest):
     try:
+        safety = check_adult_image_prompt(body.prompt, nsfw=body.nsfw, has_reference_images=True)
+        if not safety.allowed:
+            return {"asset": None, "blocked": True, "reason": safety.reason, "category": safety.category}
         asset = edit_avatar_asset(
             prompt=body.prompt,
             asset_id=body.asset_id,
@@ -149,7 +213,11 @@ def edit_avatar(body: EditAvatarRequest):
             character_id=body.character_id,
             slot=body.slot,
             nsfw=body.nsfw,
+            base_model=body.base_model,
+            loras=[item.dict() for item in body.loras] if body.loras else None,
         )
+    except FalRefusalError as exc:
+        return {"asset": None, "refused": True, "reason": exc.reason, "detail": exc.detail}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"asset": asset}
@@ -177,6 +245,9 @@ def update_avatar_meta(body: AvatarMetaUpdateRequest):
 @router.post("/api/avatar/expression-variant")
 def create_expression_variant(body: GenerateExpressionVariantRequest):
     try:
+        safety = check_adult_image_prompt(body.prompt_suffix or body.expression_key, nsfw=body.nsfw)
+        if not safety.allowed:
+            return {"asset": None, "blocked": True, "reason": safety.reason, "category": safety.category}
         asset = generate_expression_variant(
             base_asset_id=body.base_asset_id,
             character_id=body.character_id,
@@ -184,7 +255,11 @@ def create_expression_variant(body: GenerateExpressionVariantRequest):
             talk_variant=body.talk_variant,
             nsfw=body.nsfw,
             prompt_suffix=body.prompt_suffix,
+            base_model=body.base_model,
+            loras=[item.dict() for item in body.loras] if body.loras else None,
         )
+    except FalRefusalError as exc:
+        return {"asset": None, "refused": True, "reason": exc.reason, "detail": exc.detail}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"asset": asset}
@@ -193,6 +268,10 @@ def create_expression_variant(body: GenerateExpressionVariantRequest):
 @router.post("/api/avatar/expression-pack")
 def create_expression_pack(body: GenerateExpressionPackRequest):
     try:
+        safety_text = " ".join([*(body.expression_keys or []), body.prompt_suffix or ""])
+        safety = check_adult_image_prompt(safety_text, nsfw=body.nsfw)
+        if not safety.allowed:
+            return {"assets": [], "blocked": True, "reason": safety.reason, "category": safety.category}
         assets = generate_expression_pack(
             base_asset_id=body.base_asset_id,
             character_id=body.character_id,
@@ -200,7 +279,11 @@ def create_expression_pack(body: GenerateExpressionPackRequest):
             include_talk_variants=body.include_talk_variants,
             nsfw=body.nsfw,
             prompt_suffix=body.prompt_suffix,
+            base_model=body.base_model,
+            loras=[item.dict() for item in body.loras] if body.loras else None,
         )
+    except FalRefusalError as exc:
+        return {"assets": [], "refused": True, "reason": exc.reason, "detail": exc.detail}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"assets": assets}

@@ -14,12 +14,14 @@ from backend.services.companion_feel import polish_intimate_reply_text, resolve_
 from backend.services.config import load_config
 from backend.services.expressions import GLOBAL_EXPRESSIONS, find_direct_expression_hint, infer_expression, resolve_expression
 from backend.services.memory_engine import remember_exchange
+from backend.services.mempalace_bridge import sync_character_memory_to_mempalace
 from backend.services.openclaw_gateway import build_nsfw_prompt_block, stream_chat_completion
 from backend.services.prompt_builder import build_chat_prompt
 from backend.services.session_store import (
     append_session_message,
     clear_session_history,
     drop_last_assistant_turn,
+    ensure_initial_greeting,
     load_session_history,
     prune_failed_messages,
     rotate_remote_session,
@@ -39,6 +41,7 @@ router = APIRouter()
 
 EXPR_TAG = re.compile(r'<<([^/>][^>]*)>>')
 CLOSING_TAG = re.compile(r'<</[^>]*>>')
+FACE_TOKEN = re.compile(r'\[(?:face|expr|expression)(?:\s*:\s*([a-z_][a-z0-9_]*))?(?:\s*\|\s*([a-z_]+))?\s*\]', re.IGNORECASE)
 TTS_SENTENCE_TIMEOUT_SEC = float(os.getenv("LILLY_TTS_SENTENCE_TIMEOUT_SEC", "8"))
 
 
@@ -90,7 +93,7 @@ def _extract_completed_sentences(text: str) -> tuple[list[str], str]:
 
 def _clean_streaming_fragment(text: str) -> str:
     clean = re.sub(r'<<[^>]+>>\s*', '', text)
-    clean = re.sub(r'\[expression:\s*[^\]]+\]\s*', '', clean)
+    clean = FACE_TOKEN.sub('', clean)
     clean = CLOSING_TAG.sub('', clean)
     return clean.strip()
 
@@ -112,6 +115,11 @@ def _extract_expression(text: str, available: list[str] | None) -> tuple[str, st
         expr = match.group(1).strip()
         clean = text[match.end():]
         return _validate_expression(expr, available), clean
+    match = FACE_TOKEN.match(text)
+    if match:
+        expr = (match.group(1) or "neutral").strip()
+        clean = text[match.end():]
+        return _validate_expression(expr, available), clean
     default = available[0] if available else "neutral"
     return default, text
 
@@ -121,6 +129,7 @@ def get_history(character_id: str, limit: int = 50):
     character = load_character(character_id)
     if not character:
         raise HTTPException(status_code=404, detail="Character not found")
+    ensure_initial_greeting(character_id, character.get("name") or character_id)
     messages = [
         message
         for message in load_session_history(character_id, limit=limit)
@@ -201,6 +210,7 @@ def stream_message(req: ChatRequest):
         ):
             """Process a complete text segment — send sentence + start TTS."""
             clean = re.sub(r'<<[^>]+>>\s*', '', text).strip()
+            clean = FACE_TOKEN.sub('', clean).strip()
             clean = CLOSING_TAG.sub('', clean).strip()
             if not clean or len(clean) < 2:
                 return
@@ -339,7 +349,8 @@ def stream_message(req: ChatRequest):
                     f"data: {json.dumps({'type': 'meta', 'response_mode': response_mode, 'wardrobe_action': wardrobe_action})}\n\n"
                 )
                 chunk_source = stream_chat_completion(req.character_id, req.message, nsfw=nsfw_enabled)
-                if req.character_id != "lilly" and messages is not None:
+                active_provider = str(config.get("llm", {}).get("provider") or "").strip().lower()
+                if req.character_id != "lilly" and messages is not None and active_provider != "openclaw":
                     chunk_source = chat_stream(messages)
 
                 for chunk in chunk_source:
@@ -351,12 +362,18 @@ def stream_message(req: ChatRequest):
 
                     # Check for expression tags — each one starts a new segment
                     while True:
-                        match = EXPR_TAG.search(buffer)
+                        expr_match = EXPR_TAG.search(buffer)
+                        face_match = FACE_TOKEN.search(buffer)
+                        candidates = [candidate for candidate in (expr_match, face_match) if candidate]
+                        match = min(candidates, key=lambda candidate: candidate.start()) if candidates else None
                         if not match:
                             break
 
                         before = buffer[:match.start()].strip()
-                        new_expr = _validate_expression(match.group(1).strip(), available)
+                        if match.re is FACE_TOKEN:
+                            new_expr = _validate_expression((match.group(1) or "neutral").strip(), available)
+                        else:
+                            new_expr = _validate_expression(match.group(1).strip(), available)
                         buffer = buffer[match.end():]
 
                         # Flush previous segment
@@ -432,6 +449,7 @@ def stream_message(req: ChatRequest):
                     last_resolved_expression[0],
                 )
             update_character_state_from_exchange(req.character_id, req.message, assistant_text)
+            sync_character_memory_to_mempalace(req.character_id, reason="chat_turn")
 
             def capture_remote_memory():
                 try:
@@ -454,6 +472,8 @@ def stream_message(req: ChatRequest):
 def clear_history(character_id: str = ""):
     clear_session_history(character_id=character_id)
     rotate_remote_session(character_id=character_id)
+    if character_id:
+        sync_character_memory_to_mempalace(character_id, reason="chat_clear")
     return {"status": "ok"}
 
 

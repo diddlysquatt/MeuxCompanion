@@ -18,6 +18,7 @@ interface Props {
   stagePreset: string;
   onStagePresetChange: (preset: string) => void;
   getAudioLevels?: () => { volume: number; mouthOpen: number; mouthForm: number };
+  getPendingSpeechLevel?: () => number;
 }
 
 export const Live2DCanvas = memo(function Live2DCanvas({
@@ -30,6 +31,7 @@ export const Live2DCanvas = memo(function Live2DCanvas({
   zoom,
   framing,
   getAudioLevels,
+  getPendingSpeechLevel,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { loadModel, setExpression, startLipSync, stopLipSync, setViewport, setTypingReaction, getDebug } =
@@ -37,6 +39,7 @@ export const Live2DCanvas = memo(function Live2DCanvas({
   const prevModelPath = useRef<string | null>(null);
   const prevExpression = useRef<string>("");
   const [modelLoading, setModelLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showDebug, setShowDebug] = useState(false);
   const [debugInfo, setDebugInfo] = useState<DebugInfo | null>(null);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -46,9 +49,12 @@ export const Live2DCanvas = memo(function Live2DCanvas({
   const loadSelectedModel = useCallback(
     async (nextModelPath: string, nextModelMapping: ModelMapping | null) => {
       setModelLoading(true);
+      setLoadError(null);
       try {
         await loadModel(nextModelPath, nextModelMapping || undefined);
         setViewport(zoom, framing, dragOffset.x, dragOffset.y);
+      } catch (error) {
+        setLoadError(error instanceof Error ? error.message : String(error));
       } finally {
         setModelLoading(false);
       }
@@ -71,9 +77,24 @@ export const Live2DCanvas = memo(function Live2DCanvas({
   }, [expression, setExpression]);
 
   useEffect(() => {
-    if (speaking) startLipSync(getAudioLevels);
+    const getSpeechLevels = () => {
+      const levels = getAudioLevels?.() ?? { volume: 0, mouthOpen: 0, mouthForm: 0 };
+      const pendingLevel = getPendingSpeechLevel?.() ?? 0;
+      let mouthOpen = Math.max(levels.mouthOpen ?? 0, pendingLevel);
+      if (mouthOpen < 0.03) {
+        const t = performance.now() / 1000;
+        mouthOpen = 0.12 + Math.abs(Math.sin(t * 8.5)) * 0.26 + Math.abs(Math.sin(t * 15.7)) * 0.1;
+      }
+      return {
+        volume: Math.max(levels.volume ?? 0, mouthOpen),
+        mouthOpen,
+        mouthForm: levels.mouthForm ?? 0,
+      };
+    };
+
+    if (speaking) startLipSync(getSpeechLevels);
     else stopLipSync();
-  }, [speaking, startLipSync, stopLipSync, getAudioLevels]);
+  }, [speaking, startLipSync, stopLipSync, getAudioLevels, getPendingSpeechLevel]);
 
   useEffect(() => {
     setViewport(zoom, framing, dragOffset.x, dragOffset.y);
@@ -128,6 +149,14 @@ export const Live2DCanvas = memo(function Live2DCanvas({
           <p className="mt-2 text-xs">
             Drop a model into <code className="rounded-md bg-white/5 px-1.5 py-0.5 text-rose-200">models/live2d/</code>
           </p>
+        </div>
+      )}
+      {modelPath && loadError && (
+        <div className="absolute inset-0 z-30 grid place-items-center bg-[rgba(6,8,14,0.78)] px-4 text-center backdrop-blur-sm">
+          <div className="max-w-sm rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-50 shadow-2xl">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.24em] text-rose-200/85">Live2D failed to load</div>
+            <p className="mt-2 break-words text-xs leading-relaxed text-rose-50/80">{loadError}</p>
+          </div>
         </div>
       )}
       <canvas

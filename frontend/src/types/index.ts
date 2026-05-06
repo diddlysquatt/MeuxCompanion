@@ -5,6 +5,9 @@ export interface Character {
   voice: string;
   default_emotion: string;
   source_type?: "markdown" | "directory" | "config";
+  preview_asset_id?: string;
+  preview_asset_url?: string;
+  preview_asset_status?: string;
 }
 
 export interface ChatMessage {
@@ -140,6 +143,8 @@ export interface AvatarAsset {
   image_usable?: boolean;
   image_status?: "ok" | "all_black" | "corrupt" | "missing" | string;
   image_mean_luminance?: number | null;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface AvatarOutfit {
@@ -179,6 +184,17 @@ export interface ShadowMemoryProfile {
     dynamic: string[];
     relevant_memories: { memory: string; score?: number | null; metadata?: Record<string, unknown> }[];
     summary: string;
+  };
+  mempalace?: {
+    enabled: boolean;
+    auto_export?: boolean;
+    auto_mine?: boolean;
+    local_export_enabled?: boolean;
+    export_path?: string;
+    absolute_export_path?: string;
+    export_exists?: boolean;
+    cli_available?: boolean;
+    cli_path?: string | null;
   };
 }
 
@@ -230,6 +246,42 @@ export interface LillySettings {
     enabled: boolean;
     container_tag: string;
     shadow_sync: boolean;
+  };
+  mempalace?: {
+    enabled: boolean;
+    auto_export: boolean;
+    auto_mine: boolean;
+    export_filename: string;
+  };
+  voice_realtime?: {
+    enabled: boolean;
+    provider: string;
+    model: string;
+    voice: string;
+    api_key?: string | null;
+    websocket_url: string;
+    ephemeral_token_ttl_seconds: number;
+    turn_detection: string;
+  };
+  runpod?: {
+    enabled: boolean;
+    api_key?: string | null;
+    endpoint_id: string;
+    base_url: string;
+    default_workflow: string;
+    result_dir: string;
+    workflows: Record<
+      string,
+      {
+        label: string;
+        engine: string;
+        model_family: string;
+        workflow_file: string;
+        supports_loras: boolean;
+        supports_image_reference: boolean;
+      }
+    >;
+    lora_registry: unknown[];
   };
   avatar: {
     provider?: string;

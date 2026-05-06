@@ -5,6 +5,11 @@ from backend.services.character import load_character
 from backend.services.config import load_config
 from backend.services.memory_engine import retrieve_relevant_memories
 from backend.services.memory_store import clear_memories, ensure_memory_store, list_memories
+from backend.services.mempalace_bridge import (
+    export_character_memory_for_mempalace,
+    mempalace_status,
+    sync_character_memory_to_mempalace,
+)
 from backend.services.session_store import clear_session_history, rotate_remote_session
 from backend.services.shadow_memory import build_shadow_memory_profile
 from backend.services.shadow_memory import reset_shadow_daily_notes
@@ -33,6 +38,7 @@ def _resolve_profile_character_id(explicit_character_id: str | None = None) -> s
 @router.get("/api/memory/profile")
 def get_lilly_memory_profile(character_id: str | None = Query(default=None)):
     resolved_character_id = _resolve_profile_character_id(character_id)
+    _require_character(resolved_character_id)
     shadow = build_shadow_memory_profile(character_id=resolved_character_id)
     supermemory_enabled = load_config().get("supermemory", {}).get("enabled", True)
     supermemory = summarize_supermemory_profile(
@@ -49,10 +55,13 @@ def get_lilly_memory_profile(character_id: str | None = Query(default=None)):
         "character_id": resolved_character_id,
         **shadow,
         "supermemory": supermemory,
+        "mempalace": mempalace_status(resolved_character_id),
     }
 
 
 def _require_character(character_id: str) -> None:
+    if character_id == "lilly":
+        return
     if not load_character(character_id):
         raise HTTPException(status_code=404, detail="Character not found")
 
@@ -87,6 +96,13 @@ def search_character_memory(
     }
 
 
+@router.post("/api/memory/{character_id}/mempalace/export")
+def export_mempalace_memory(character_id: str):
+    _require_character(character_id)
+    ensure_memory_store(character_id)
+    return export_character_memory_for_mempalace(character_id)
+
+
 class MemoryClearRequest(BaseModel):
     memory_type: str | None = None
     reset_state: bool = False
@@ -105,6 +121,7 @@ class LillyProfileResetRequest(BaseModel):
 def reset_lilly_memory_profile(body: LillyProfileResetRequest | None = Body(default=None)):
     body = body or LillyProfileResetRequest()
     character_id = body.character_id or "lilly"
+    _require_character(character_id)
     supermemory_result = None
     if body.clear_supermemory:
         supermemory_result = reset_supermemory_container(character_id=character_id)
@@ -135,6 +152,7 @@ def reset_lilly_memory_profile(body: LillyProfileResetRequest | None = Body(defa
         "shadow": shadow,
         "supermemory": supermemory,
         "supermemory_result": supermemory_result,
+        "mempalace": sync_character_memory_to_mempalace(character_id, reason="profile_reset"),
         "state": load_character_state(character_id),
         "local_memories": list_memories(character_id, limit=20),
     }
@@ -150,7 +168,8 @@ def clear_character_memory(character_id: str, body: MemoryClearRequest):
     state = None
     if body.reset_state:
         state = reset_character_state(character_id)
-    return {"status": "ok", "character_id": character_id, "state": state}
+    mempalace = sync_character_memory_to_mempalace(character_id, reason="memory_clear")
+    return {"status": "ok", "character_id": character_id, "state": state, "mempalace": mempalace}
 
 
 @router.get("/api/state/{character_id}")
@@ -174,18 +193,21 @@ class StateUpdateRequest(BaseModel):
 def update_character_state(character_id: str, body: StateUpdateRequest):
     _require_character(character_id)
     ensure_memory_store(character_id)
-    patch = body.model_dump(exclude_none=True)
+    patch = body.model_dump(exclude_none=True) if hasattr(body, "model_dump") else body.dict(exclude_none=True)
     updated = load_character_state(character_id)
     visual_state = patch.pop("visual_state", None)
     if visual_state is not None:
         updated = update_character_visual_state(character_id, visual_state)
     if patch:
         updated = save_character_state(character_id, patch)
-    return {"character_id": character_id, "state": updated}
+    mempalace = sync_character_memory_to_mempalace(character_id, reason="state_update")
+    return {"character_id": character_id, "state": updated, "mempalace": mempalace}
 
 
 @router.post("/api/state/{character_id}/reset")
 def reset_state(character_id: str):
     _require_character(character_id)
     ensure_memory_store(character_id)
-    return {"character_id": character_id, "state": reset_character_state(character_id)}
+    state = reset_character_state(character_id)
+    mempalace = sync_character_memory_to_mempalace(character_id, reason="state_reset")
+    return {"character_id": character_id, "state": state, "mempalace": mempalace}

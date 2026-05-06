@@ -14,6 +14,7 @@ from backend.services.config import (
     LLM_PRESETS, TTS_PRESETS,
 )
 from backend.services.llm import _openai_compatible_chat_params
+from backend.services.openclaw_gateway import get_recent_activity
 
 router = APIRouter()
 
@@ -27,6 +28,9 @@ class ConfigUpdate(BaseModel):
     experience: Optional[dict] = None
     openclaw: Optional[dict] = None
     supermemory: Optional[dict] = None
+    mempalace: Optional[dict] = None
+    voice_realtime: Optional[dict] = None
+    runpod: Optional[dict] = None
     avatar: Optional[dict] = None
 
 
@@ -69,7 +73,7 @@ def get_config():
 @router.post("/api/config")
 def update_config(body: ConfigUpdate):
     config = load_config()
-    update = body.model_dump(exclude_none=True)
+    update = body.model_dump(exclude_none=True) if hasattr(body, "model_dump") else body.dict(exclude_none=True)
     for key, value in update.items():
         if key == "llm" and isinstance(value, dict):
             config[key] = _merge_scoped_provider_config(config, "llm", value, "llm_providers")
@@ -86,6 +90,16 @@ def update_config(body: ConfigUpdate):
 @router.get("/api/settings")
 def get_settings():
     return mask_config(load_config())
+
+
+@router.get("/api/openclaw/activity")
+def get_openclaw_activity(limit: int = 5, since_minutes: int = 120):
+    bounded_limit = max(1, min(limit, 20))
+    bounded_since = max(1, min(since_minutes, 24 * 60))
+    return {
+        "enabled": bool(load_config().get("openclaw", {}).get("shadow_activity_in_prompt", False)),
+        "items": get_recent_activity(limit=bounded_limit, since_minutes=bounded_since),
+    }
 
 
 @router.post("/api/settings")

@@ -400,7 +400,7 @@ export function useLive2D(canvasRef: React.RefObject<HTMLCanvasElement | null>) 
       try {
         const cacheBust = `${modelPath}${modelPath.includes("?") ? "&" : "?"}t=${Date.now()}`;
         const model = await Live2DModel.from(cacheBust, {
-          motionPreload: "IDLE" as any,
+          motionPreload: "NONE" as any,
         });
         if (loadGeneration !== loadGenerationRef.current || appRef.current !== app || !canvasRef.current) {
           try {
@@ -488,8 +488,11 @@ export function useLive2D(canvasRef: React.RefObject<HTMLCanvasElement | null>) 
         startIdleAnimations(model);
       } catch (err) {
         if (loadGeneration === loadGenerationRef.current) {
+          debugRef.current.modelLoaded = false;
+          debugRef.current.lastError = err instanceof Error ? err.message : String(err);
           console.error("Failed to load Live2D model:", err);
         }
+        throw err;
       }
     },
     [canvasRef, startIdleAnimations]

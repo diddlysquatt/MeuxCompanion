@@ -19,6 +19,9 @@ class LillySettingsTests(unittest.TestCase):
 
         self.assertIn("openclaw", config)
         self.assertIn("supermemory", config)
+        self.assertIn("mempalace", config)
+        self.assertIn("voice_realtime", config)
+        self.assertIn("runpod", config)
         self.assertIn("avatar", config)
         self.assertIn("experience", config)
         self.assertEqual(config["openclaw"]["agent_id"], "main")
@@ -34,6 +37,16 @@ class LillySettingsTests(unittest.TestCase):
         self.assertIn("characters", config)
         self.assertEqual(config["characters"], [])
         self.assertFalse(config["openclaw"]["shadow_activity_in_prompt"])
+        self.assertTrue(config["mempalace"]["enabled"])
+        self.assertTrue(config["mempalace"]["auto_export"])
+        self.assertFalse(config["mempalace"]["auto_mine"])
+        self.assertEqual(config["mempalace"]["export_filename"], "mempalace_export.md")
+        self.assertFalse(config["voice_realtime"]["enabled"])
+        self.assertEqual(config["voice_realtime"]["provider"], "xai")
+        self.assertEqual(config["voice_realtime"]["model"], "grok-voice-think-fast-1.0")
+        self.assertFalse(config["runpod"]["enabled"])
+        self.assertEqual(config["runpod"]["base_url"], "https://api.runpod.ai/v2")
+        self.assertIn("lilly_flux_lora_portrait", config["runpod"]["workflows"])
         self.assertEqual(config["llm"]["provider"], "deepseek")
         self.assertEqual(config["llm"]["base_url"], "https://api.deepseek.com")
         self.assertEqual(config["llm"]["model"], "deepseek-v4-flash")
@@ -46,12 +59,16 @@ class LillySettingsTests(unittest.TestCase):
                 "openclaw": {"gateway_token": "supersecrettoken1234"},
                 "supermemory": {"api_key": "sm_abcdefghijklmnopqrstuvwxyz"},
                 "avatar": {"fal_api_key": "fal_abcdefghijklmnopqrstuvwxyz"},
+                "voice_realtime": {"api_key": "xai_abcdefghijklmnopqrstuvwxyz"},
+                "runpod": {"api_key": "rpa_abcdefghijklmnopqrstuvwxyz"},
             }
         )
 
         self.assertEqual(masked["openclaw"]["gateway_token"], "supe...1234")
         self.assertEqual(masked["supermemory"]["api_key"], "sm_a...wxyz")
         self.assertEqual(masked["avatar"]["fal_api_key"], "fal_...wxyz")
+        self.assertEqual(masked["voice_realtime"]["api_key"], "xai_...wxyz")
+        self.assertEqual(masked["runpod"]["api_key"], "rpa_...wxyz")
 
     def test_settings_endpoint_round_trips_lilly_sections(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -72,6 +89,7 @@ class LillySettingsTests(unittest.TestCase):
                     },
                     "openclaw": {"enabled": True, "agent_id": "main", "shadow_activity_in_prompt": True},
                     "supermemory": {"enabled": True, "container_tag": "lilly_companion"},
+                    "mempalace": {"enabled": True, "auto_export": True, "auto_mine": False},
                     "avatar": {"default_model": "fal-ai/ideogram/character"},
                 }
                 save_response = client.post("/api/settings", json=payload)
@@ -93,6 +111,9 @@ class LillySettingsTests(unittest.TestCase):
         self.assertTrue(body["openclaw"]["shadow_activity_in_prompt"])
         self.assertTrue(body["supermemory"]["enabled"])
         self.assertEqual(body["supermemory"]["container_tag"], "lilly_companion")
+        self.assertTrue(body["mempalace"]["enabled"])
+        self.assertTrue(body["mempalace"]["auto_export"])
+        self.assertFalse(body["mempalace"]["auto_mine"])
         self.assertEqual(body["avatar"]["default_model"], "fal-ai/ideogram/character")
 
     def test_switch_llm_restores_provider_scoped_keys(self):
@@ -198,6 +219,9 @@ class LillySettingsTests(unittest.TestCase):
                     "DEEPSEEK_API_KEY": "deepseek-env-secret",
                     "OPENROUTER_API_KEY": "openrouter-env-secret",
                     "FAL_KEY": "fal-env-secret",
+                    "XAI_API_KEY": "xai-env-secret",
+                    "RUNPOD_API_KEY": "runpod-env-secret",
+                    "RUNPOD_ENDPOINT_ID": "runpod-endpoint-id",
                 },
                 clear=False,
             ):
@@ -211,7 +235,122 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(masked["llm_providers"]["deepseek"]["api_key"], "deep...cret")
         self.assertEqual(masked["llm_providers"]["openrouter"]["api_key"], "open...cret")
         self.assertEqual(masked["avatar"]["fal_api_key"], "fal-...cret")
+        self.assertEqual(masked["voice_realtime"]["api_key"], "xai-...cret")
+        self.assertEqual(masked["runpod"]["api_key"], "runp...cret")
+        self.assertEqual(config["runpod"]["endpoint_id"], "runpod-endpoint-id")
         self.assertEqual(config["llm_providers"]["deepseek"]["model"], "deepseek-v4-flash")
+
+    def test_realtime_voice_status_and_missing_key_session(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
+                "os.environ",
+                {"XAI_API_KEY": "", "LILLY_XAI_API_KEY": ""},
+                clear=False,
+            ):
+                client = TestClient(main_app.app)
+                status = client.get("/api/voice/realtime/status").json()
+                self.assertFalse(status["configured"])
+                self.assertEqual(status["model"], "grok-voice-think-fast-1.0")
+
+                response = client.post("/api/voice/realtime/xai/session")
+                self.assertEqual(response.status_code, 400)
+
+    def test_realtime_voice_session_uses_xai_ephemeral_token(self):
+        class FakeResponse:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"value": "ephemeral-token"}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
+                "os.environ",
+                {"XAI_API_KEY": "xai-secret"},
+                clear=False,
+            ), patch("backend.services.realtime_voice.requests.post", return_value=FakeResponse()) as post_mock:
+                client = TestClient(main_app.app)
+                response = client.post("/api/voice/realtime/xai/session")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["provider"], "xai")
+        self.assertEqual(body["browser_protocol_prefix"], "xai-client-secret.")
+        self.assertIn("grok-voice-think-fast-1.0", body["websocket_url"])
+        self.assertEqual(post_mock.call_args.kwargs["json"], {"expires_after": {"seconds": 300}})
+
+    def test_runpod_status_and_missing_endpoint_job(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
+                "os.environ",
+                {
+                    "RUNPOD_API_KEY": "runpod-secret",
+                    "RUNPOD_KEY": "",
+                    "RUNPOD_TOKEN": "",
+                    "LILLY_RUNPOD_API_KEY": "",
+                    "RUNPOD_ENDPOINT_ID": "",
+                    "LILLY_RUNPOD_ENDPOINT_ID": "",
+                },
+                clear=False,
+            ):
+                client = TestClient(main_app.app)
+                status = client.get("/api/image/runpod/status").json()
+                self.assertTrue(status["has_api_key"])
+                self.assertFalse(status["configured"])
+
+                response = client.post("/api/image/runpod/jobs", json={"prompt": "adult fictional portrait"})
+                self.assertEqual(response.status_code, 400)
+
+    def test_runpod_endpoint_listing_redacts_api_key_surface(self):
+        class FakeResponse:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return [
+                    {
+                        "id": "endpoint_123",
+                        "name": "lilly-comfyui",
+                        "gpuTypeIds": ["NVIDIA RTX 4090"],
+                        "workersMax": 1,
+                        "workersMin": 0,
+                        "createdAt": "2026-05-06T00:00:00Z",
+                        "secret": "must-not-leak",
+                    }
+                ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
+                "os.environ",
+                {"RUNPOD_API_KEY": "runpod-secret"},
+                clear=False,
+            ), patch("backend.services.runpod_image.requests.get", return_value=FakeResponse()):
+                client = TestClient(main_app.app)
+                response = client.get("/api/image/runpod/endpoints")
+
+        self.assertEqual(response.status_code, 200)
+        endpoint = response.json()["endpoints"][0]
+        self.assertEqual(endpoint["id"], "endpoint_123")
+        self.assertNotIn("secret", endpoint)
+
+    def test_adult_image_prompt_guard_blocks_minor_terms(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            with patch.object(config_service, "CONFIG_PATH", config_path):
+                client = TestClient(main_app.app)
+                response = client.post(
+                    "/api/avatar/generate-base",
+                    json={"prompt": "underage portrait", "nsfw": True, "character_id": "lilly"},
+                )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["blocked"])
+        self.assertEqual(body["category"], "minor_safety")
 
     def test_switch_llm_enables_openclaw_provider_route(self):
         with tempfile.TemporaryDirectory() as tmpdir:

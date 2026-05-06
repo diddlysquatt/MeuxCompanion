@@ -5,6 +5,7 @@ import yaml
 from pathlib import Path
 
 from backend.services.config import load_config, save_config
+from backend.services.expressions import build_face_token_prompt_block
 
 ROOT_DIR = Path(__file__).parent.parent.parent
 CHARACTERS_DIR = ROOT_DIR / "characters"
@@ -141,7 +142,7 @@ def _load_lilly_overlay() -> dict | None:
     return {
         "id": "lilly",
         "name": "Lilly",
-        "live2d_model": "haru",
+        "live2d_model": str(load_config().get("lilly_live2d_model") or "haru"),
         "voice": "alloy",
         "default_emotion": "neutral",
         "system_prompt": body,
@@ -354,6 +355,38 @@ def create_config_character(
     return created
 
 
+def set_character_live2d_model(character_id: str, live2d_model: str) -> dict:
+    model_id = str(live2d_model or "").strip()
+    if not model_id:
+        raise ValueError("Live2D model is required.")
+    if _detect_model_type(model_id) != "live2d":
+        raise ValueError(f"Live2D model not found: {model_id}")
+
+    records = _load_config_character_records()
+    for record in records:
+        record_id = _slugify(str(record.get("id") or record.get("name") or "character"))
+        if record_id == character_id:
+            record["live2d_model"] = model_id
+            _save_config_characters(records)
+            _char_cache.pop(character_id, None)
+            character = load_character(character_id)
+            if not character:
+                raise RuntimeError(f"Failed to reload character: {character_id}")
+            return character
+
+    if character_id == "lilly":
+        config = load_config()
+        config["lilly_live2d_model"] = model_id
+        save_config(config)
+        _char_cache.pop(character_id, None)
+        character = load_character(character_id)
+        if not character:
+            raise RuntimeError("Failed to reload Lilly.")
+        return character
+
+    raise ValueError("Only config-backed characters and Lilly can be updated from the app.")
+
+
 def activate_character(character_id: str) -> None:
     if not load_character(character_id):
         raise ValueError(f"Character not found: {character_id}")
@@ -476,6 +509,7 @@ def build_system_prompt(character: dict, expressions: list[str] | None = None) -
         f"- Use ONLY the exact names listed above.\n\n"
         f"Example response:\n"
         f"<<happy>> Hey, that's awesome! <<surprised>> Wait, you did that all by yourself? <<happy>> I'm so proud of you!\n\n"
+        f"{build_face_token_prompt_block()}\n\n"
         f"{body}"
     )
 

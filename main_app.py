@@ -15,6 +15,9 @@ from backend.api.expressions import router as expressions_router
 from backend.api.config import router as config_router
 from backend.api.memory import router as memory_router
 from backend.api.avatar import router as avatar_router
+from backend.api.conversations import router as conversations_router
+from backend.api.image_jobs import router as image_jobs_router
+from backend.api.voice import router as voice_router
 
 app = FastAPI(title="Lilly Desktop Companion")
 
@@ -34,6 +37,9 @@ app.include_router(expressions_router)
 app.include_router(config_router)
 app.include_router(memory_router)
 app.include_router(avatar_router)
+app.include_router(conversations_router)
+app.include_router(image_jobs_router)
+app.include_router(voice_router)
 
 
 @app.get("/api/health")
@@ -57,7 +63,24 @@ generated_avatar_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/generated/avatar", StaticFiles(directory=str(generated_avatar_dir)), name="generated-avatar")
 
 if frontend_dist.exists():
-    app.mount("/assets", StaticFiles(directory=str(frontend_dist / "assets")), name="assets")
+    def _frontend_file_response(path: Path, *, html: bool = False) -> FileResponse:
+        headers = {
+            # The app is usually run locally while rebuilding Vite assets. Revalidate
+            # every shell/asset request so stale hashed chunks do not 404 after a rebuild.
+            "Cache-Control": "no-cache, max-age=0, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        }
+        if html:
+            headers["Cache-Control"] = "no-store, max-age=0"
+        return FileResponse(path, headers=headers)
+
+    @app.get("/assets/{asset_path:path}")
+    async def serve_frontend_asset(asset_path: str):
+        file_path = frontend_dist / "assets" / asset_path
+        if not file_path.exists() or not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Asset not found")
+        return _frontend_file_response(file_path)
 
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
@@ -65,8 +88,8 @@ if frontend_dist.exists():
             raise HTTPException(status_code=404, detail="API route not found")
         file_path = frontend_dist / full_path
         if file_path.exists() and file_path.is_file():
-            return FileResponse(file_path)
-        return FileResponse(frontend_dist / "index.html")
+            return _frontend_file_response(file_path, html=file_path.name == "index.html")
+        return _frontend_file_response(frontend_dist / "index.html", html=True)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from backend.services.expressions import (
     GLOBAL_EXPRESSIONS,
     get_expression_mapping,
+    get_expression_palette,
     save_expression_mapping,
     get_model_raw_expressions,
 )
@@ -20,6 +21,12 @@ class SaveMappingRequest(BaseModel):
 def get_global_expressions():
     """Get the list of standard global expressions."""
     return GLOBAL_EXPRESSIONS
+
+
+@router.get("/api/expressions/palette")
+def get_palette():
+    """Get the canonical portrait expression palette."""
+    return get_expression_palette()
 
 
 @router.get("/api/expressions/model/{model_id}")
