@@ -256,6 +256,57 @@ class LillySettingsTests(unittest.TestCase):
                 response = client.post("/api/voice/realtime/xai/session")
                 self.assertEqual(response.status_code, 400)
 
+    def test_realtime_voice_status_inherits_saved_xai_tts_key(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "tts": {"provider": "xai_tts", "voice": "eve", "api_key": "xai-tts-secret"},
+                        "voice_realtime": {"provider": "xai", "api_key": ""},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
+                "os.environ",
+                {"XAI_API_KEY": "", "LILLY_XAI_API_KEY": ""},
+                clear=False,
+            ):
+                client = TestClient(main_app.app)
+                status = client.get("/api/voice/realtime/status").json()
+                masked = config_service.mask_config(config_service.load_config())
+
+        self.assertTrue(status["configured"])
+        self.assertTrue(status["has_api_key"])
+        self.assertEqual(masked["voice_realtime"]["api_key"], "xai-...cret")
+
+    def test_realtime_voice_status_normalizes_non_voice_chat_model(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "voice_realtime": {
+                            "provider": "xai",
+                            "api_key": "xai-secret",
+                            "model": "x-ai/grok-4.3",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
+                "os.environ",
+                {"XAI_API_KEY": "", "LILLY_XAI_API_KEY": ""},
+                clear=False,
+            ):
+                client = TestClient(main_app.app)
+                status = client.get("/api/voice/realtime/status").json()
+
+        self.assertEqual(status["model"], "grok-voice-think-fast-1.0")
+        self.assertIn("requires an xAI voice model", status["model_warning"])
+
     def test_realtime_voice_session_uses_xai_ephemeral_token(self):
         class FakeResponse:
             def raise_for_status(self):

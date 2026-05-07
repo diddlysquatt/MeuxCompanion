@@ -47,8 +47,10 @@ This is the working implementation list distilled from the UI teardown. Keep it 
 - [ ] Shadow or supersede branch-specific memories when a branch is abandoned.
 - [ ] Split Look Studio into Library, Generate, Edit, Expressions, Packs, LoRAs, and Repair tabs.
 - [ ] Add Look Studio generation queue cards with queued/cold-start/running/failed/complete states.
-- [ ] Add LoRA Manager with category, compatibility, trigger words, weight, source URL, hash, and installed status.
-- [ ] Add custom LoRA import by URL and local `.safetensors` file.
+- [x] Add LoRA Manager with category, compatibility, trigger words, weight, source URL, hash, and installed status.
+- [x] Add LoRA Manager categories, compatibility labels, source URL, and weight controls.
+- [x] Add custom LoRA import by URL.
+- [x] Add local `.safetensors` file import for LoRAs.
 - [x] Add model profile picker for RunPod workflows.
 - [x] Add pack coverage grid for required face and talking variants.
 - [x] Add before/after comparison for edited looks.
@@ -64,6 +66,7 @@ This is the working implementation list distilled from the UI teardown. Keep it 
 - [x] Build a frontend `useRealtimeVoiceSession` hook.
 - [x] Build xAI realtime WebSocket client with ephemeral-token auth.
 - [x] Add live subtitles/transcript from realtime voice events.
+- [x] Persist live voice transcript turns back into chat history, daily notes, local memory, and MemPalace.
 - [ ] Add barge-in/interruption behavior for realtime voice.
 - [ ] Feed realtime output audio into the existing Live2D mouth-sync path.
 - [ ] Add OpenAI realtime adapter after xAI adapter is stable.
@@ -72,9 +75,11 @@ This is the working implementation list distilled from the UI teardown. Keep it 
 - [ ] Add rig cards with preview, status, expressions, motions, physics, mouth parameter, and assignment.
 - [ ] Add Live2D expression/motion mapping UI.
 - [ ] Add rig import and health diagnostics.
-- [ ] Add RunPod result downloader and local metadata persistence.
+- [x] Add RunPod result downloader and local metadata persistence.
+- [x] Add RunPod model/LoRA compatibility dry-run validation.
 - [ ] Add RunPod model/LoRA compatibility test jobs.
-- [ ] Add workflow versioning for ComfyUI templates.
+- [x] Add prompt/control/LoRA substitution for ComfyUI workflow templates.
+- [x] Add workflow versioning for ComfyUI templates.
 - [ ] Add automated expression-pack generation and missing-pack repair.
 - [ ] Add identity consistency scoring for generated looks.
 - [ ] Add optional local GPU provider after RunPod is stable.
@@ -85,6 +90,8 @@ This is the working implementation list distilled from the UI teardown. Keep it 
 - [x] Backend settings tests
 - [x] RunPod config/status tests
 - [x] xAI realtime-token tests with requests mocked
+- [x] Live voice transcript persistence tests
+- [x] ComfyUI workflow payload substitution tests
 - [x] Browser smoke test at desktop width
 - [ ] Live2D rig switch smoke test
 - [ ] Text-only lip-sync smoke test

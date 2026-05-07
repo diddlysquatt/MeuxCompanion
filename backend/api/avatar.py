@@ -9,6 +9,7 @@ from backend.services.avatar_assets import (
     generate_expression_pack,
     generate_expression_variant,
     get_lora_library,
+    import_local_lora_file,
     list_avatar_assets,
     list_portrait_expression_presets,
     list_avatar_outfits,
@@ -34,6 +35,11 @@ class LoraPresetRequest(BaseModel):
     defaultScale: float = 1.0
     source: str = "user"
     blurb: str = ""
+    category: str | None = None
+    modelFamily: str | None = None
+    triggerWords: list[str] | None = None
+    hash: str | None = None
+    installed: bool | None = None
 
 
 class SelectedLoraRequest(BaseModel):
@@ -41,11 +47,25 @@ class SelectedLoraRequest(BaseModel):
     label: str
     path: str = Field(min_length=1)
     scale: float = 1.0
+    category: str | None = None
+    modelFamily: str | None = None
+    triggerWords: list[str] | None = None
+    hash: str | None = None
+    installed: bool | None = None
 
 
 class SaveLoraLibraryRequest(BaseModel):
     library: list[LoraPresetRequest] | None = None
     selection: list[SelectedLoraRequest] | None = None
+
+
+class ImportLocalLoraRequest(BaseModel):
+    source_path: str = Field(min_length=1)
+    label: str | None = None
+    scale: float = 0.85
+    category: str = "custom"
+    modelFamily: str = "unknown"
+    add_to_stack: bool = True
 
 
 class GenerateAvatarRequest(BaseModel):
@@ -154,6 +174,23 @@ def save_avatar_loras(body: SaveLoraLibraryRequest):
     library = [item.dict() for item in body.library] if body.library is not None else None
     selection = [item.dict() for item in body.selection] if body.selection is not None else None
     return save_lora_library(library=library, selection=selection)
+
+
+@router.post("/api/avatar/loras/import-local")
+def import_avatar_lora_local(body: ImportLocalLoraRequest):
+    try:
+        return import_local_lora_file(
+            source_path=body.source_path,
+            label=body.label,
+            scale=body.scale,
+            category=body.category,
+            model_family=body.modelFamily,
+            add_to_stack=body.add_to_stack,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/avatar/look-pack/missing")

@@ -277,11 +277,34 @@ export interface LillySettings {
         engine: string;
         model_family: string;
         workflow_file: string;
+        workflow_version?: string;
+        workflow_sha256?: string;
+        purpose?: string;
+        recommended_for?: string[];
+        quality_tier?: string;
+        generation_defaults?: {
+          width?: number;
+          height?: number;
+          steps?: number;
+          cfg?: number;
+        };
+        preferred_lora_categories?: string[];
         supports_loras: boolean;
         supports_image_reference: boolean;
       }
     >;
-    lora_registry: unknown[];
+    lora_registry: Array<{
+      id: string;
+      label: string;
+      category?: string;
+      modelFamily?: string;
+      path?: string;
+      defaultScale?: number;
+      source?: string;
+      installed?: boolean;
+      safety?: string;
+      blurb?: string;
+    }>;
   };
   avatar: {
     provider?: string;

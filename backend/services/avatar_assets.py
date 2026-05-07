@@ -1,5 +1,7 @@
 import json
 import os
+import hashlib
+import re
 import shutil
 import threading
 import time
@@ -11,7 +13,7 @@ from urllib.parse import urlparse
 import requests
 from PIL import Image, ImageStat
 
-from backend.services.config import load_config, save_config
+from backend.services.config import ROOT_DIR, load_config, save_config
 
 VALID_SLOTS = {"top", "bottom", "shoes", "extras", "fullbody"}
 KNOWN_CATEGORY_TAGS = {"canonical", "casual", "office", "teasing", "soft", "bedroom", "lingerie", "beach"}
@@ -738,7 +740,10 @@ def _normalize_lora_preset(item: dict) -> dict | None:
         default_scale = float(item.get("defaultScale", item.get("default_scale", item.get("scale", 1.0))))
     except (TypeError, ValueError):
         default_scale = 1.0
-    return {
+    trigger_words = item.get("triggerWords", item.get("trigger_words", []))
+    if not isinstance(trigger_words, list):
+        trigger_words = []
+    normalized = {
         "id": preset_id,
         "label": label,
         "path": path,
@@ -746,6 +751,21 @@ def _normalize_lora_preset(item: dict) -> dict | None:
         "source": str(item.get("source") or "user").strip() or "user",
         "blurb": str(item.get("blurb") or "").strip(),
     }
+    category = str(item.get("category") or "").strip()
+    model_family = str(item.get("modelFamily", item.get("model_family", "")) or "").strip()
+    file_hash = str(item.get("hash") or "").strip()
+    installed = item.get("installed")
+    if category:
+        normalized["category"] = category
+    if model_family:
+        normalized["modelFamily"] = model_family
+    if trigger_words:
+        normalized["triggerWords"] = [str(word).strip() for word in trigger_words if str(word).strip()]
+    if file_hash:
+        normalized["hash"] = file_hash
+    if installed is not None:
+        normalized["installed"] = bool(installed)
+    return normalized
 
 
 def _normalize_lora_selection_item(item: dict) -> dict | None:
@@ -758,12 +778,30 @@ def _normalize_lora_selection_item(item: dict) -> dict | None:
         scale = float(item.get("scale", 1.0))
     except (TypeError, ValueError):
         scale = 1.0
-    return {
+    trigger_words = item.get("triggerWords", item.get("trigger_words", []))
+    if not isinstance(trigger_words, list):
+        trigger_words = []
+    normalized = {
         "id": str(item.get("id") or path).strip(),
         "label": str(item.get("label") or Path(urlparse(path).path).name or "Custom LoRA").strip(),
         "path": path,
         "scale": scale,
     }
+    category = str(item.get("category") or "").strip()
+    model_family = str(item.get("modelFamily", item.get("model_family", "")) or "").strip()
+    file_hash = str(item.get("hash") or "").strip()
+    installed = item.get("installed")
+    if category:
+        normalized["category"] = category
+    if model_family:
+        normalized["modelFamily"] = model_family
+    if trigger_words:
+        normalized["triggerWords"] = [str(word).strip() for word in trigger_words if str(word).strip()]
+    if file_hash:
+        normalized["hash"] = file_hash
+    if installed is not None:
+        normalized["installed"] = bool(installed)
+    return normalized
 
 
 def get_lora_library() -> dict:
@@ -798,6 +836,67 @@ def save_lora_library(library: list[dict] | None = None, selection: list[dict] |
         ]
     save_config(config)
     return get_lora_library()
+
+
+def import_local_lora_file(
+    *,
+    source_path: str,
+    label: str | None = None,
+    scale: float = 0.85,
+    category: str = "custom",
+    model_family: str = "unknown",
+    add_to_stack: bool = True,
+) -> dict:
+    source = Path(source_path).expanduser()
+    if not source.exists() or not source.is_file():
+        raise FileNotFoundError(f"LoRA file not found: {source_path}")
+    if source.suffix.lower() != ".safetensors":
+        raise ValueError("Local LoRA import only accepts .safetensors files.")
+
+    lora_dir = ROOT_DIR / "data" / "loras"
+    lora_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    target_name = f"{digest[:12]}_{re.sub(r'[^a-zA-Z0-9_.-]+', '_', source.name)}"
+    target = lora_dir / target_name
+    if not target.exists():
+        shutil.copy2(source, target)
+
+    display_label = (label or source.stem).strip() or source.stem
+    try:
+        normalized_scale = float(scale)
+    except (TypeError, ValueError):
+        normalized_scale = 0.85
+    preset = {
+        "id": f"local_{digest[:16]}",
+        "label": display_label,
+        "path": str(target),
+        "defaultScale": normalized_scale,
+        "source": "local file",
+        "blurb": f"Imported from {source.name}.",
+        "category": category or "custom",
+        "modelFamily": model_family or "unknown",
+        "hash": digest,
+        "installed": True,
+    }
+    selection_item = {
+        "id": preset["id"],
+        "label": display_label,
+        "path": str(target),
+        "scale": normalized_scale,
+        "category": preset["category"],
+        "modelFamily": preset["modelFamily"],
+        "hash": digest,
+        "installed": True,
+    }
+
+    current = get_lora_library()
+    library = [item for item in current.get("library", []) if item.get("id") != preset["id"]]
+    library.append(preset)
+    selection = current.get("selection", [])
+    if add_to_stack and not any(item.get("id") == selection_item["id"] for item in selection):
+        selection.append(selection_item)
+    saved = save_lora_library(library=library, selection=selection)
+    return {"preset": preset, "selection_item": selection_item if add_to_stack else None, **saved}
 
 
 def _model_accepts_loras(model_id: str) -> bool:

@@ -77,6 +77,10 @@ export function SettingsModal({
   const [loraSelection, setLoraSelection] = useState<SelectedLora[]>(() => loadLoraSelection());
   const [customLoraPath, setCustomLoraPath] = useState("");
   const [customLoraScale, setCustomLoraScale] = useState(0.85);
+  const [localLoraPath, setLocalLoraPath] = useState("");
+  const [localLoraState, setLocalLoraState] = useState<"idle" | "importing" | "ok" | "err">("idle");
+  const [localLoraError, setLocalLoraError] = useState("");
+  const [loraCategoryFilter, setLoraCategoryFilter] = useState<string>("all");
 
   const savedFalKey = settings?.avatar?.fal_api_key ?? settings?.avatar?.api_key ?? null;
 
@@ -181,7 +185,15 @@ export function SettingsModal({
         if (prev.some((entry) => entry.id === preset.id)) return prev;
         const next: SelectedLora[] = [
           ...prev,
-          { id: preset.id, label: preset.label, path: preset.path, scale: preset.defaultScale },
+          {
+            id: preset.id,
+            label: preset.label,
+            path: preset.path,
+            scale: preset.defaultScale,
+            category: preset.category,
+            modelFamily: preset.modelFamily,
+            triggerWords: preset.triggerWords,
+          },
         ];
         persistLoras(loraLibrary, next);
         return next;
@@ -217,16 +229,57 @@ export function SettingsModal({
     if (!path) return;
     const id = `custom_${Date.now()}`;
     const label = path.split("/").pop() || "custom LoRA";
-    const next: SelectedLora[] = [...loraSelection, { id, label, path, scale: customLoraScale }];
+    const next: SelectedLora[] = [
+      ...loraSelection,
+      { id, label, path, scale: customLoraScale, category: "custom", modelFamily: "unknown" },
+    ];
     setLoraSelection(next);
     const nextLibrary: NsfwLoraPreset[] = [
       ...loraLibrary,
-      { id, label, path, defaultScale: customLoraScale, source: "user", blurb: "Custom LoRA URL." },
+      { id, label, path, defaultScale: customLoraScale, source: "user", blurb: "Custom LoRA URL.", category: "custom", modelFamily: "unknown" },
     ];
     setLoraLibrary(nextLibrary);
     persistLoras(nextLibrary, next);
     setCustomLoraPath("");
   }, [customLoraPath, customLoraScale, loraLibrary, loraSelection, persistLoras]);
+
+  const importLocalLora = useCallback(async () => {
+    const sourcePath = localLoraPath.trim();
+    if (!sourcePath || localLoraState === "importing") return;
+    setLocalLoraState("importing");
+    setLocalLoraError("");
+    try {
+      const response = await fetch("/api/avatar/loras/import-local", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_path: sourcePath,
+          scale: customLoraScale,
+          category: "custom",
+          modelFamily: "unknown",
+          add_to_stack: true,
+        }),
+      });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { detail?: string };
+        throw new Error(data.detail || `Import failed (${response.status})`);
+      }
+      const data = (await response.json()) as { library?: NsfwLoraPreset[]; selection?: SelectedLora[] };
+      if (Array.isArray(data.library)) {
+        setLoraLibrary(data.library);
+        saveLoraLibrary(data.library);
+      }
+      if (Array.isArray(data.selection)) {
+        setLoraSelection(data.selection);
+        saveLoraSelection(data.selection);
+      }
+      setLocalLoraPath("");
+      setLocalLoraState("ok");
+    } catch (error) {
+      setLocalLoraError(error instanceof Error ? error.message : "Local LoRA import failed.");
+      setLocalLoraState("err");
+    }
+  }, [customLoraScale, localLoraPath, localLoraState]);
 
   const saveProviderConfig = useCallback(async () => {
     const patch: Partial<LillySettings["avatar"]> = {
@@ -245,6 +298,17 @@ export function SettingsModal({
   }, [draftFalKey, draftNsfwBase, draftNsfwEdit, draftSfwBase, draftSfwEdit, onSaveAvatarSettings]);
 
   const sortedHealthAssets = useMemo(() => avatarHealthAssets.slice(0, 12), [avatarHealthAssets]);
+  const loraCategories = useMemo(() => {
+    const categories = new Set(loraLibrary.map((preset) => preset.category || "custom"));
+    return ["all", ...Array.from(categories).sort()];
+  }, [loraLibrary]);
+  const filteredLoraLibrary = useMemo(
+    () =>
+      loraCategoryFilter === "all"
+        ? loraLibrary
+        : loraLibrary.filter((preset) => (preset.category || "custom") === loraCategoryFilter),
+    [loraCategoryFilter, loraLibrary]
+  );
 
   if (!open) return null;
 
@@ -383,12 +447,25 @@ export function SettingsModal({
                 The current base ({activeBasePreset.label}) doesn't accept LoRA URLs. Switch to Flux 1 Dev + LoRA or Flux 2 Dev + LoRA above to use this stack.
               </div>
             )}
-            <div className="space-y-2">
+            <div className="rounded-2xl border border-white/10 bg-black/15 p-3">
+              <div className="mb-2 flex items-center justify-between text-[10px] uppercase tracking-[0.2em] text-white/45">
+                <span>Active Stack</span>
+                <span>{loraSelection.length} selected</span>
+              </div>
+              <div className="space-y-2">
               {loraSelection.map((entry) => (
-                <div key={entry.id} className="rounded-2xl border border-white/10 bg-white/[0.02] p-2.5">
+                <div key={entry.id} className="rounded-xl border border-rose-300/25 bg-rose-500/10 p-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-semibold text-white/85">{entry.label}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="truncate text-sm font-semibold text-white/85">{entry.label}</div>
+                        <span className="rounded-full border border-white/10 bg-white/5 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.16em] text-white/45">
+                          {entry.category || "style"}
+                        </span>
+                        <span className="rounded-full border border-white/10 bg-white/5 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.16em] text-white/45">
+                          {entry.modelFamily || "flux"}
+                        </span>
+                      </div>
                       <div className="mt-0.5 truncate text-[10px] text-white/45" title={entry.path}>
                         {entry.path}
                       </div>
@@ -421,12 +498,31 @@ export function SettingsModal({
                   No LoRAs stacked. Pick from the seed list below or paste a custom URL.
                 </div>
               )}
+              </div>
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Seed library</div>
-              <div className="grid grid-cols-1 gap-1.5">
-                {loraLibrary.map((preset) => {
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Seed library</div>
+                <div className="flex flex-wrap justify-end gap-1">
+                  {loraCategories.map((category) => (
+                    <button
+                      key={category}
+                      type="button"
+                      onClick={() => setLoraCategoryFilter(category)}
+                      className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] ${
+                        loraCategoryFilter === category
+                          ? "border-cyan-300/45 bg-cyan-500/15 text-cyan-100"
+                          : "border-white/10 bg-white/[0.02] text-white/45 hover:text-white"
+                      }`}
+                    >
+                      {category}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {filteredLoraLibrary.map((preset) => {
                   const stacked = loraSelection.some((entry) => entry.id === preset.id);
                   const ready = Boolean(preset.path);
                   return (
@@ -435,7 +531,7 @@ export function SettingsModal({
                       type="button"
                       onClick={() => ready && addLoraFromPreset(preset)}
                       disabled={stacked || !ready}
-                      className={`rounded-2xl border px-3 py-2 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                      className={`min-h-[96px] rounded-2xl border px-3 py-2 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                         stacked
                           ? "border-emerald-300/35 bg-emerald-400/10 text-emerald-50"
                           : ready
@@ -444,13 +540,22 @@ export function SettingsModal({
                       }`}
                       title={ready ? preset.blurb : "Paste a custom LoRA URL below to use this slot."}
                     >
-                      <div className="flex items-center justify-between text-[11px] font-semibold">
-                        <span>{preset.label}</span>
+                      <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
+                        <span className="leading-snug">{preset.label}</span>
                         <span className="text-[9px] uppercase tracking-[0.18em] opacity-65">
                           {stacked ? "stacked" : ready ? "add" : "blank"}
                         </span>
                       </div>
-                      <div className="mt-0.5 text-[10px] text-white/45">{preset.source}</div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        <span className="rounded-full bg-white/5 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.16em] text-white/45">
+                          {preset.category || "custom"}
+                        </span>
+                        <span className="rounded-full bg-white/5 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.16em] text-white/45">
+                          {preset.modelFamily || "flux"}
+                        </span>
+                      </div>
+                      <div className="mt-1 line-clamp-2 text-[10px] leading-relaxed text-white/45">{preset.blurb}</div>
+                      <div className="mt-1 truncate text-[9px] text-white/35">{preset.source}</div>
                     </button>
                   );
                 })}
@@ -485,6 +590,47 @@ export function SettingsModal({
                 className="lilly-btn lilly-btn-ghost w-full !text-[11px]"
               >
                 Add to stack
+              </button>
+            </div>
+
+            <div className="space-y-1.5 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Local .safetensors</div>
+                <span
+                  className={`text-[9px] uppercase tracking-[0.18em] ${
+                    localLoraState === "ok"
+                      ? "text-emerald-200"
+                      : localLoraState === "err"
+                        ? "text-rose-200"
+                        : "text-white/35"
+                  }`}
+                >
+                  {localLoraState === "importing" ? "importing" : localLoraState === "ok" ? "imported" : localLoraState === "err" ? "failed" : "windows path"}
+                </span>
+              </div>
+              <input
+                value={localLoraPath}
+                onChange={(event) => {
+                  setLocalLoraPath(event.target.value);
+                  setLocalLoraState("idle");
+                  setLocalLoraError("");
+                }}
+                className="lilly-input"
+                placeholder="C:\\Models\\loras\\my-lora.safetensors"
+                spellCheck={false}
+              />
+              {localLoraError && (
+                <div className="rounded-xl border border-rose-300/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100">
+                  {localLoraError}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => void importLocalLora()}
+                disabled={!localLoraPath.trim() || localLoraState === "importing"}
+                className="lilly-btn lilly-btn-ghost w-full !text-[11px]"
+              >
+                Import local file
               </button>
             </div>
           </section>

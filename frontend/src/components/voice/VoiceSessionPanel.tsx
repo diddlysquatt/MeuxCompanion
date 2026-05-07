@@ -2,9 +2,19 @@ import { useRealtimeVoiceSession } from "../../hooks/useRealtimeVoiceSession";
 
 interface VoiceSessionPanelProps {
   disabled?: boolean;
+  characterId?: string;
+  deviceId?: string;
+  vadSensitivity?: number;
+  showTranscript?: boolean;
 }
 
-export function VoiceSessionPanel({ disabled = false }: VoiceSessionPanelProps) {
+export function VoiceSessionPanel({
+  disabled = false,
+  characterId,
+  deviceId,
+  vadSensitivity,
+  showTranscript = true,
+}: VoiceSessionPanelProps) {
   const session = useRealtimeVoiceSession();
   const active = session.connected || session.state === "requesting_token" || session.state === "connecting";
 
@@ -24,7 +34,7 @@ export function VoiceSessionPanel({ disabled = false }: VoiceSessionPanelProps) 
           disabled={disabled || session.state === "requesting_token" || session.state === "connecting"}
           onClick={() => {
             if (active) session.stop();
-            else void session.start();
+            else void session.start({ characterId, deviceId, vadSensitivity });
           }}
           className="rounded-full border border-cyan-200/35 bg-cyan-300/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-50 transition hover:bg-cyan-300/20 disabled:cursor-not-allowed disabled:opacity-45"
         >
@@ -37,12 +47,39 @@ export function VoiceSessionPanel({ disabled = false }: VoiceSessionPanelProps) 
           Add and save an xAI key before starting a live voice session.
         </div>
       )}
+      {session.token?.character_name && (
+        <div className="mt-2 rounded-lg border border-cyan-300/15 bg-cyan-300/5 px-3 py-2 text-[10px] uppercase tracking-[0.18em] text-cyan-100/75">
+          Context: {session.token.character_name}
+          {session.saveState !== "idle" && (
+            <span className="ml-2 text-cyan-100/45">· transcript {session.saveState}</span>
+          )}
+        </div>
+      )}
       {session.error && (
         <div className="mt-2 rounded-lg border border-rose-300/25 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100/85">
           {session.error}
         </div>
       )}
-      {session.transcript.length > 0 && (
+      {(active || session.micLevel > 0 || session.outputAudioActive) && (
+        <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px] uppercase tracking-[0.18em] text-white/50">
+          <div className="rounded-lg border border-white/10 bg-white/[0.02] px-2.5 py-2">
+            <div>Mic</div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-cyan-300 transition-[width]"
+                style={{ width: `${Math.round(session.micLevel * 100)}%` }}
+              />
+            </div>
+          </div>
+          <div className="rounded-lg border border-white/10 bg-white/[0.02] px-2.5 py-2">
+            <div>Output</div>
+            <div className="mt-1 font-semibold text-white/75">
+              {session.outputAudioActive ? "playing" : "waiting"}
+            </div>
+          </div>
+        </div>
+      )}
+      {showTranscript && session.transcript.length > 0 && (
         <div className="mt-2 max-h-32 space-y-1 overflow-y-auto rounded-lg border border-white/10 bg-white/[0.02] p-2 scrollbar-thin scrollbar-rose">
           {session.transcript.slice(-8).map((event, index) => (
             <div key={`${event.role}-${index}`} className="text-[11px] leading-relaxed text-white/70">

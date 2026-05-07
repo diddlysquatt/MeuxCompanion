@@ -1,11 +1,21 @@
 from __future__ import annotations
 
+import base64
+import json
+import re
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import requests
 
-from backend.services.comfy_workflows import build_runpod_comfy_payload, list_workflow_profiles
-from backend.services.config import load_config
+from backend.services.comfy_workflows import (
+    build_runpod_comfy_payload,
+    list_workflow_profile_summaries,
+    validate_runpod_comfy_request,
+)
+from backend.services.config import ROOT_DIR, load_config
+from backend.services.lora_registry import list_lora_registry
 
 
 RUNPOD_TIMEOUT_SECONDS = 30
@@ -23,7 +33,9 @@ def resolve_runpod_settings() -> dict[str, Any]:
         "endpoint_id": endpoint_id,
         "base_url": base_url,
         "default_workflow": config.get("default_workflow") or "lilly_flux_lora_portrait",
-        "workflows": list_workflow_profiles(),
+        "result_dir": config.get("result_dir") or "data/runpod_results",
+        "workflows": list_workflow_profile_summaries(),
+        "lora_registry": list_lora_registry(),
         "_api_key": api_key,
     }
 
@@ -37,8 +49,29 @@ def runpod_status() -> dict[str, Any]:
         "endpoint_id": settings["endpoint_id"],
         "base_url": settings["base_url"],
         "default_workflow": settings["default_workflow"],
+        "result_dir": settings["result_dir"],
         "workflows": settings["workflows"],
+        "lora_registry": settings["lora_registry"],
     }
+
+
+def validate_comfy_job(
+    *,
+    workflow_id: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    steps: int | None = None,
+    cfg: float | None = None,
+    loras: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return validate_runpod_comfy_request(
+        workflow_id=workflow_id,
+        width=width,
+        height=height,
+        steps=steps,
+        cfg=cfg,
+        loras=loras,
+    )
 
 
 def _headers(api_key: str) -> dict[str, str]:
@@ -50,6 +83,149 @@ def _headers(api_key: str) -> dict[str, str]:
 
 def _endpoint_url(settings: dict[str, Any], suffix: str) -> str:
     return f"{settings['base_url']}/{settings['endpoint_id']}/{suffix.lstrip('/')}"
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _safe_filename(value: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(value or "").strip())
+    return cleaned.strip("._") or "runpod_job"
+
+
+def _result_root(settings: dict[str, Any] | None = None) -> Path:
+    runpod = load_config().get("runpod", {}) if settings is None else settings
+    result_dir = str(runpod.get("result_dir") or "data/runpod_results")
+    root = Path(result_dir)
+    if not root.is_absolute():
+        root = ROOT_DIR / root
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "jobs").mkdir(exist_ok=True)
+    (root / "assets").mkdir(exist_ok=True)
+    return root
+
+
+def _record_path(job_id: str, settings: dict[str, Any] | None = None) -> Path:
+    return _result_root(settings) / "jobs" / f"{_safe_filename(job_id)}.json"
+
+
+def _read_job_record(job_id: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    path = _record_path(job_id, settings)
+    if not path.exists():
+        return {"id": job_id}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {"id": job_id, "record_error": "local job metadata could not be read"}
+
+
+def _write_job_record(record: dict[str, Any], settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    job_id = str(record.get("id") or record.get("job_id") or "").strip()
+    if not job_id:
+        return record
+    record["updated_at"] = _now_iso()
+    path = _record_path(job_id, settings)
+    path.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    return {**record, "record_path": str(path)}
+
+
+def _persist_submitted_job(response: dict[str, Any], payload: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:
+    job_id = str(response.get("id") or response.get("job_id") or "").strip()
+    if not job_id:
+        return response
+    input_payload = payload.get("input", {}) if isinstance(payload, dict) else {}
+    record = {
+        "id": job_id,
+        "status": response.get("status", "SUBMITTED"),
+        "created_at": _now_iso(),
+        "updated_at": _now_iso(),
+        "provider": "runpod",
+        "endpoint_id": settings.get("endpoint_id"),
+        "request": {
+            "prompt": input_payload.get("prompt"),
+            "negative_prompt": input_payload.get("negative_prompt"),
+            "workflow_id": input_payload.get("workflow_id"),
+            "seed": input_payload.get("seed"),
+            "width": input_payload.get("width"),
+            "height": input_payload.get("height"),
+            "steps": input_payload.get("steps"),
+            "cfg": input_payload.get("cfg"),
+            "lora_stack": input_payload.get("lora_stack", []),
+            "metadata": input_payload.get("metadata", {}),
+        },
+        "runpod_response": response,
+        "assets": [],
+    }
+    persisted = _write_job_record(record, settings)
+    return {**response, "local_record": {"path": persisted.get("record_path"), "assets": []}}
+
+
+def _looks_like_base64(value: str) -> bool:
+    if len(value) < 128:
+        return False
+    sample = value.split(",", 1)[-1].strip()
+    return bool(re.fullmatch(r"[A-Za-z0-9+/=\s]+", sample[:512]))
+
+
+def _extract_outputs(value: Any) -> tuple[list[str], list[str]]:
+    urls: list[str] = []
+    base64_items: list[str] = []
+    if isinstance(value, dict):
+        for key, nested in value.items():
+            key_lower = str(key).lower()
+            if isinstance(nested, str):
+                if nested.startswith(("http://", "https://")) and any(marker in key_lower for marker in ("url", "image", "file", "output")):
+                    urls.append(nested)
+                elif any(marker in key_lower for marker in ("base64", "image", "data")) and _looks_like_base64(nested):
+                    base64_items.append(nested)
+            else:
+                child_urls, child_base64 = _extract_outputs(nested)
+                urls.extend(child_urls)
+                base64_items.extend(child_base64)
+    elif isinstance(value, list):
+        for nested in value:
+            child_urls, child_base64 = _extract_outputs(nested)
+            urls.extend(child_urls)
+            base64_items.extend(child_base64)
+    return list(dict.fromkeys(urls)), list(dict.fromkeys(base64_items))
+
+
+def _extension_from_response(response: requests.Response, fallback: str = ".png") -> str:
+    content_type = str(response.headers.get("content-type") or "").lower()
+    if "jpeg" in content_type or "jpg" in content_type:
+        return ".jpg"
+    if "webp" in content_type:
+        return ".webp"
+    if "png" in content_type:
+        return ".png"
+    return fallback
+
+
+def _persist_completed_outputs(job_id: str, status_response: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, Any]]:
+    root = _result_root(settings)
+    assets: list[dict[str, Any]] = []
+    urls, base64_items = _extract_outputs(status_response.get("output", status_response))
+    for index, url in enumerate(urls):
+        try:
+            response = requests.get(url, timeout=RUNPOD_TIMEOUT_SECONDS)
+            response.raise_for_status()
+            ext = _extension_from_response(response)
+            target = root / "assets" / f"{_safe_filename(job_id)}_{index}{ext}"
+            target.write_bytes(response.content)
+            assets.append({"source": "url", "url": url, "path": str(target), "bytes": len(response.content)})
+        except Exception as exc:
+            assets.append({"source": "url", "url": url, "error": str(exc)})
+    for index, encoded in enumerate(base64_items, start=len(assets)):
+        try:
+            payload = encoded.split(",", 1)[-1].strip()
+            content = base64.b64decode(payload, validate=False)
+            target = root / "assets" / f"{_safe_filename(job_id)}_{index}.png"
+            target.write_bytes(content)
+            assets.append({"source": "base64", "path": str(target), "bytes": len(content)})
+        except Exception as exc:
+            assets.append({"source": "base64", "error": str(exc)})
+    return assets
 
 
 def submit_comfy_job(
@@ -85,7 +261,7 @@ def submit_comfy_job(
         timeout=RUNPOD_TIMEOUT_SECONDS,
     )
     response.raise_for_status()
-    return response.json()
+    return _persist_submitted_job(response.json(), payload, settings)
 
 
 def get_job_status(job_id: str) -> dict[str, Any]:
@@ -98,7 +274,18 @@ def get_job_status(job_id: str) -> dict[str, Any]:
         timeout=RUNPOD_TIMEOUT_SECONDS,
     )
     response.raise_for_status()
-    return response.json()
+    status_response = response.json()
+    record = _read_job_record(job_id, settings)
+    record["id"] = job_id
+    record["status"] = status_response.get("status", record.get("status"))
+    record["runpod_status_response"] = status_response
+    completed_states = {"COMPLETED", "SUCCEEDED", "SUCCESS"}
+    assets = record.get("assets") if isinstance(record.get("assets"), list) else []
+    if str(record.get("status") or "").upper() in completed_states and not assets:
+        assets = _persist_completed_outputs(job_id, status_response, settings)
+        record["assets"] = assets
+    persisted = _write_job_record(record, settings)
+    return {**status_response, "local_record": {"path": persisted.get("record_path"), "assets": assets}}
 
 
 def cancel_job(job_id: str) -> dict[str, Any]:

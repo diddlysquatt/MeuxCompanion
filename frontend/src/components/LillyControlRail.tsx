@@ -210,7 +210,21 @@ interface RunPodStatus {
   has_api_key: boolean;
   endpoint_id: string;
   default_workflow?: string;
-  workflows?: Record<string, { label?: string; description?: string; family?: string; model_family?: string; supports_loras?: boolean }>;
+  workflows?: Record<
+    string,
+    {
+      label?: string;
+      description?: string;
+      purpose?: string;
+      family?: string;
+      model_family?: string;
+      quality_tier?: string;
+      recommended_for?: string[];
+      generation_defaults?: { width?: number; height?: number; steps?: number; cfg?: number };
+      supports_loras?: boolean;
+    }
+  >;
+  lora_registry?: Array<{ id: string; label: string; category?: string; modelFamily?: string; installed?: boolean; path?: string }>;
 }
 
 interface RealtimeVoiceStatus {
@@ -304,6 +318,7 @@ export function LillyControlRail({
   const [selectedMicId, setSelectedMicId] = useState("");
   const [vadSensitivity, setVadSensitivity] = useState(0.55);
   const [liveTranscriptEnabled, setLiveTranscriptEnabled] = useState(true);
+  const [mempalaceSyncState, setMempalaceSyncState] = useState<"idle" | "syncing" | "ok" | "err">("idle");
 
   useEffect(() => {
     setDraftTtsProvider(ttsProvider);
@@ -615,6 +630,9 @@ export function LillyControlRail({
       label: workflow.label || id,
       family: workflow.model_family || workflow.family || "model",
       supportsLoras: Boolean(workflow.supports_loras),
+      qualityTier: workflow.quality_tier || "custom",
+      purpose: workflow.purpose || workflow.description || "",
+      defaults: workflow.generation_defaults,
     }));
   }, [runpodStatus?.workflows, settings?.runpod?.workflows]);
 
@@ -670,6 +688,21 @@ export function LillyControlRail({
       window.setTimeout(() => setRealtimeSaveState("idle"), 2200);
     }
   }, [onRefreshData, realtimeKeyDraft, realtimeModelDraft, realtimeVoiceDraft]);
+
+  const syncMempalaceArchive = useCallback(async () => {
+    setMempalaceSyncState("syncing");
+    try {
+      const response = await fetch(`/api/memory/${characterId}/mempalace/export`, { method: "POST" });
+      if (!response.ok) throw new Error(`MemPalace export failed: ${response.status}`);
+      setMempalaceSyncState("ok");
+      await onRefreshData();
+      window.setTimeout(() => setMempalaceSyncState("idle"), 1800);
+    } catch (error) {
+      console.warn("mempalace export failed", error);
+      setMempalaceSyncState("err");
+      window.setTimeout(() => setMempalaceSyncState("idle"), 2200);
+    }
+  }, [characterId, onRefreshData]);
 
   // ─── Header ───────────────────────────────────────────────────────────────
   const presenceText = `Tone ${toneMode.replace("-", " ")} · idle ${idleMode.replace("_", " ")} · replies ${
@@ -894,18 +927,107 @@ export function LillyControlRail({
                 </div>
               )}
               {replyMode === "live_voice" && (
-                <div className="rounded-xl border border-cyan-300/25 bg-cyan-500/10 px-3 py-2 text-[11px] leading-relaxed text-cyan-50/75">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-100">
-                    Live Voice · xAI
+                <div className="space-y-2.5 rounded-xl border border-cyan-300/25 bg-cyan-500/10 p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-100">
+                        Live Voice · xAI
+                      </div>
+                      <div className="mt-1 text-[11px] leading-relaxed text-cyan-50/65">
+                        Realtime voice uses the active character, memory, state, and recent chat context.
+                      </div>
+                    </div>
+                    <span className="rounded-full border border-cyan-200/25 bg-cyan-300/10 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.2em] text-cyan-100">
+                      {realtimeVoiceStatus?.configured ? "ready" : "key"}
+                    </span>
                   </div>
-                  <div className="mt-1">
-                    {settings?.voice_realtime?.api_key
-                      ? "Realtime token route is configured. Start-session controls come next."
-                      : "Add an xAI key to enable browser-safe realtime voice sessions."}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      value={realtimeModelDraft}
+                      onChange={(event) => setRealtimeModelDraft(event.target.value)}
+                      className="lilly-input !rounded-xl !py-2 !text-xs"
+                      placeholder="grok-voice-think-fast-1.0"
+                      title="xAI realtime voice model"
+                    />
+                    <input
+                      value={realtimeVoiceDraft}
+                      onChange={(event) => setRealtimeVoiceDraft(event.target.value)}
+                      className="lilly-input !rounded-xl !py-2 !text-xs"
+                      placeholder="eve"
+                      title="xAI realtime voice"
+                    />
                   </div>
-                  <div className="mt-1 text-cyan-100/70">
-                    {settings?.voice_realtime?.model ?? "grok-voice-think-fast-1.0"} · {settings?.voice_realtime?.voice ?? "eve"}
+                  <select
+                    value={selectedMicId}
+                    onChange={(event) => setSelectedMicId(event.target.value)}
+                    className="lilly-input !rounded-xl !py-2 !text-sm"
+                    title="Microphone device for Live Voice sessions"
+                  >
+                    {micDevices.length === 0 ? (
+                      <option value="" className="bg-[var(--ink-800)]">Default microphone</option>
+                    ) : (
+                      micDevices.map((device, index) => (
+                        <option key={device.deviceId || index} value={device.deviceId} className="bg-[var(--ink-800)]">
+                          {device.label || `Microphone ${index + 1}`}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <label className="block rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2">
+                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
+                      <span>VAD sensitivity</span>
+                      <span className="text-cyan-100">{Math.round(vadSensitivity * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.2"
+                      max="0.9"
+                      step="0.05"
+                      value={vadSensitivity}
+                      onChange={(event) => setVadSensitivity(Number(event.target.value))}
+                      className="mt-2 w-full accent-cyan-300"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] text-white/70">
+                    <span>Show live transcript in panel</span>
+                    <input
+                      type="checkbox"
+                      className="lilly-check"
+                      checked={liveTranscriptEnabled}
+                      onChange={(event) => setLiveTranscriptEnabled(event.target.checked)}
+                    />
+                  </label>
+                  <VoiceSessionPanel
+                    disabled={!realtimeVoiceStatus?.configured}
+                    characterId={characterId}
+                    deviceId={selectedMicId}
+                    vadSensitivity={vadSensitivity}
+                    showTranscript={liveTranscriptEnabled}
+                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      type={showRealtimeKey ? "text" : "password"}
+                      value={realtimeKeyDraft}
+                      onChange={(event) => setRealtimeKeyDraft(event.target.value)}
+                      className="lilly-input !rounded-xl !py-2 !text-sm"
+                      placeholder={realtimeVoiceStatus?.has_api_key ? "xAI key set — leave blank to keep" : "xAI API key"}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowRealtimeKey((value) => !value)}
+                      className="lilly-btn lilly-btn-ghost !px-2.5 !py-2 !text-[10px]"
+                    >
+                      {showRealtimeKey ? "Hide" : "Show"}
+                    </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => void saveRealtimeVoiceConfig()}
+                    disabled={realtimeSaveState === "saving"}
+                    className="lilly-btn w-full !border-cyan-400/40 !bg-cyan-500/15 !text-cyan-100"
+                  >
+                    {realtimeSaveState === "saving" ? "Saving..." : realtimeSaveState === "ok" ? "Saved" : realtimeSaveState === "err" ? "Failed" : "Save Live Voice"}
+                  </button>
                 </div>
               )}
               <div>
@@ -1304,6 +1426,20 @@ export function LillyControlRail({
                   </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => void syncMempalaceArchive()}
+                disabled={!memoryProfile?.mempalace?.local_export_enabled || mempalaceSyncState === "syncing"}
+                className="lilly-btn w-full !border-emerald-300/35 !bg-emerald-400/10 !py-2 !text-[10px] !text-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {mempalaceSyncState === "syncing"
+                  ? "Syncing Archive..."
+                  : mempalaceSyncState === "ok"
+                    ? "Archive Synced"
+                    : mempalaceSyncState === "err"
+                      ? "Sync Failed"
+                      : "Sync MemPalace Archive"}
+              </button>
             </section>
 
             <section className="lilly-card space-y-3">
@@ -1425,12 +1561,33 @@ export function LillyControlRail({
                     ) : (
                       runpodWorkflowOptions.map((workflow) => (
                         <option key={workflow.id} value={workflow.id} className="bg-[var(--ink-800)]">
-                          {workflow.label} · {workflow.family}{workflow.supportsLoras ? " · LoRA" : ""}
+                          {workflow.label} · {workflow.family}{workflow.supportsLoras ? " · LoRA" : ""} · {workflow.qualityTier}
                         </option>
                       ))
                     )}
                   </select>
                 </div>
+                {runpodWorkflowOptions.length > 0 && (
+                  <div className="grid gap-1.5">
+                    {runpodWorkflowOptions
+                      .filter((workflow) => workflow.id === runpodWorkflowDraft)
+                      .map((workflow) => (
+                        <div key={workflow.id} className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] leading-relaxed text-white/55">
+                          <div className="font-semibold text-white/75">{workflow.purpose || "ComfyUI profile"}</div>
+                          {workflow.defaults && (
+                            <div className="mt-1 text-white/45">
+                              Defaults: {workflow.defaults.width ?? "?"}x{workflow.defaults.height ?? "?"} · {workflow.defaults.steps ?? "?"} steps · CFG {workflow.defaults.cfg ?? "?"}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                )}
+                {runpodStatus?.lora_registry && runpodStatus.lora_registry.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] leading-relaxed text-white/55">
+                    LoRA registry: <span className="font-semibold text-white/75">{runpodStatus.lora_registry.length}</span> curated slots and adapters across Flux/SDXL.
+                  </div>
+                )}
                 <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] leading-relaxed text-white/55">
                   Saved workflow: <span className="font-semibold text-white/80">{settings?.runpod?.default_workflow ?? "lilly_flux_lora_portrait"}</span>
                 </div>
@@ -1441,103 +1598,6 @@ export function LillyControlRail({
                   className="lilly-btn w-full !border-rose-400/40 !bg-rose-500/15 !text-rose-100"
                 >
                   {runpodSaveState === "saving" ? "Saving..." : runpodSaveState === "ok" ? "Saved" : runpodSaveState === "err" ? "Failed" : "Save RunPod"}
-                </button>
-              </div>
-            </details>
-
-            <details className="lilly-card !p-0 [&_summary]:cursor-pointer">
-              <summary className="flex items-center justify-between px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/65 hover:text-white">
-                <span>Live Voice Agent</span>
-                <span className="text-[9px] text-white/45">
-                  {realtimeVoiceStatus?.configured ? "xAI ready" : "Needs xAI key"}
-                </span>
-              </summary>
-              <div className="space-y-2.5 px-4 pb-4">
-                <input
-                  value={realtimeModelDraft}
-                  onChange={(event) => setRealtimeModelDraft(event.target.value)}
-                  className="lilly-input !rounded-xl !py-2 !text-sm"
-                  placeholder="grok-voice-think-fast-1.0"
-                />
-                <input
-                  value={realtimeVoiceDraft}
-                  onChange={(event) => setRealtimeVoiceDraft(event.target.value)}
-                  className="lilly-input !rounded-xl !py-2 !text-sm"
-                  placeholder="eve"
-                />
-                <div className="rounded-xl border border-cyan-300/20 bg-cyan-500/10 p-3">
-                  <div className="section-label mb-2">Live Session Controls</div>
-                  <div className="space-y-2">
-                    <select
-                      value={selectedMicId}
-                      onChange={(event) => setSelectedMicId(event.target.value)}
-                      className="lilly-input !rounded-xl !py-2 !text-sm"
-                      title="Microphone device for future Live Voice sessions"
-                    >
-                      {micDevices.length === 0 ? (
-                        <option value="" className="bg-[var(--ink-800)]">Default microphone</option>
-                      ) : (
-                        micDevices.map((device, index) => (
-                          <option key={device.deviceId || index} value={device.deviceId} className="bg-[var(--ink-800)]">
-                            {device.label || `Microphone ${index + 1}`}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    <label className="block rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2">
-                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
-                        <span>VAD sensitivity</span>
-                        <span className="text-cyan-100">{Math.round(vadSensitivity * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0.2"
-                        max="0.9"
-                        step="0.05"
-                        value={vadSensitivity}
-                        onChange={(event) => setVadSensitivity(Number(event.target.value))}
-                        className="mt-2 w-full accent-cyan-300"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] text-white/70">
-                      <span>Save live transcript to chat</span>
-                      <input
-                        type="checkbox"
-                        className="lilly-check"
-                        checked={liveTranscriptEnabled}
-                        onChange={(event) => setLiveTranscriptEnabled(event.target.checked)}
-                      />
-                    </label>
-                    <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[10px] uppercase tracking-[0.2em] text-white/50">
-                      <span>Session timer</span>
-                      <span className="font-semibold text-white/80">00:00 · idle</span>
-                    </div>
-                  </div>
-                </div>
-                <VoiceSessionPanel disabled={!realtimeVoiceStatus?.configured} />
-                <div className="flex gap-1.5">
-                  <input
-                    type={showRealtimeKey ? "text" : "password"}
-                    value={realtimeKeyDraft}
-                    onChange={(event) => setRealtimeKeyDraft(event.target.value)}
-                    className="lilly-input !rounded-xl !py-2 !text-sm"
-                    placeholder={realtimeVoiceStatus?.has_api_key ? "xAI key set — leave blank to keep" : "xAI API key"}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowRealtimeKey((value) => !value)}
-                    className="lilly-btn lilly-btn-ghost !px-2.5 !py-2 !text-[10px]"
-                  >
-                    {showRealtimeKey ? "Hide" : "Show"}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void saveRealtimeVoiceConfig()}
-                  disabled={realtimeSaveState === "saving"}
-                  className="lilly-btn w-full !border-cyan-400/40 !bg-cyan-500/15 !text-cyan-100"
-                >
-                  {realtimeSaveState === "saving" ? "Saving..." : realtimeSaveState === "ok" ? "Saved" : realtimeSaveState === "err" ? "Failed" : "Save Live Voice"}
                 </button>
               </div>
             </details>

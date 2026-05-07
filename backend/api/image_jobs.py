@@ -5,7 +5,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from backend.services.runpod_image import cancel_job, get_job_status, list_endpoints, runpod_status, submit_comfy_job
+from backend.services.runpod_image import cancel_job, get_job_status, list_endpoints, runpod_status, submit_comfy_job, validate_comfy_job
 
 
 router = APIRouter()
@@ -23,9 +23,35 @@ class RunPodJobRequest(BaseModel):
     loras: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class RunPodValidationRequest(BaseModel):
+    workflow_id: Optional[str] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    steps: Optional[int] = None
+    cfg: Optional[float] = None
+    loras: list[dict[str, Any]] = Field(default_factory=list)
+
+
 @router.get("/api/image/runpod/status")
 def get_runpod_status():
     return runpod_status()
+
+
+@router.post("/api/image/runpod/validate")
+def validate_runpod_job(body: RunPodValidationRequest):
+    try:
+        return validate_comfy_job(
+            workflow_id=body.workflow_id,
+            width=body.width,
+            height=body.height,
+            steps=body.steps,
+            cfg=body.cfg,
+            loras=body.loras,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/api/image/runpod/endpoints")
