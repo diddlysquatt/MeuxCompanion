@@ -84,6 +84,42 @@ class AvatarAssetValidationTests(unittest.TestCase):
         self.assertNotIn("canonical", normalized["tags"])
         self.assertNotIn("default", normalized["tags"])
 
+    def test_list_assets_caches_legacy_image_validation(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            asset_root = Path(tmpdir) / "avatar_assets"
+            lilly_root = asset_root / "lilly"
+            lilly_root.mkdir(parents=True, exist_ok=True)
+
+            image_path = lilly_root / "legacy.jpg"
+            Image.new("RGB", (256, 256), color=(240, 180, 190)).save(image_path)
+            record = {
+                "id": "legacy_uncached",
+                "character_id": "lilly",
+                "kind": "base",
+                "provider": "fal",
+                "model": "fal-ai/flux/dev",
+                "prompt": "legacy portrait",
+                "tags": ["canonical", "portrait"],
+                "category": "canonical",
+                "slot": "fullbody",
+                "source_url": "https://example.com/legacy.jpg",
+                "local_path": str(image_path),
+            }
+            metadata_path = lilly_root / "legacy_uncached.json"
+            metadata_path.write_text(json.dumps(record), encoding="utf-8")
+
+            with patch.object(avatar_service, "_resolve_asset_base_dir", return_value=asset_root):
+                first = avatar_service.list_avatar_assets("lilly")
+                saved = json.loads(metadata_path.read_text(encoding="utf-8"))
+                with patch.object(avatar_service.Image, "open", side_effect=AssertionError("validation was not cached")):
+                    second = avatar_service.list_avatar_assets("lilly")
+
+        self.assertEqual(first[0]["id"], "legacy_uncached")
+        self.assertTrue(saved["image_usable"])
+        self.assertEqual(saved["image_status"], "ok")
+        self.assertIsInstance(saved["image_mean_luminance"], float)
+        self.assertEqual(second[0]["image_status"], "ok")
+
     def test_atomic_json_write_retries_transient_replace_lock(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             target = Path(tmpdir) / "record.json"

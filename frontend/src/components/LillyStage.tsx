@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import type { AudioLevels } from "../hooks/useAudioAnalyser";
 import type { AvatarAsset, CharacterState, ModelInfo } from "../types";
 import { AmbientParticles } from "./AmbientParticles";
@@ -49,7 +49,7 @@ const STAGE_STYLES: { id: StageStyle; label: string; hint: string }[] = [
 
 const STAGE_PRESETS = [
   { id: "default", label: "Default" },
-  { id: "close", label: "Close" },
+  { id: "close", label: "Closeup" },
   { id: "soft_portrait", label: "Soft" },
   { id: "playful", label: "Playful" },
 ];
@@ -177,7 +177,7 @@ function moodBlobColor(mood: string, slot: "primary" | "secondary" | "accent"): 
  * Supports Live2D, VRM 3D, and static portrait modes with a mood-aura
  * ring, floating stage controls, and an ambient background.
  */
-export function LillyStage({
+export const LillyStage = memo(function LillyStage({
   asset,
   assets,
   characterName,
@@ -380,6 +380,9 @@ export function LillyStage({
     },
     [stageZoom, onStageZoomChange]
   );
+  const handleOpenLookStudio = useCallback(() => {
+    onOpenLookStudio?.();
+  }, [onOpenLookStudio]);
 
   return (
     <section className="relative overflow-hidden rounded-[32px] border border-white/[0.07] bg-[linear-gradient(180deg,rgba(20,14,30,0.85),rgba(10,10,18,0.95))] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] animate-fade-in">
@@ -413,24 +416,25 @@ export function LillyStage({
             <span className="hidden truncate text-[11px] italic text-white/55 md:inline">{tagline}</span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/75">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  voicePresence
-                    ? "bg-emerald-400 shadow-[0_0_0_5px_rgba(52,211,153,0.18)]"
-                    : listening
-                      ? "bg-rose-400 animate-pulse"
-                      : userTyping
-                        ? "bg-cyan-300 animate-pulse"
-                        : stageIdle
-                          ? "bg-violet-300/70 animate-breathe"
-                          : "bg-white/30"
-                }`}
-              />
-              {stageIdle && !voicePresence && !listening && !userTyping ? "resting" : statusLabel}
-            </div>
-            <div className="flex rounded-full border border-white/10 bg-white/[0.03] p-0.5">
+          <div className="shrink-0 flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/75">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                voicePresence
+                  ? "bg-emerald-400 shadow-[0_0_0_5px_rgba(52,211,153,0.18)]"
+                  : listening
+                    ? "bg-rose-400 animate-pulse"
+                    : userTyping
+                      ? "bg-cyan-300 animate-pulse"
+                      : stageIdle
+                        ? "bg-violet-300/70 animate-breathe"
+                        : "bg-white/30"
+              }`}
+            />
+            {stageIdle && !voicePresence && !listening && !userTyping ? "resting" : statusLabel}
+          </div>
+
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2">
+            <div className="shrink-0 flex rounded-full border border-white/10 bg-white/[0.03] p-0.5">
               {STAGE_STYLES.map((style) => {
                 const enabled = style.id === "portrait" || (style.id === "live2d" && hasLive2D) || (style.id === "vrm" && hasVRM);
                 const active = effectiveStyle === style.id;
@@ -438,9 +442,13 @@ export function LillyStage({
                   <button
                     key={style.id}
                     type="button"
-                    onClick={() => enabled && onStageStyleChange(style.id)}
+                    onClick={() => {
+                      if (!enabled) return;
+                      setShowControls(false);
+                      onStageStyleChange(style.id);
+                    }}
                     disabled={!enabled}
-                    className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition-all ${
+                    className={`min-h-6 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                       active
                         ? "bg-gradient-to-br from-rose-500/90 to-amber-400/90 text-white shadow-[0_6px_18px_-6px_rgba(255,94,143,0.7)]"
                         : enabled
@@ -448,6 +456,7 @@ export function LillyStage({
                           : "cursor-not-allowed text-white/25"
                     }`}
                     title={enabled ? style.hint : `${style.label} unavailable · drop files into models/${style.id === "vrm" ? "vrm" : "live2d"}/`}
+                    aria-label={`Switch stage renderer to ${style.label}`}
                   >
                     {style.label === "VRM 3D" ? "VRM" : style.label}
                   </button>
@@ -455,13 +464,13 @@ export function LillyStage({
               })}
             </div>
             {effectiveStyle === "live2d" && live2dModels.length > 0 && (
-              <label className="flex max-w-[260px] items-center gap-1.5 rounded-full border border-rose-300/35 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-100">
+              <label className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-rose-300/35 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-100 sm:max-w-[260px]">
                 <span className="shrink-0 text-rose-100/70">Rig</span>
                 <select
                   value={selectedLive2DModelId}
                   disabled={rigSaving}
                   onChange={(event) => void handleLive2DRigChange(event.target.value)}
-                  className="min-w-0 flex-1 bg-transparent text-[10px] font-semibold uppercase tracking-[0.12em] text-white outline-none disabled:opacity-50 [&_option]:bg-[var(--ink-800)]"
+                  className="min-h-6 min-w-0 flex-1 truncate rounded-full bg-transparent py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white outline-none disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-rose-300/60 [&_option]:bg-[var(--ink-800)]"
                   title="Change Live2D rig"
                   aria-label="Change Live2D rig"
                 >
@@ -487,8 +496,9 @@ export function LillyStage({
           {onOpenLookStudio && (
             <button
               type="button"
-              onClick={onOpenLookStudio}
-              className="absolute right-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-rose-300/45 bg-[rgba(6,8,14,0.7)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-100 opacity-0 backdrop-blur transition focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 group-hover/stage:opacity-100 group-focus-within/stage:opacity-100"
+              onPointerDown={handleOpenLookStudio}
+              onClick={handleOpenLookStudio}
+              className="absolute right-3 top-3 z-20 hidden items-center gap-1.5 rounded-full border border-rose-300/45 bg-[rgba(6,8,14,0.7)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-100 opacity-0 backdrop-blur transition focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 md:inline-flex md:group-hover/stage:opacity-100 md:group-focus-within/stage:opacity-100"
               title="Open Look Studio"
               aria-label="Open Look Studio"
             >
@@ -582,13 +592,17 @@ export function LillyStage({
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => onStagePresetChange(preset.id)}
-                    className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                    onClick={() => {
+                      setShowControls(false);
+                      onStagePresetChange(preset.id);
+                    }}
+                    className={`min-h-6 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                       active
                         ? "bg-gradient-to-r from-rose-500/85 to-amber-400/85 text-white shadow-[0_4px_14px_-4px_rgba(255,94,143,0.6)]"
                         : "text-white/60 hover:text-white"
                     }`}
                     aria-pressed={active}
+                    aria-label={`Use ${preset.label} stage preset`}
                     title={`Stage preset: ${preset.label}`}
                   >
                     {preset.label}
@@ -600,7 +614,10 @@ export function LillyStage({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => onStageFramingChange(stageFraming === "full" ? "half" : "full")}
+                onClick={() => {
+                  setShowControls(false);
+                  onStageFramingChange(stageFraming === "full" ? "half" : "full");
+                }}
                 className="rounded-full border border-white/12 bg-[var(--ink-800)]/85 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/75 backdrop-blur transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
                 title={`Switch to ${stageFraming === "full" ? "half" : "full"} body framing`}
               >
@@ -609,7 +626,10 @@ export function LillyStage({
               <div className="flex items-center gap-1 rounded-full border border-white/12 bg-[var(--ink-800)]/85 px-1 py-0.5 text-[10px] backdrop-blur">
                 <button
                   type="button"
-                  onClick={() => adjustZoom(-0.05)}
+                  onClick={() => {
+                    setShowControls(false);
+                    adjustZoom(-0.05);
+                  }}
                   className="grid h-6 w-6 place-items-center rounded-full text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
                   title="Zoom out"
                   aria-label="Zoom out"
@@ -621,7 +641,10 @@ export function LillyStage({
                 </span>
                 <button
                   type="button"
-                  onClick={() => adjustZoom(0.05)}
+                  onClick={() => {
+                    setShowControls(false);
+                    adjustZoom(0.05);
+                  }}
                   className="grid h-6 w-6 place-items-center rounded-full text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
                   title="Zoom in"
                   aria-label="Zoom in"
@@ -633,6 +656,7 @@ export function LillyStage({
                 type="button"
                 onClick={() => setShowControls((v) => !v)}
                 aria-expanded={showControls}
+                aria-label={showControls ? "Close stage background menu" : "Open stage background menu"}
                 className={`rounded-full border border-white/12 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] backdrop-blur transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                   showControls
                     ? "border-rose-300/50 bg-rose-500/20 text-rose-100"
@@ -646,7 +670,7 @@ export function LillyStage({
           </div>
 
           {showControls && (
-            <div className="absolute right-3 bottom-14 space-y-1.5 rounded-[18px] border border-white/12 bg-[var(--ink-800)]/95 p-2.5 shadow-xl backdrop-blur animate-slide-up">
+            <div className="absolute bottom-20 right-3 z-30 space-y-1.5 rounded-[18px] border border-white/12 bg-[var(--ink-800)]/95 p-2.5 shadow-xl backdrop-blur animate-slide-up">
               <div className="text-[9px] font-semibold uppercase tracking-[0.26em] text-white/40">Background</div>
               <div className="grid grid-cols-2 gap-1">
                 {BG_OPTIONS.map((bg) => (
@@ -687,7 +711,7 @@ export function LillyStage({
       </div>
     </section>
   );
-}
+});
 
 function StageLoader({ label }: { label: string }) {
   return (

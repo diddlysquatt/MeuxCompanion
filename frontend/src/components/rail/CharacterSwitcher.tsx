@@ -59,6 +59,20 @@ function characterInitial(name: string): string {
   return (first ?? "?").toUpperCase();
 }
 
+function formatLive2DModelLabel(model: ModelInfo): string {
+  const tokens = model.id
+    .replace(/^eikanya_/i, "")
+    .replace(/^galgame_live2d_/i, "")
+    .replace(/^live2d_/i, "")
+    .split(/[_\s-]+/)
+    .filter((token) => token && !["adult", "galgame", "live2d"].includes(token.toLowerCase()));
+  const compact = tokens.filter((token, index) => token.toLowerCase() !== tokens[index - 1]?.toLowerCase());
+  const visible = compact.length > 5 ? compact.slice(-5) : compact;
+  return (visible.length ? visible : [model.model_file.replace(/\.model3\.json$/i, "")])
+    .join(" ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
 export function CharacterSwitcher({
   characters,
   characterId,
@@ -208,7 +222,7 @@ export function CharacterSwitcher({
         </button>
       </div>
 
-      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-thin scrollbar-rose">
+      <div className="-mx-1 grid grid-cols-2 gap-2 px-1 pb-1 min-[520px]:flex min-[520px]:overflow-x-auto min-[520px]:scrollbar-thin min-[520px]:scrollbar-rose">
         {characters.map((character) => {
           const active = character.id === characterId;
           const primary = pickPrimaryAsset(assets, character.id, characterId);
@@ -226,7 +240,7 @@ export function CharacterSwitcher({
           return (
             <div
               key={character.id}
-              className={`relative shrink-0 overflow-hidden rounded-2xl border transition ${
+              className={`relative min-w-0 overflow-hidden rounded-2xl border transition min-[520px]:shrink-0 ${
                 active
                   ? "border-rose-300/55 shadow-[0_8px_28px_-8px_rgba(255,94,143,0.55)]"
                   : "border-white/10"
@@ -241,7 +255,7 @@ export function CharacterSwitcher({
                 type="button"
                 onClick={() => void handleSwitch(character.id)}
                 disabled={Boolean(switchingId)}
-                className="flex w-[110px] flex-col items-stretch gap-0 bg-white/[0.02] text-left transition hover:bg-white/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-default"
+                className="flex w-full min-w-0 flex-col items-stretch gap-0 overflow-hidden bg-white/[0.02] text-left transition hover:bg-white/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-default min-[520px]:w-[110px]"
                 title={`Switch to ${character.name}`}
                 aria-busy={isSwitching}
               >
@@ -282,10 +296,13 @@ export function CharacterSwitcher({
                     </div>
                   )}
                 </div>
-                <div className="px-2 py-1.5">
+                <div className="min-w-0 overflow-hidden px-2 py-1.5">
                   <div className="truncate text-[12px] font-semibold text-white">{character.name}</div>
-                  <div className="truncate text-[9px] uppercase tracking-[0.18em] text-white/45">
-                    {character.live2d_model} · {character.voice}
+                  <div
+                    className="min-w-0 truncate text-[9px] uppercase tracking-[0.16em] text-white/45"
+                    title={`${character.live2d_model} · ${character.voice}`}
+                  >
+                    Live2D · {character.voice}
                   </div>
                 </div>
               </button>
@@ -317,7 +334,7 @@ export function CharacterSwitcher({
           type="button"
           onClick={() => setShowCreator((value) => !value)}
           disabled={Boolean(switchingId)}
-          className="grid h-[148px] w-[110px] shrink-0 place-items-center rounded-2xl border border-dashed border-white/15 bg-white/[0.02] text-center text-[11px] font-semibold uppercase tracking-[0.18em] text-white/55 transition hover:border-rose-300/40 hover:bg-rose-500/10 hover:text-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-default disabled:opacity-50"
+          className="grid h-[148px] w-full place-items-center rounded-2xl border border-dashed border-white/15 bg-white/[0.02] text-center text-[11px] font-semibold uppercase tracking-[0.18em] text-white/55 transition hover:border-rose-300/40 hover:bg-rose-500/10 hover:text-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-default disabled:opacity-50 min-[520px]:w-[110px] min-[520px]:shrink-0"
         >
           <div>
             <div className="text-2xl leading-none">＋</div>
@@ -352,10 +369,12 @@ export function CharacterSwitcher({
             value={activeLive2dModel}
             onChange={(event) => setActiveLive2dModel(event.target.value)}
             className="lilly-input !rounded-xl !py-2 !text-sm"
+            title={`Character Live2D model. Current: ${activeLive2dModel}`}
+            aria-label="Character Live2D model"
           >
             {live2dModels.map((model) => (
-              <option key={model.id} value={model.id} className="bg-[var(--ink-800)]">
-                {model.id}
+              <option key={model.id} value={model.id} className="bg-[var(--ink-800)]" title={model.id}>
+                {formatLive2DModelLabel(model)}
               </option>
             ))}
           </select>
@@ -399,9 +418,13 @@ export function CharacterSwitcher({
             value={draft.live2d_model}
             onChange={(event) => setDraft((prev) => ({ ...prev, live2d_model: event.target.value }))}
             className="lilly-input !rounded-xl !py-2 !text-sm"
+            title={`New character Live2D model. Current: ${draft.live2d_model}`}
+            aria-label="New character Live2D model"
           >
             {live2dModels.map((model) => (
-              <option key={model.id} value={model.id} className="bg-[var(--ink-800)]">{model.id}</option>
+              <option key={model.id} value={model.id} className="bg-[var(--ink-800)]" title={model.id}>
+                {formatLive2DModelLabel(model)}
+              </option>
             ))}
           </select>
           {createError && (

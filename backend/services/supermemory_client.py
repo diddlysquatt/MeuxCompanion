@@ -14,6 +14,7 @@ PROFILE_CACHE_TTL_SECONDS = 120
 PROFILE_FAILURE_COOLDOWN_SECONDS = 90
 _PROFILE_CACHE: dict[str, dict[str, Any]] = {}
 _PROFILE_FAILURES: dict[str, float] = {}
+REDACTED_SUPERMEMORY_KEY = "[redacted-supermemory-key]"
 
 
 def _read_env_value(path: Path, key: str) -> str | None:
@@ -74,6 +75,34 @@ def _post_json(url: str, payload: dict[str, Any], api_key: str) -> dict[str, Any
     return response.json()
 
 
+def _redact_secret(text: str, secret: str | None) -> str:
+    candidate = str(secret or "").strip()
+    if not candidate:
+        return text
+    return text.replace(candidate, REDACTED_SUPERMEMORY_KEY)
+
+
+def format_supermemory_error(
+    exc: Exception,
+    *,
+    character_id: str = "lilly",
+    settings: dict[str, Any] | None = None,
+) -> str:
+    text = str(exc) or exc.__class__.__name__
+    safe_settings = settings
+    try:
+        safe_settings = safe_settings or resolve_supermemory_settings(character_id)
+    except Exception:
+        safe_settings = safe_settings or {}
+
+    text = _redact_secret(text, safe_settings.get("api_key"))
+    text = _redact_secret(text, os.getenv("SUPERMEMORY_API_KEY"))
+    text = _redact_secret(text, os.getenv("SUPERMEMORY_OPENCLAW_API_KEY"))
+
+    label = exc.__class__.__name__
+    return text if text.startswith(label) else f"{label}: {text}"
+
+
 def supermemory_available() -> bool:
     return bool(resolve_supermemory_settings()["enabled"])
 
@@ -116,13 +145,13 @@ def get_supermemory_profile_safe(query: str | None = None, *, character_id: str 
         _PROFILE_FAILURES.pop(cache_key, None)
         return payload
     except requests.RequestException as exc:
-        print(f"Supermemory profile lookup failed: {exc}")
+        print(f"Supermemory profile lookup failed: {format_supermemory_error(exc, settings=settings)}")
         _PROFILE_FAILURES[cache_key] = now
         if cached:
             return cached["payload"]
         return None
     except Exception as exc:
-        print(f"Supermemory profile lookup failed: {exc}")
+        print(f"Supermemory profile lookup failed: {format_supermemory_error(exc, settings=settings)}")
         _PROFILE_FAILURES[cache_key] = now
         if cached:
             return cached["payload"]

@@ -13,6 +13,7 @@ import {
 
 interface SettingsModalProps {
   open: boolean;
+  initialSection?: "provider" | "repair";
   nsfwOn: boolean;
   settings: LillySettings | null;
   editing: boolean;
@@ -29,6 +30,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   open,
+  initialSection = "provider",
   nsfwOn,
   settings,
   editing,
@@ -43,6 +45,9 @@ export function SettingsModal({
   onRetryAsset,
 }: SettingsModalProps) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const providerSectionRef = useRef<HTMLElement | null>(null);
+  const repairSectionRef = useRef<HTMLElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   // Provider drafts — local state so the user can preview changes before saving.
@@ -71,7 +76,9 @@ export function SettingsModal({
   const [draftSfwEdit, setDraftSfwEdit] = useState(sfwEditPreset.endpoint);
   const [draftNsfwEdit, setDraftNsfwEdit] = useState(nsfwEditPreset.endpoint);
   const [draftFalKey, setDraftFalKey] = useState("");
+  const [draftReplicateKey, setDraftReplicateKey] = useState("");
   const [showFalKey, setShowFalKey] = useState(false);
+  const [showReplicateKey, setShowReplicateKey] = useState(false);
 
   const [loraLibrary, setLoraLibrary] = useState<NsfwLoraPreset[]>(() => loadLoraLibrary());
   const [loraSelection, setLoraSelection] = useState<SelectedLora[]>(() => loadLoraSelection());
@@ -83,13 +90,15 @@ export function SettingsModal({
   const [loraCategoryFilter, setLoraCategoryFilter] = useState<string>("all");
 
   const savedFalKey = settings?.avatar?.fal_api_key ?? settings?.avatar?.api_key ?? null;
+  const savedReplicateKey = settings?.avatar?.replicate_api_key ?? settings?.replicate?.api_token ?? null;
 
   const providerDirty =
     draftSfwBase !== (settings?.avatar?.default_model || sfwBasePreset.endpoint) ||
     draftNsfwBase !== (settings?.avatar?.nsfw_default_model || nsfwBasePreset.endpoint) ||
     draftSfwEdit !== (settings?.avatar?.edit_model || sfwEditPreset.endpoint) ||
     draftNsfwEdit !== (settings?.avatar?.nsfw_edit_model || nsfwEditPreset.endpoint) ||
-    Boolean(draftFalKey.trim());
+    Boolean(draftFalKey.trim()) ||
+    Boolean(draftReplicateKey.trim());
 
   const activeBaseEndpoint = nsfwOn ? draftNsfwBase : draftSfwBase;
   const activeBasePreset = findPresetByEndpoint(activeBaseEndpoint, "base");
@@ -152,6 +161,18 @@ export function SettingsModal({
       previousFocusRef.current?.focus();
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const target = initialSection === "repair" ? repairSectionRef.current : providerSectionRef.current;
+    const timer = window.setTimeout(() => {
+      if (!target || !scrollContainerRef.current) return;
+      const containerTop = scrollContainerRef.current.getBoundingClientRect().top;
+      const targetTop = target.getBoundingClientRect().top;
+      scrollContainerRef.current.scrollTop += targetTop - containerTop;
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [initialSection, open]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -293,9 +314,13 @@ export function SettingsModal({
       patch.fal_api_key = draftFalKey.trim();
       patch.api_key = draftFalKey.trim();
     }
+    if (draftReplicateKey.trim()) {
+      patch.replicate_api_key = draftReplicateKey.trim();
+    }
     await onSaveAvatarSettings(patch);
     setDraftFalKey("");
-  }, [draftFalKey, draftNsfwBase, draftNsfwEdit, draftSfwBase, draftSfwEdit, onSaveAvatarSettings]);
+    setDraftReplicateKey("");
+  }, [draftFalKey, draftNsfwBase, draftNsfwEdit, draftReplicateKey, draftSfwBase, draftSfwEdit, onSaveAvatarSettings]);
 
   const sortedHealthAssets = useMemo(() => avatarHealthAssets.slice(0, 12), [avatarHealthAssets]);
   const loraCategories = useMemo(() => {
@@ -345,13 +370,13 @@ export function SettingsModal({
           </button>
         </header>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 scrollbar-thin scrollbar-rose sm:px-6">
+        <div ref={scrollContainerRef} className="flex-1 space-y-5 overflow-y-auto px-5 py-5 scrollbar-thin scrollbar-rose sm:px-6">
           {/* IMAGE PROVIDER */}
-          <section className="space-y-3">
+          <section ref={providerSectionRef} className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="section-label">Image Provider</div>
               <span className="text-[9px] uppercase tracking-[0.22em] text-white/45">
-                FAL {savedFalKey ? "key set" : "key needed"}
+                FAL {savedFalKey ? "set" : "needed"} · Replicate {savedReplicateKey ? "set" : "needed"}
               </span>
             </div>
             {avatarNotice && (
@@ -367,21 +392,20 @@ export function SettingsModal({
                 {avatarNotice.message}
               </div>
             )}
-            <div className="flex gap-1.5">
-              <input
-                type={showFalKey ? "text" : "password"}
-                value={draftFalKey}
-                onChange={(event) => setDraftFalKey(event.target.value)}
-                placeholder={savedFalKey ? "FAL key set — paste to replace" : "fal_xxxx..."}
-                className="lilly-input !rounded-xl !py-2 !text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => setShowFalKey((value) => !value)}
-                className="lilly-btn lilly-btn-ghost !px-2.5 !py-1.5 !text-[10px] !tracking-[0.18em]"
-              >
-                {showFalKey ? "hide" : "show"}
-              </button>
+            <div className="rounded-2xl border border-amber-300/30 bg-amber-400/10 px-3 py-2.5 text-[11px] leading-relaxed text-amber-50/80">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-amber-100">FAL reality check</div>
+              <p className="mt-1">
+                FAL is a useful stopgap while RunPod is unavailable, but it is not a dependable NSFW backend. Adult prompts can be refused by FAL or an upstream model even when Adult Mode is on.
+                Replicate Aisha models are now listed here as the practical next lane; they still need a Replicate API token.
+              </p>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">
+                Daily model routing
+              </div>
+              <span className="text-[9px] uppercase tracking-[0.18em] text-white/35">
+                presets first
+              </span>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <ProviderSelect
@@ -415,10 +439,70 @@ export function SettingsModal({
                 highlight
               />
             </div>
+            <details
+              open={!savedFalKey || !savedReplicateKey}
+              className="rounded-2xl border border-white/10 bg-white/[0.02] [&_summary]:cursor-pointer"
+            >
+              <summary className="flex items-center justify-between gap-2 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/55 hover:text-white">
+                <span>Provider tokens</span>
+                <span className="text-[9px] text-white/35">
+                  FAL {savedFalKey ? "set" : "needed"} · Replicate {savedReplicateKey ? "set" : "needed"}
+                </span>
+              </summary>
+              <div className="grid gap-2 px-3 pb-3">
+                <div className="flex gap-1.5">
+                  <input
+                    type={showFalKey ? "text" : "password"}
+                    value={draftFalKey}
+                    onChange={(event) => setDraftFalKey(event.target.value)}
+                    placeholder={savedFalKey ? "FAL key set — paste to replace" : "FAL key"}
+                    aria-label="FAL API key"
+                    title={savedFalKey ? "FAL key is already saved. Paste a new key here only to replace it." : "Paste the FAL API key used for FAL image endpoints."}
+                    className="lilly-input !rounded-xl !py-2 !text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowFalKey((value) => !value)}
+                    aria-label={showFalKey ? "Hide FAL API key" : "Show FAL API key"}
+                    title={showFalKey ? "Hide the FAL key field." : "Show the FAL key field."}
+                    className="lilly-btn lilly-btn-ghost !px-2.5 !py-1.5 !text-[10px] !tracking-[0.18em]"
+                  >
+                    {showFalKey ? "hide" : "show"}
+                  </button>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type={showReplicateKey ? "text" : "password"}
+                    value={draftReplicateKey}
+                    onChange={(event) => setDraftReplicateKey(event.target.value)}
+                    placeholder={savedReplicateKey ? "Replicate token set — paste to replace" : "Replicate API token"}
+                    aria-label="Replicate API token"
+                    title={savedReplicateKey ? "Replicate token is already saved. Paste a new token here only to replace it." : "Paste the Replicate token used for Replicate image endpoints."}
+                    className="lilly-input !rounded-xl !py-2 !text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowReplicateKey((value) => !value)}
+                    aria-label={showReplicateKey ? "Hide Replicate API token" : "Show Replicate API token"}
+                    title={showReplicateKey ? "Hide the Replicate token field." : "Show the Replicate token field."}
+                    className="lilly-btn lilly-btn-ghost !px-2.5 !py-1.5 !text-[10px] !tracking-[0.18em]"
+                  >
+                    {showReplicateKey ? "hide" : "show"}
+                  </button>
+                </div>
+              </div>
+            </details>
             <button
               type="button"
               disabled={!providerDirty || savingAvatarSettings === "saving"}
               onClick={() => void saveProviderConfig()}
+              title={
+                savingAvatarSettings === "saving"
+                  ? "Provider settings are currently saving."
+                  : providerDirty
+                    ? "Save provider, model, and token changes."
+                    : "No provider changes to save."
+              }
               className="lilly-btn lilly-btn-primary w-full"
             >
               {savingAvatarSettings === "saving"
@@ -430,7 +514,7 @@ export function SettingsModal({
                     : "Save Provider"}
             </button>
             <p className="text-[11px] leading-relaxed text-white/55">
-              Ideogram refuses adult content. For NSFW, use a LoRA-capable endpoint such as Flux LoRA or Stable Diffusion LoRA, or paste another FAL endpoint directly. The backend forwards LoRAs only to endpoints whose id contains <code className="rounded bg-white/5 px-1 py-0.5 text-rose-200">lora</code>.
+              Ideogram is SFW only. FAL LoRA endpoints can use the stack below but may still refuse adult prompts. Replicate endpoints use the Replicate token and the Aisha model shown in the dropdown; they ignore this LoRA stack unless the model schema exposes a LoRA input.
             </p>
           </section>
 
@@ -473,7 +557,9 @@ export function SettingsModal({
                     <button
                       type="button"
                       onClick={() => removeLora(entry.id)}
-                      className="rounded-full border border-rose-400/35 bg-rose-500/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-rose-100"
+                      aria-label={`Remove ${entry.label} from the LoRA stack`}
+                      title={`Remove ${entry.label} from the active LoRA stack.`}
+                      className="min-h-6 rounded-full border border-rose-400/35 bg-rose-500/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-rose-100 transition hover:bg-rose-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
                     >
                       Remove
                     </button>
@@ -487,6 +573,8 @@ export function SettingsModal({
                       step={0.05}
                       value={entry.scale}
                       onChange={(event) => updateLoraScale(entry.id, parseFloat(event.target.value))}
+                      aria-label={`Scale for ${entry.label}`}
+                      title={`Adjust ${entry.label} strength. Current scale ${entry.scale.toFixed(2)}.`}
                       className="lilly-range flex-1"
                     />
                     <span className="w-10 text-right tabular-nums text-white/80">{entry.scale.toFixed(2)}</span>
@@ -510,6 +598,7 @@ export function SettingsModal({
                       key={category}
                       type="button"
                       onClick={() => setLoraCategoryFilter(category)}
+                      title={category === "all" ? "Show every LoRA seed category." : `Show ${category} LoRA seeds only.`}
                       className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] ${
                         loraCategoryFilter === category
                           ? "border-cyan-300/45 bg-cyan-500/15 text-cyan-100"
@@ -538,7 +627,14 @@ export function SettingsModal({
                             ? "border-white/10 bg-white/[0.02] text-white/75 hover:border-rose-300/35 hover:text-white"
                             : "border-amber-300/30 bg-amber-400/10 text-amber-100/70"
                       }`}
-                      title={ready ? preset.blurb : "Paste a custom LoRA URL below to use this slot."}
+                      aria-label={`${stacked ? "Already stacked" : ready ? "Add" : "Missing URL for"} ${preset.label}`}
+                      title={
+                        stacked
+                          ? `${preset.label} is already in the active LoRA stack.`
+                          : ready
+                            ? `Add ${preset.label} to the active LoRA stack. ${preset.blurb}`
+                            : `${preset.label} has no URL yet. Paste a custom LoRA URL below to use this slot.`
+                      }
                     >
                       <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
                         <span className="leading-snug">{preset.label}</span>
@@ -569,6 +665,8 @@ export function SettingsModal({
                 onChange={(event) => setCustomLoraPath(event.target.value)}
                 className="lilly-input"
                 placeholder="https://huggingface.co/.../lora.safetensors or CivitAI download URL"
+                aria-label="Custom LoRA URL"
+                title="Paste a Hugging Face, CivitAI, or direct safetensors LoRA URL."
               />
               <div className="flex items-center gap-2 text-[10px] text-white/55">
                 <span className="uppercase tracking-[0.18em]">Scale</span>
@@ -580,6 +678,8 @@ export function SettingsModal({
                   value={customLoraScale}
                   onChange={(event) => setCustomLoraScale(parseFloat(event.target.value))}
                   className="lilly-range flex-1"
+                  aria-label="Custom LoRA scale"
+                  title={`Set the strength for the custom LoRA before adding it. Current scale ${customLoraScale.toFixed(2)}.`}
                 />
                 <span className="w-10 text-right tabular-nums text-white/80">{customLoraScale.toFixed(2)}</span>
               </div>
@@ -587,6 +687,7 @@ export function SettingsModal({
                 type="button"
                 onClick={addCustomLora}
                 disabled={!customLoraPath.trim()}
+                title={customLoraPath.trim() ? "Add this custom LoRA URL to the active stack." : "Paste a custom LoRA URL first."}
                 className="lilly-btn lilly-btn-ghost w-full !text-[11px]"
               >
                 Add to stack
@@ -618,6 +719,8 @@ export function SettingsModal({
                 className="lilly-input"
                 placeholder="C:\\Models\\loras\\my-lora.safetensors"
                 spellCheck={false}
+                aria-label="Local LoRA safetensors path"
+                title="Enter a Windows path to a local .safetensors LoRA file."
               />
               {localLoraError && (
                 <div className="rounded-xl border border-rose-300/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100">
@@ -628,6 +731,13 @@ export function SettingsModal({
                 type="button"
                 onClick={() => void importLocalLora()}
                 disabled={!localLoraPath.trim() || localLoraState === "importing"}
+                title={
+                  localLoraState === "importing"
+                    ? "Local LoRA import is already running."
+                    : localLoraPath.trim()
+                      ? "Import this local LoRA file and add it to the active stack."
+                      : "Enter a Windows path to a local .safetensors file first."
+                }
                 className="lilly-btn lilly-btn-ghost w-full !text-[11px]"
               >
                 Import local file
@@ -636,7 +746,7 @@ export function SettingsModal({
           </section>
 
           {/* AVATAR HEALTH */}
-          <section className="space-y-3 rounded-2xl border border-white/8 bg-white/[0.015] p-4">
+          <section ref={repairSectionRef} className="space-y-3 rounded-2xl border border-white/8 bg-white/[0.015] p-4">
             <div className="flex items-center justify-between">
               <div className="section-label">Avatar Health</div>
               <span
@@ -697,6 +807,7 @@ export function SettingsModal({
                               type="button"
                               disabled={busy}
                               onClick={() => void onUpdateAssetMeta(asset.id, { hidden: !asset.hidden })}
+                              title={busy ? "Wait for the current repair action to finish." : asset.hidden ? "Restore this asset to the visible library." : "Hide this asset from the visible library."}
                               className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/70 transition hover:text-white disabled:opacity-40"
                             >
                               {asset.hidden ? "Restore" : "Hide"}
@@ -705,6 +816,13 @@ export function SettingsModal({
                               type="button"
                               disabled={busy || !asset.source_url}
                               onClick={() => void onRetryAsset(asset)}
+                              title={
+                                busy
+                                  ? "Wait for the current repair action to finish."
+                                  : asset.source_url
+                                    ? "Retry downloading or validating this asset."
+                                    : "This asset has no source URL to retry."
+                              }
                               className="rounded-full border border-amber-300/35 bg-amber-400/10 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-100 transition hover:bg-amber-400/20 disabled:opacity-40"
                             >
                               Retry
@@ -748,6 +866,14 @@ function ProviderSelect({ label, value, onChange, kind, tones, highlight }: Prov
   );
   const active = IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === value);
   const customValue = value && !active ? value : "";
+  const providerFamily = value.startsWith("replicate:")
+    ? "Replicate"
+    : value.startsWith("fal-ai/")
+      ? "FAL"
+      : "Custom";
+  const loraSupport = active?.acceptsLoras || value.toLowerCase().includes("lora")
+    ? "LoRA capable"
+    : "No LoRA input";
   return (
     <label
       className={`grid gap-1.5 rounded-2xl border p-3.5 ${
@@ -765,6 +891,8 @@ function ProviderSelect({ label, value, onChange, kind, tones, highlight }: Prov
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className="lilly-input !rounded-xl !py-1.5 !text-sm"
+        aria-label={`${label} preset endpoint`}
+        title={`Choose a saved ${label} endpoint preset.`}
       >
         {customValue && (
           <option value={customValue} className="bg-[var(--ink-800)]">
@@ -777,15 +905,36 @@ function ProviderSelect({ label, value, onChange, kind, tones, highlight }: Prov
           </option>
         ))}
       </select>
-      <input
-        value={value}
-        onChange={(event) => onChange(event.target.value.trim())}
-        className="lilly-input !rounded-xl !py-1.5 !text-[11px]"
-        placeholder="fal-ai/model-endpoint"
-        spellCheck={false}
-      />
+      <div className="flex flex-wrap gap-1">
+        <span className="rounded-full border border-white/10 bg-white/[0.035] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-white/48">
+          {providerFamily}
+        </span>
+        <span className={`rounded-full border px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] ${
+          loraSupport === "LoRA capable"
+            ? "border-rose-300/25 bg-rose-500/10 text-rose-100/75"
+            : "border-white/10 bg-white/[0.035] text-white/42"
+        }`}>
+          {loraSupport}
+        </span>
+      </div>
+      <details className="rounded-xl border border-white/8 bg-white/[0.015] [&_summary]:cursor-pointer">
+        <summary className="px-2.5 py-1.5 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/42 hover:text-white/70">
+          Custom endpoint override
+        </summary>
+        <div className="px-2.5 pb-2.5">
+          <input
+            value={value}
+            onChange={(event) => onChange(event.target.value.trim())}
+            className="lilly-input !rounded-xl !py-1.5 !text-[11px]"
+            placeholder="fal-ai/model-endpoint or replicate:owner/model"
+            spellCheck={false}
+            aria-label={`${label} custom endpoint`}
+            title={`Custom endpoint override for ${label}. Use replicate:owner/model for Replicate or fal-ai/model-endpoint for FAL.`}
+          />
+        </div>
+      </details>
       <span className="text-[10px] leading-relaxed text-white/55">
-        {active?.blurb ?? "Custom FAL endpoint. If it accepts LoRAs, include 'lora' in the endpoint id so the stack is sent."}
+        {active?.blurb ?? "Custom endpoint. Use replicate:owner/model for Replicate, or fal-ai/model-endpoint for FAL."}
       </span>
     </label>
   );

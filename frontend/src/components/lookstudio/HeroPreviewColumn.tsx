@@ -119,18 +119,47 @@ export function HeroPreviewColumn({
 
   const selectedHasFace = isUsableAsset(resolveAssetById(expressionRootAsset?.expression_variants?.[selectedExpressionKey]));
   const selectedHasTalk = isUsableAsset(resolveAssetById(expressionRootAsset?.talk_variants?.[selectedExpressionKey]));
+  const rootLabel = expressionRootAsset?.category ?? "No root";
+  const showingLabel =
+    heroAsset && expressionRootAsset && heroAsset.id !== expressionRootAsset.id
+      ? "Expression image"
+      : expressionRootAsset
+        ? "Root portrait"
+        : activeAsset
+          ? "Active look"
+          : "No image";
+  const selectedReadiness = `${selectedHasFace ? "face ready" : "face missing"} / ${
+    selectedHasTalk ? "talk ready" : "talk missing"
+  }`;
+  const stagePreviewState = previewExpression
+    ? `${expressionLabel(previewExpression)} ${previewTalkingVariant ? "talking" : "still"}`
+    : "No stage preview";
+  const previewStageTitle = expressionRootAsset
+    ? "Preview this expression on the stage."
+    : "Pick a ready base portrait before previewing expressions.";
+  const previewTalkingTitle = expressionRootAsset
+    ? "Preview this expression's talking variant on the stage."
+    : "Pick a ready base portrait before previewing talking variants.";
+  const clearPreviewTitle = previewExpression
+    ? "Clear the current stage expression preview."
+    : "No stage expression preview is active.";
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="flex flex-col gap-3 lg:h-full lg:min-h-0">
       {/* Hero portrait — large preview, centered */}
-      <section className="lilly-card flex min-h-0 flex-1 flex-col gap-3">
+      <section className="lilly-card flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <div className="section-label">Hero Portrait</div>
           <span className="text-[10px] uppercase tracking-[0.18em] text-white/45">
             {expressionRootAsset?.category ?? "no base set"}
           </span>
         </div>
-        <div className="relative mx-auto aspect-[3/4] h-[min(58vh,640px)] max-h-[640px] w-auto max-w-full overflow-hidden rounded-[28px] border border-white/10 bg-[rgba(6,8,14,0.65)] shadow-[0_22px_70px_-34px_rgba(255,94,143,0.65)]">
+        <div className="grid gap-1.5 sm:grid-cols-3">
+          <HeroStateChip label="Root" value={rootLabel} title="Base portrait used for expression and talking variants." />
+          <HeroStateChip label="Showing" value={showingLabel} title={selectedReadiness} />
+          <HeroStateChip label="Stage" value={stagePreviewState} title="Current stage preview state." />
+        </div>
+        <div className="relative mx-auto aspect-[3/4] h-[min(42vh,420px)] max-h-[420px] w-auto max-w-full shrink-0 overflow-hidden rounded-[28px] border border-white/10 bg-[rgba(6,8,14,0.65)] shadow-[0_22px_70px_-34px_rgba(255,94,143,0.65)] lg:h-[min(34vh,360px)] lg:max-h-[360px]">
           {heroAsset?.local_url ? (
             <img
               src={heroAsset.local_url}
@@ -158,7 +187,9 @@ export function HeroPreviewColumn({
             <button
               type="button"
               onClick={() => onOpenWorkshopFor("expression_pack")}
-              className="text-rose-200/85 transition hover:text-rose-100 focus:outline-none"
+              title="Open Workshop to build missing face and talking variants for this pack."
+              aria-label={`Open Workshop to build missing variants for ${activePack.label}`}
+              className="inline-flex min-h-6 items-center rounded-full px-1 text-rose-200/85 transition hover:text-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
             >
               Build pack →
             </button>
@@ -177,13 +208,13 @@ export function HeroPreviewColumn({
                     onSelectExpression(expression.id);
                     onPreviewStage(expression.id);
                   }}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-left transition hover:border-white/20 hover:bg-white/[0.04]"
+                  className="flex min-h-10 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-left transition hover:border-white/20 hover:bg-white/[0.04] focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
                   title={`${expression.label}: face ${hasFace ? "ready" : "missing"}, talking ${hasTalk ? "ready" : "missing"}`}
                 >
                   <span className="min-w-0 truncate text-[11px] font-semibold text-white/75">
                     {expression.label}
                   </span>
-                  <span className="flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-[0.16em]">
+                  <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-[9px] font-semibold uppercase tracking-[0.16em] leading-tight">
                     <span className={hasFace ? "text-emerald-200" : "text-amber-200"}>Face {hasFace ? "Ready" : "Missing"}</span>
                     <span className="text-white/25">·</span>
                     <span className={hasTalk ? "text-emerald-200" : "text-amber-200"}>Talk {hasTalk ? "Ready" : "Missing"}</span>
@@ -200,6 +231,7 @@ export function HeroPreviewColumn({
             type="button"
             disabled={!expressionRootAsset}
             onClick={() => onPreviewStage(selectedExpressionKey)}
+            title={previewStageTitle}
             className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/70 transition hover:text-white disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
           >
             Preview Stage
@@ -208,6 +240,7 @@ export function HeroPreviewColumn({
             type="button"
             disabled={!expressionRootAsset}
             onClick={() => onPreviewStage(selectedExpressionKey, { talkVariant: true })}
+            title={previewTalkingTitle}
             className="rounded-xl border border-fuchsia-400/30 bg-fuchsia-500/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-fuchsia-100 transition hover:bg-fuchsia-500/20 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300/60"
           >
             Preview Talking
@@ -216,6 +249,7 @@ export function HeroPreviewColumn({
             type="button"
             disabled={!previewExpression}
             onClick={() => onPreviewStage(null)}
+            title={clearPreviewTitle}
             className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60 transition hover:text-white disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
           >
             Clear
@@ -287,12 +321,26 @@ export function HeroPreviewColumn({
           <button
             type="button"
             onClick={() => onOpenWorkshopFor("expression_pack", selectedExpressionKey)}
-            className="ml-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-200/85 transition hover:text-rose-100 focus:outline-none"
+            title={`Open Workshop to build or repair ${expressionLabel(selectedExpressionKey)} variants.`}
+            aria-label={`Open Workshop to build or repair ${expressionLabel(selectedExpressionKey)} variants`}
+            className="ml-2 inline-flex min-h-6 items-center rounded-full px-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-200/85 transition hover:text-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
           >
             Open Workshop →
           </button>
         </div>
       </section>
+    </div>
+  );
+}
+
+function HeroStateChip({ label, value, title }: { label: string; value: string; title: string }) {
+  return (
+    <div
+      className="min-w-0 rounded-xl border border-white/8 bg-white/[0.018] px-2.5 py-2"
+      title={title}
+    >
+      <div className="text-[8px] font-semibold uppercase tracking-[0.22em] text-white/38">{label}</div>
+      <div className="mt-0.5 truncate text-[11px] font-semibold text-white/78">{value}</div>
     </div>
   );
 }

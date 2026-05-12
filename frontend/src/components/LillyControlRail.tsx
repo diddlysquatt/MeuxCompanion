@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AvatarAsset,
   Character,
@@ -14,7 +14,7 @@ import { VoiceSessionPanel } from "./voice/VoiceSessionPanel";
 
 const MemoryStatePanel = lazy(() => import("./MemoryStatePanel").then((m) => ({ default: m.MemoryStatePanel })));
 
-type RailTab = "companion" | "memory" | "advanced";
+type RailTab = "companion" | "voice" | "memory" | "advanced";
 
 interface Props {
   characters: Character[];
@@ -44,6 +44,7 @@ interface Props {
 
 const TABS: { id: RailTab; label: string; icon: string }[] = [
   { id: "companion", label: "Companion", icon: "✦" },
+  { id: "voice", label: "Voice", icon: "◌" },
   { id: "memory", label: "Memory", icon: "⟡" },
   { id: "advanced", label: "Advanced", icon: "⚙" },
 ];
@@ -80,7 +81,7 @@ const TTS_PROVIDER_OPTIONS = [
 
 const STAGE_PRESETS = [
   { id: "default", label: "Default" },
-  { id: "close", label: "Close" },
+  { id: "close", label: "Closeup" },
   { id: "soft_portrait", label: "Soft" },
   { id: "playful", label: "Playful" },
 ];
@@ -259,7 +260,7 @@ function searchMemory(profile: ShadowMemoryProfile | null, query: string): Memor
   return hits.slice(0, 24);
 }
 
-export function LillyControlRail({
+export const LillyControlRail = memo(function LillyControlRail({
   characters,
   characterId,
   characterName,
@@ -439,6 +440,27 @@ export function LillyControlRail({
     draftTtsProvider === ttsProvider
       ? availableVoices.find((voice) => voice.id === ttsVoice)?.name ?? ttsVoice
       : savedTtsProviders[ttsProvider]?.voice ?? ttsVoice;
+  const replyModeOption = REPLY_MODES.find((option) => option.id === replyMode) ?? REPLY_MODES[0];
+  const replyModeStatusLabel = replyMode === "auto_voice" ? "mic gated" : replyModeOption.shortLabel;
+  const ttsKeyTitle = maskedTtsApiKey
+    ? `${selectedTtsProvider.label} API key is saved; leave blank to keep it`
+    : `${selectedTtsProvider.label} API key`;
+  const previewDisabledReason =
+    providerNeedsTtsKey && !ttsConfigured
+      ? `Add a ${selectedTtsProvider.label} API key before previewing`
+      : undefined;
+  const applyVoiceDisabledReason =
+    applyingTts === "saving"
+      ? "Voice settings are being applied"
+      : providerNeedsTtsKey && !ttsConfigured
+        ? `Add a ${selectedTtsProvider.label} API key before applying`
+        : !ttsDirty
+          ? "Change provider, voice, or key before applying"
+          : undefined;
+  const liveVoiceSaveTitle =
+    realtimeSaveState === "saving"
+      ? "Live voice settings are being saved"
+      : "Save the realtime xAI voice model, voice, microphone preference, and optional key";
 
   const switchTtsProviderDraft = useCallback(
     (providerId: string) => {
@@ -567,6 +589,40 @@ export function LillyControlRail({
   const [memoryView, setMemoryView] = useState<"profile" | "relationship" | "journal" | "recall">("relationship");
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
   const memoryHits = useMemo(() => searchMemory(memoryProfile, memoryQuery), [memoryProfile, memoryQuery]);
+  const hasMemoryQuery = memoryQuery.trim().length > 0;
+  const supermemoryEnabled = Boolean(memoryProfile?.supermemory?.enabled);
+  const mempalaceExportEnabled = Boolean(memoryProfile?.mempalace?.local_export_enabled);
+  const mempalaceReady = Boolean(memoryProfile?.mempalace?.export_exists);
+  const memoryStatusLabel =
+    supermemoryEnabled && mempalaceExportEnabled
+      ? "Live + archive"
+      : supermemoryEnabled
+        ? "Supermemory live"
+        : mempalaceExportEnabled
+          ? "Archive ready"
+          : "Local only";
+  const llmHasKey = Boolean(settings?.llm.api_key);
+  const voiceHasKey = !liveTtsProviderOption.requiresKey || Boolean(settings?.tts.api_key);
+  const falHasKey = Boolean(settings?.avatar.fal_api_key || settings?.avatar.api_key);
+  const openClawSelected = settings?.llm.provider === "openclaw";
+  const openClawEnabled = Boolean(settings?.openclaw.enabled);
+  const openClawHealthOk = openClawSelected ? openClawEnabled : true;
+  const openClawHealthDetail = openClawSelected ? (openClawEnabled ? "active" : "off") : "bypass";
+  const memoryHealthDetail =
+    supermemoryEnabled && mempalaceExportEnabled
+      ? "live+archive"
+      : supermemoryEnabled
+        ? "live"
+        : mempalaceExportEnabled
+          ? "archive"
+          : "local";
+  const runpodKeyTitle = runpodStatus?.has_api_key
+    ? "RunPod API key is saved; leave blank to keep it"
+    : "RunPod API key";
+  const runpodSaveTitle =
+    runpodSaveState === "saving"
+      ? "RunPod settings are being saved"
+      : "Save RunPod endpoint, workflow profile, and optional API key";
 
   const groupedNotes = useMemo(() => {
     const groups = new Map<NoteGroup, ShadowMemoryNote[]>([
@@ -584,6 +640,12 @@ export function LillyControlRail({
   // ─── Destructive actions ──────────────────────────────────────────────────
   const [resetConfirm, setResetConfirm] = useState("");
   const [resetting, setResetting] = useState(false);
+  const resetMemoryTitle =
+    resetting
+      ? "Memory reset is running"
+      : resetConfirm.trim().toUpperCase() === "RESET"
+        ? "Reset profile memory, journal notes, relationship state, and visible conversation"
+        : "Type RESET to enable the memory reset";
 
   const handleResetMemory = useCallback(async () => {
     if (resetConfirm.trim().toUpperCase() !== "RESET") return;
@@ -611,11 +673,28 @@ export function LillyControlRail({
   const copyConfigJson = useCallback(async () => {
     if (!settings) return;
     try {
+      const maskSecret = <T extends object | undefined>(section: T, key: string): T => {
+        if (!section) return section;
+        const record = section as Record<string, unknown>;
+        return { ...section, [key]: record[key] ? "***" : null } as T;
+      };
       const sanitized = {
         ...settings,
         llm: { ...settings.llm, api_key: settings.llm.api_key ? "***" : null },
         tts: { ...settings.tts, api_key: settings.tts.api_key ? "***" : null },
-        avatar: { ...settings.avatar, api_key: settings.avatar.api_key ? "***" : null, fal_api_key: settings.avatar.fal_api_key ? "***" : null },
+        avatar: {
+          ...settings.avatar,
+          api_key: settings.avatar.api_key ? "***" : null,
+          fal_api_key: settings.avatar.fal_api_key ? "***" : null,
+          replicate_api_key: settings.avatar.replicate_api_key ? "***" : null,
+        },
+        replicate: settings.replicate
+          ? { ...settings.replicate, api_token: settings.replicate.api_token ? "***" : null }
+          : settings.replicate,
+        runpod: maskSecret(settings.runpod, "api_key"),
+        voice_realtime: maskSecret(settings.voice_realtime, "api_key"),
+        openclaw: maskSecret(settings.openclaw, "gateway_token"),
+        supermemory: maskSecret(settings.supermemory, "api_key"),
       };
       await navigator.clipboard.writeText(JSON.stringify(sanitized, null, 2));
     } catch (error) {
@@ -752,20 +831,22 @@ export function LillyControlRail({
           </div>
         </button>
 
-        <nav className="rounded-full border border-white/10 bg-white/[0.03] p-1">
-          <div className="flex">
+        <nav className="rounded-[22px] border border-white/10 bg-white/[0.03] p-1" aria-label="Companion panel sections">
+          <div className="grid grid-cols-2 gap-1 min-[420px]:grid-cols-4">
             {TABS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex-1 rounded-full px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                aria-label={item.label}
+                title={`${item.label} controls`}
+                className={`rounded-full px-1.5 py-2 text-[9px] font-semibold uppercase tracking-[0.1em] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                   tab === item.id
                     ? "bg-gradient-to-br from-rose-500/90 to-amber-400/90 text-white shadow-[0_6px_18px_-6px_rgba(255,94,143,0.7)]"
                     : "text-white/60 hover:text-white"
                 }`}
               >
-                <span className="mr-1 opacity-75">{item.icon}</span>
+                <span className="mr-0.5 opacity-75" aria-hidden="true">{item.icon}</span>
                 {item.label}
               </button>
             ))}
@@ -874,8 +955,26 @@ export function LillyControlRail({
                 </div>
               </div>
             </section>
+          </div>
+        )}
 
+        {tab === "voice" && (
+          <div className="space-y-5">
             <section className="lilly-card space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="section-label">Voice</div>
+                  <div className="mt-1 text-[11px] font-semibold text-white/55">
+                    {liveTtsProviderOption.label} · {liveVoiceLabel}
+                  </div>
+                </div>
+                <span
+                  className="shrink-0 rounded-full border border-cyan-300/25 bg-cyan-500/10 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-cyan-100"
+                  title={replyModeOption.hint}
+                >
+                  {replyModeStatusLabel}
+                </span>
+              </div>
               <div>
                 <div className="section-label mb-2">Reply Mode</div>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -887,6 +986,7 @@ export function LillyControlRail({
                         type="button"
                         onClick={() => void onSaveExperience({ reply_mode: option.id })}
                         title={option.hint}
+                        aria-label={`${option.label}: ${option.hint}`}
                         className={`rounded-xl border px-2.5 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60 ${
                           active
                             ? "border-cyan-300/50 bg-cyan-500/15 text-cyan-100"
@@ -908,6 +1008,8 @@ export function LillyControlRail({
                     <button
                       type="button"
                       onClick={() => void onSaveExperience({ reply_mode: "voice", voice_auto_after_input: false })}
+                      title="Typed chat always requests generated TTS replies"
+                      aria-label="Always speak: typed chat always requests generated TTS replies"
                       className={`rounded-lg px-2 py-2 transition ${
                         replyMode === "voice" ? "bg-cyan-500/15 text-cyan-100" : "text-white/55 hover:text-white"
                       }`}
@@ -917,6 +1019,8 @@ export function LillyControlRail({
                     <button
                       type="button"
                       onClick={() => void onSaveExperience({ reply_mode: "auto_voice", voice_auto_after_input: true })}
+                      title="Only microphone input requests generated TTS replies"
+                      aria-label="Only after mic: only microphone input requests generated TTS replies"
                       className={`rounded-lg px-2 py-2 transition ${
                         replyMode === "auto_voice" ? "bg-cyan-500/15 text-cyan-100" : "text-white/55 hover:text-white"
                       }`}
@@ -937,24 +1041,29 @@ export function LillyControlRail({
                         Realtime voice uses the active character, memory, state, and recent chat context.
                       </div>
                     </div>
-                    <span className="rounded-full border border-cyan-200/25 bg-cyan-300/10 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.2em] text-cyan-100">
+                    <span
+                      className="rounded-full border border-cyan-200/25 bg-cyan-300/10 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.2em] text-cyan-100"
+                      title={realtimeVoiceStatus?.configured ? "Live Voice can request realtime xAI sessions" : "Save an xAI realtime key before starting Live Voice"}
+                    >
                       {realtimeVoiceStatus?.configured ? "ready" : "key"}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-1 gap-1.5">
                     <input
                       value={realtimeModelDraft}
                       onChange={(event) => setRealtimeModelDraft(event.target.value)}
-                      className="lilly-input !rounded-xl !py-2 !text-xs"
+                      className="lilly-input min-w-0 !rounded-xl !py-2 !text-xs"
                       placeholder="grok-voice-think-fast-1.0"
                       title="xAI realtime voice model"
+                      aria-label="xAI realtime voice model"
                     />
                     <input
                       value={realtimeVoiceDraft}
                       onChange={(event) => setRealtimeVoiceDraft(event.target.value)}
-                      className="lilly-input !rounded-xl !py-2 !text-xs"
+                      className="lilly-input min-w-0 !rounded-xl !py-2 !text-xs"
                       placeholder="eve"
                       title="xAI realtime voice"
+                      aria-label="xAI realtime voice"
                     />
                   </div>
                   <select
@@ -962,6 +1071,7 @@ export function LillyControlRail({
                     onChange={(event) => setSelectedMicId(event.target.value)}
                     className="lilly-input !rounded-xl !py-2 !text-sm"
                     title="Microphone device for Live Voice sessions"
+                    aria-label="Microphone device for Live Voice sessions"
                   >
                     {micDevices.length === 0 ? (
                       <option value="" className="bg-[var(--ink-800)]">Default microphone</option>
@@ -983,19 +1093,23 @@ export function LillyControlRail({
                       min="0.2"
                       max="0.9"
                       step="0.05"
-                      value={vadSensitivity}
-                      onChange={(event) => setVadSensitivity(Number(event.target.value))}
-                      className="mt-2 w-full accent-cyan-300"
-                    />
+                        value={vadSensitivity}
+                        onChange={(event) => setVadSensitivity(Number(event.target.value))}
+                        className="mt-2 w-full accent-cyan-300"
+                        title="Voice activity detection sensitivity"
+                        aria-label="Voice activity detection sensitivity"
+                      />
                   </label>
                   <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] text-white/70">
                     <span>Show live transcript in panel</span>
-                    <input
-                      type="checkbox"
-                      className="lilly-check"
-                      checked={liveTranscriptEnabled}
-                      onChange={(event) => setLiveTranscriptEnabled(event.target.checked)}
-                    />
+                      <input
+                        type="checkbox"
+                        className="lilly-check"
+                        checked={liveTranscriptEnabled}
+                        onChange={(event) => setLiveTranscriptEnabled(event.target.checked)}
+                        title="Show live voice transcript in the panel"
+                        aria-label="Show live voice transcript in panel"
+                      />
                   </label>
                   <VoiceSessionPanel
                     disabled={!realtimeVoiceStatus?.configured}
@@ -1004,17 +1118,21 @@ export function LillyControlRail({
                     vadSensitivity={vadSensitivity}
                     showTranscript={liveTranscriptEnabled}
                   />
-                  <div className="flex gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     <input
                       type={showRealtimeKey ? "text" : "password"}
                       value={realtimeKeyDraft}
                       onChange={(event) => setRealtimeKeyDraft(event.target.value)}
                       className="lilly-input !rounded-xl !py-2 !text-sm"
                       placeholder={realtimeVoiceStatus?.has_api_key ? "xAI key set — leave blank to keep" : "xAI API key"}
+                      title={realtimeVoiceStatus?.has_api_key ? "xAI realtime key is saved; leave blank to keep it" : "xAI realtime API key"}
+                      aria-label="xAI realtime API key"
                     />
                     <button
                       type="button"
                       onClick={() => setShowRealtimeKey((value) => !value)}
+                      title={showRealtimeKey ? "Hide xAI realtime key" : "Show xAI realtime key"}
+                      aria-label={showRealtimeKey ? "Hide xAI realtime key" : "Show xAI realtime key"}
                       className="lilly-btn lilly-btn-ghost !px-2.5 !py-2 !text-[10px]"
                     >
                       {showRealtimeKey ? "Hide" : "Show"}
@@ -1024,6 +1142,8 @@ export function LillyControlRail({
                     type="button"
                     onClick={() => void saveRealtimeVoiceConfig()}
                     disabled={realtimeSaveState === "saving"}
+                    title={liveVoiceSaveTitle}
+                    aria-label="Save Live Voice settings"
                     className="lilly-btn w-full !border-cyan-400/40 !bg-cyan-500/15 !text-cyan-100"
                   >
                     {realtimeSaveState === "saving" ? "Saving..." : realtimeSaveState === "ok" ? "Saved" : realtimeSaveState === "err" ? "Failed" : "Save Live Voice"}
@@ -1031,7 +1151,7 @@ export function LillyControlRail({
                 </div>
               )}
               <div>
-                <div className="section-label mb-2">Spoken Reply Provider</div>
+                <div className="section-label mb-2">Generated TTS Provider</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {TTS_PROVIDER_OPTIONS.map((option) => {
                     const active = draftTtsProvider === option.id;
@@ -1040,6 +1160,8 @@ export function LillyControlRail({
                         key={option.id}
                         type="button"
                         onClick={() => switchTtsProviderDraft(option.id)}
+                        title={`${option.label} generated TTS provider${option.requiresKey ? "; API key required" : "; no API key required"}`}
+                        aria-label={`${option.label} generated TTS provider${option.requiresKey ? ", API key required" : ", no API key required"}`}
                         className={`rounded-xl border px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                           active
                             ? "border-rose-400/50 bg-rose-500/15 text-rose-100"
@@ -1059,6 +1181,8 @@ export function LillyControlRail({
                     <button
                       type="button"
                       onClick={() => setShowTtsKey((value) => !value)}
+                      title={showTtsKey ? `Hide ${selectedTtsProvider.label} key` : `Show ${selectedTtsProvider.label} key`}
+                      aria-label={showTtsKey ? `Hide ${selectedTtsProvider.label} key` : `Show ${selectedTtsProvider.label} key`}
                       className="lilly-btn lilly-btn-ghost !px-2 !py-1 !text-[10px]"
                     >
                       {showTtsKey ? "hide" : "show"}
@@ -1070,15 +1194,19 @@ export function LillyControlRail({
                     onChange={(event) => setDraftTtsApiKeys((prev) => ({ ...prev, [draftTtsProvider]: event.target.value }))}
                     placeholder={maskedTtsApiKey ? "•••• (leave blank to keep)" : "Provider API key"}
                     className="lilly-input !rounded-xl !py-2 !text-sm"
+                    title={ttsKeyTitle}
+                    aria-label={`${selectedTtsProvider.label} API key`}
                   />
                 </div>
               )}
               <div>
-                <div className="section-label mb-2">Spoken Reply Voice</div>
+                <div className="section-label mb-2">Generated TTS Voice</div>
                 <select
                   value={draftTtsVoice}
                   onChange={(event) => setDraftTtsVoice(event.target.value)}
                   className="lilly-input !rounded-xl !py-2 !text-sm"
+                  title={`${selectedTtsProvider.label} generated TTS voice`}
+                  aria-label={`${selectedTtsProvider.label} generated TTS voice`}
                 >
                   {availableVoices.map((voice) => (
                     <option key={voice.id} value={voice.id} className="bg-[var(--ink-800)]">{voice.name}</option>
@@ -1101,12 +1229,15 @@ export function LillyControlRail({
                   apiKey={draftTtsApiKey.trim() || undefined}
                   voiceLabel={draftVoiceLabel}
                   disabled={providerNeedsTtsKey && !ttsConfigured}
+                  disabledReason={previewDisabledReason}
                   onFeedback={setVoiceNotice}
                 />
                 <button
                   type="button"
                   onClick={() => void applyTtsSelection()}
                   disabled={!ttsDirty || applyingTts === "saving" || (providerNeedsTtsKey && !ttsConfigured)}
+                  title={applyVoiceDisabledReason ?? `Apply ${selectedTtsProvider.label} · ${draftVoiceLabel}`}
+                  aria-label="Apply generated TTS voice settings"
                   className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-100 transition hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {applyingTts === "saving" ? "Applying..." : applyingTts === "ok" ? "Applied" : applyingTts === "err" ? "Failed" : "Apply Voice"}
@@ -1126,7 +1257,11 @@ export function LillyControlRail({
                 </div>
               )}
             </section>
+          </div>
+        )}
 
+        {tab === "companion" && (
+          <div className="mt-5 space-y-5">
             <details className="lilly-card !p-0 [&_summary]:cursor-pointer">
               <summary className="flex items-center justify-between px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/65 hover:text-white">
                 <span>Model & Provider</span>
@@ -1280,29 +1415,53 @@ export function LillyControlRail({
           <div className="space-y-5">
             <section className="lilly-card space-y-3">
               <div className="flex items-center justify-between">
-                <div className="section-label">Memory Search</div>
+                <div className="section-label">Memory System</div>
                 <span
+                  title={memoryStatusLabel}
                   className={`rounded-full px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.22em] ${
-                    memoryProfile?.supermemory?.enabled || memoryProfile?.mempalace?.local_export_enabled
+                    supermemoryEnabled || mempalaceExportEnabled
                       ? "bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/40"
                       : "bg-white/10 text-white/55"
                   }`}
                 >
-                  {memoryProfile?.supermemory?.enabled
-                    ? "● Live"
-                    : memoryProfile?.mempalace?.local_export_enabled
-                      ? "● Palace"
-                      : "○ Local"}
+                  {memoryStatusLabel}
                 </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[10px] uppercase tracking-[0.18em]">
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2">
+                  <div className="text-white/35">Supermemory</div>
+                  <div className="mt-1 truncate font-semibold text-white/80" title={memoryProfile?.supermemory?.container_tag || ""}>
+                    {supermemoryEnabled ? "live" : "off"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2">
+                  <div className="text-white/35">MemPalace</div>
+                  <div className="mt-1 truncate font-semibold text-white/80" title={memoryProfile?.mempalace?.absolute_export_path || memoryProfile?.mempalace?.export_path || ""}>
+                    {mempalaceReady ? "archive ready" : mempalaceExportEnabled ? "export pending" : "off"}
+                  </div>
+                </div>
               </div>
               <input
                 value={memoryQuery}
                 onChange={(event) => setMemoryQuery(event.target.value)}
                 className="lilly-input"
                 placeholder="Search profile, relationship, recall, journal…"
+                aria-label="Search profile, relationship, recall, and journal memory"
+                title="Search profile, relationship, recall, and journal memory"
               />
-              {memoryQuery.trim() && (
+              {hasMemoryQuery && (
                 <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.22em] text-white/45">Search Results</div>
+                    <button
+                      type="button"
+                      onClick={() => setMemoryQuery("")}
+                      className="rounded-full border border-white/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-white/55 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                      title="Clear memory search and return to memory buckets"
+                    >
+                      Clear
+                    </button>
+                  </div>
                   {memoryHits.length === 0 ? (
                     <div className="rounded-lg px-3 py-3 text-center text-[11px] text-white/45">
                       No matches in saved memory.
@@ -1320,93 +1479,108 @@ export function LillyControlRail({
                   )}
                 </div>
               )}
-              {memoryProfile?.supermemory?.summary && !memoryQuery.trim() && (
-                <p className="text-sm leading-relaxed text-white/80">{memoryProfile.supermemory.summary}</p>
-              )}
-              <div className="flex gap-1.5">
-                {[
-                  { id: "profile", label: `Profile ${memoryProfile?.supermemory?.static?.length ?? 0}` },
-                  { id: "relationship", label: `Relationship ${memoryProfile?.supermemory?.dynamic?.length ?? 0}` },
-                  { id: "journal", label: `Journal ${memoryProfile?.daily_notes?.length ?? 0}` },
-                  { id: "recall", label: `Recall ${memoryProfile?.supermemory?.relevant_memories?.length ?? 0}` },
-                ].map((option) => {
-                  const active = memoryView === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      onClick={() => setMemoryView(option.id as typeof memoryView)}
-                      className={`flex-1 rounded-full border px-2 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
-                        active
-                          ? "border-cyan-300/45 bg-cyan-400/12 text-cyan-100"
-                          : "border-white/10 bg-white/[0.02] text-white/55 hover:text-white"
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="space-y-2">
-                {memoryView === "profile" && (memoryProfile?.supermemory?.static ?? []).slice(0, 8).map((item, idx) => (
-                  <div key={idx} className="memory-item">{item}</div>
-                ))}
-                {memoryView === "relationship" && (memoryProfile?.supermemory?.dynamic ?? []).slice(0, 8).map((item, idx) => (
-                  <div key={idx} className="memory-item memory-item-dynamic">{item}</div>
-                ))}
-                {memoryView === "journal" && (memoryProfile?.daily_notes ?? []).slice(0, 8).map((note, idx) => (
-                  <div key={idx} className="memory-item memory-item-note">
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">{note.date}</div>
-                    <p className="mt-1">{note.content}</p>
+              {!hasMemoryQuery && (
+                <>
+                  {memoryProfile?.supermemory?.summary && (
+                    <p className="text-sm leading-relaxed text-white/80">{memoryProfile.supermemory.summary}</p>
+                  )}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {[
+                      { id: "profile", label: `Profile ${memoryProfile?.supermemory?.static?.length ?? 0}`, title: "Saved profile facts from Supermemory" },
+                      { id: "relationship", label: `Relationship ${memoryProfile?.supermemory?.dynamic?.length ?? 0}`, title: "Relationship memory from Supermemory" },
+                      { id: "journal", label: `Journal ${memoryProfile?.daily_notes?.length ?? 0}`, title: "Daily local journal notes" },
+                      { id: "recall", label: `Recall ${memoryProfile?.supermemory?.relevant_memories?.length ?? 0}`, title: "Relevant memories pulled for the current moment" },
+                    ].map((option) => {
+                      const active = memoryView === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() => setMemoryView(option.id as typeof memoryView)}
+                          className={`w-full rounded-full border px-2 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                            active
+                              ? "border-cyan-300/45 bg-cyan-400/12 text-cyan-100"
+                              : "border-white/10 bg-white/[0.02] text-white/55 hover:text-white"
+                          }`}
+                          title={option.title}
+                          aria-label={`${option.title}: ${option.label}`}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
                   </div>
-                ))}
-                {memoryView === "recall" && (memoryProfile?.supermemory?.relevant_memories ?? []).slice(0, 8).map((item, idx) => (
-                  <div key={idx} className="memory-item memory-item-relevant">
-                    <p>{item.memory}</p>
-                    {typeof item.score === "number" && (
-                      <div className="mt-1 flex items-center gap-2 text-[9px] uppercase tracking-[0.22em] text-cyan-200/55">
-                        <span className="inline-block h-1 flex-1 overflow-hidden rounded-full bg-white/5">
-                          <span className="block h-full rounded-full bg-gradient-to-r from-cyan-300 to-rose-300" style={{ width: `${Math.max(8, Math.min(100, item.score * 100))}%` }} />
-                        </span>
-                        <span className="tabular-nums">{Math.round(item.score * 100)}%</span>
+                  <div className="space-y-2">
+                    {memoryView === "profile" && (memoryProfile?.supermemory?.static ?? []).slice(0, 8).map((item, idx) => (
+                      <div key={idx} className="memory-item">{item}</div>
+                    ))}
+                    {memoryView === "relationship" && (memoryProfile?.supermemory?.dynamic ?? []).slice(0, 8).map((item, idx) => (
+                      <div key={idx} className="memory-item memory-item-dynamic">{item}</div>
+                    ))}
+                    {memoryView === "journal" && NOTE_GROUPS.map((group) => {
+                      const items = groupedNotes.get(group) ?? [];
+                      if (items.length === 0) return null;
+                      return (
+                        <div key={group} className="space-y-2">
+                          <div className="text-[9px] font-semibold uppercase tracking-[0.22em] text-white/45">{group}</div>
+                          {items.slice(0, 6).map((note, idx) => (
+                            <div key={`${group}-${idx}`} className="memory-item memory-item-note">
+                              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">{note.date}</div>
+                              <p className="mt-1">{note.content}</p>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
+                    {memoryView === "recall" && (memoryProfile?.supermemory?.relevant_memories ?? []).slice(0, 8).map((item, idx) => (
+                      <div key={idx} className="memory-item memory-item-relevant">
+                        <p>{item.memory}</p>
+                        {typeof item.score === "number" && (
+                          <div className="mt-1 flex items-center gap-2 text-[9px] uppercase tracking-[0.22em] text-cyan-200/55">
+                            <span className="inline-block h-1 flex-1 overflow-hidden rounded-full bg-white/5">
+                              <span className="block h-full rounded-full bg-gradient-to-r from-cyan-300 to-rose-300" style={{ width: `${Math.max(8, Math.min(100, item.score * 100))}%` }} />
+                            </span>
+                            <span className="tabular-nums">{Math.round(item.score * 100)}%</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    {memoryView === "profile" && (memoryProfile?.supermemory?.static ?? []).length === 0 && (
+                      <div className="rounded-xl border border-dashed border-white/10 px-3.5 py-4 text-center text-xs text-white/45">
+                        No profile memories yet.
+                      </div>
+                    )}
+                    {memoryView === "relationship" && (memoryProfile?.supermemory?.dynamic ?? []).length === 0 && (
+                      <div className="rounded-xl border border-dashed border-white/10 px-3.5 py-4 text-center text-xs text-white/45">
+                        No relationship memories yet.
+                      </div>
+                    )}
+                    {memoryView === "journal" && (memoryProfile?.daily_notes ?? []).length === 0 && (
+                      <div className="rounded-xl border border-dashed border-white/10 px-3.5 py-4 text-center text-xs text-white/45">
+                        No journal notes yet.
+                      </div>
+                    )}
+                    {memoryView === "recall" && (memoryProfile?.supermemory?.relevant_memories ?? []).length === 0 && (
+                      <div className="rounded-xl border border-dashed border-white/10 px-3.5 py-4 text-center text-xs text-white/45">
+                        No memories pulled for the current moment.
                       </div>
                     )}
                   </div>
-                ))}
-                {memoryView === "profile" && (memoryProfile?.supermemory?.static ?? []).length === 0 && (
-                  <div className="rounded-xl border border-dashed border-white/10 px-3.5 py-4 text-center text-xs text-white/45">
-                    No profile memories yet.
-                  </div>
-                )}
-                {memoryView === "relationship" && (memoryProfile?.supermemory?.dynamic ?? []).length === 0 && (
-                  <div className="rounded-xl border border-dashed border-white/10 px-3.5 py-4 text-center text-xs text-white/45">
-                    No relationship memories yet.
-                  </div>
-                )}
-                {memoryView === "journal" && (memoryProfile?.daily_notes ?? []).length === 0 && (
-                  <div className="rounded-xl border border-dashed border-white/10 px-3.5 py-4 text-center text-xs text-white/45">
-                    No journal notes yet.
-                  </div>
-                )}
-                {memoryView === "recall" && (memoryProfile?.supermemory?.relevant_memories ?? []).length === 0 && (
-                  <div className="rounded-xl border border-dashed border-white/10 px-3.5 py-4 text-center text-xs text-white/45">
-                    No memories pulled for the current moment.
-                  </div>
-                )}
-              </div>
+                </>
+              )}
             </section>
 
             <section className="lilly-card space-y-3">
               <div className="flex items-center justify-between">
-                <div className="section-label">Memory Archive / Sync</div>
+                <div className="section-label">Archive Sync</div>
                 <span
                   className={`rounded-full px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.22em] ${
-                    memoryProfile?.mempalace?.local_export_enabled
+                    mempalaceExportEnabled
                       ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-300/35"
                       : "bg-white/10 text-white/55"
                   }`}
                 >
-                  {memoryProfile?.mempalace?.local_export_enabled ? "Local export on" : "Local only"}
+                  {mempalaceExportEnabled ? "Local export on" : "Local only"}
                 </span>
               </div>
               <p className="text-[11px] leading-relaxed text-white/55">
@@ -1429,8 +1603,16 @@ export function LillyControlRail({
               <button
                 type="button"
                 onClick={() => void syncMempalaceArchive()}
-                disabled={!memoryProfile?.mempalace?.local_export_enabled || mempalaceSyncState === "syncing"}
+                disabled={!mempalaceExportEnabled || mempalaceSyncState === "syncing"}
                 className="lilly-btn w-full !border-emerald-300/35 !bg-emerald-400/10 !py-2 !text-[10px] !text-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
+                title={
+                  !mempalaceExportEnabled
+                    ? "Turn on MemPalace local export before syncing"
+                    : mempalaceSyncState === "syncing"
+                      ? "MemPalace archive sync is already running"
+                      : "Export current memory buckets to the MemPalace archive"
+                }
+                aria-label="Sync MemPalace archive"
               >
                 {mempalaceSyncState === "syncing"
                   ? "Syncing Archive..."
@@ -1438,35 +1620,8 @@ export function LillyControlRail({
                     ? "Archive Synced"
                     : mempalaceSyncState === "err"
                       ? "Sync Failed"
-                      : "Sync MemPalace Archive"}
+                  : "Sync MemPalace Archive"}
               </button>
-            </section>
-
-            <section className="lilly-card space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="section-label">Journal</div>
-                <span className="lilly-pill">{memoryProfile?.daily_notes?.length ?? 0}</span>
-              </div>
-              {NOTE_GROUPS.map((group) => {
-                const items = groupedNotes.get(group) ?? [];
-                if (items.length === 0) return null;
-                return (
-                  <div key={group} className="space-y-2">
-                    <div className="text-[9px] font-semibold uppercase tracking-[0.22em] text-white/45">{group}</div>
-                    {items.slice(0, 6).map((note, idx) => (
-                      <div key={`${group}-${idx}`} className="memory-item memory-item-note">
-                        <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">{note.date}</div>
-                        <p className="mt-1 text-sm leading-relaxed text-white/80">{note.content}</p>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
-              {(memoryProfile?.daily_notes ?? []).length === 0 && (
-                <div className="rounded-xl border border-dashed border-white/10 px-3.5 py-5 text-center text-xs text-white/45">
-                  No daily notes yet. They'll appear here as you share moments.
-                </div>
-              )}
             </section>
           </div>
         )}
@@ -1489,6 +1644,8 @@ export function LillyControlRail({
               <button
                 type="button"
                 onClick={() => void copyConfigJson()}
+                title="Copy sanitized config JSON with provider keys masked"
+                aria-label="Copy sanitized config JSON"
                 className="lilly-btn lilly-btn-ghost w-full !text-[11px]"
               >
                 Copy Config JSON
@@ -1498,27 +1655,37 @@ export function LillyControlRail({
             <section className="lilly-card space-y-3">
               <div className="section-label">Provider Health</div>
               <div className="grid grid-cols-2 gap-1.5 text-[10px] uppercase tracking-[0.18em]">
-                <HealthChip label="LLM" ok={Boolean(settings?.llm.api_key)} />
-                <HealthChip label="Voice" ok={!liveTtsProviderOption.requiresKey || Boolean(settings?.tts.api_key)} />
-                <HealthChip label="FAL" ok={Boolean(settings?.avatar.fal_api_key || settings?.avatar.api_key)} />
-                <HealthChip label="Memory" ok={Boolean(memoryProfile?.supermemory?.enabled || memoryProfile?.mempalace?.local_export_enabled)} />
-                <HealthChip label="OpenClaw" ok={Boolean(settings?.openclaw.enabled)} />
-                <HealthChip label="Live2D rigs" ok={models.filter((model) => model.type === "live2d").length > 0} />
+                <HealthChip label="LLM" ok={llmHasKey} detail={llmHasKey ? "ok" : "key"} title={llmHasKey ? "LLM provider key is saved" : "LLM provider key is missing"} />
+                <HealthChip label="Voice" ok={voiceHasKey} detail={voiceHasKey ? "ok" : "key"} title={voiceHasKey ? "Generated TTS provider is configured" : "Generated TTS provider key is missing"} />
+                <HealthChip label="FAL" ok={falHasKey} detail={falHasKey ? "ok" : "key"} title={falHasKey ? "FAL image key is saved" : "FAL image key is missing"} />
+                <HealthChip label="Memory" ok={Boolean(memoryProfile?.supermemory?.enabled || memoryProfile?.mempalace?.local_export_enabled)} detail={memoryHealthDetail} title={memoryStatusLabel} />
+                <HealthChip
+                  label="OpenClaw"
+                  ok={openClawHealthOk}
+                  detail={openClawHealthDetail}
+                  title={openClawSelected ? "OpenClaw is selected as the LLM provider" : "OpenClaw is bypassed because the active LLM provider is not OpenClaw"}
+                />
+                <HealthChip label="Live2D rigs" ok={models.filter((model) => model.type === "live2d").length > 0} title="Live2D rig inventory status" />
                 <HealthChip
                   label="RunPod"
                   ok={Boolean(runpodStatus?.configured)}
                   detail={runpodStatus?.endpoint_id ? "endpoint" : runpodStatus?.has_api_key ? "needs endpoint" : "key"}
+                  title={runpodStatus?.configured ? "RunPod image backend has an endpoint and key" : "RunPod image backend needs configuration"}
                 />
                 <HealthChip
                   label="Live Voice"
                   ok={Boolean(realtimeVoiceStatus?.configured)}
                   detail={realtimeVoiceStatus?.configured ? realtimeVoiceStatus?.voice : "xAI key"}
+                  title={realtimeVoiceStatus?.configured ? "Realtime xAI Live Voice is configured" : "Realtime xAI Live Voice key is missing"}
                 />
               </div>
             </section>
 
             <details className="lilly-card !p-0 [&_summary]:cursor-pointer">
-              <summary className="flex items-center justify-between px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/65 hover:text-white">
+              <summary
+                className="flex items-center justify-between px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/65 hover:text-white"
+                title="Open RunPod image backend settings"
+              >
                 <span>RunPod Image Backend</span>
                 <span className="text-[9px] text-white/45">
                   {runpodStatus?.configured ? "Ready" : runpodStatus?.has_api_key ? "Needs endpoint" : "Needs key"}
@@ -1530,6 +1697,8 @@ export function LillyControlRail({
                   onChange={(event) => setRunpodEndpointDraft(event.target.value)}
                   className="lilly-input !rounded-xl !py-2 !text-sm"
                   placeholder="RunPod serverless endpoint id"
+                  title="RunPod serverless endpoint ID"
+                  aria-label="RunPod serverless endpoint ID"
                 />
                 <div className="flex gap-1.5">
                   <input
@@ -1538,10 +1707,14 @@ export function LillyControlRail({
                     onChange={(event) => setRunpodKeyDraft(event.target.value)}
                     className="lilly-input !rounded-xl !py-2 !text-sm"
                     placeholder={runpodStatus?.has_api_key ? "RunPod key set — leave blank to keep" : "RunPod API key"}
+                    title={runpodKeyTitle}
+                    aria-label="RunPod API key"
                   />
                   <button
                     type="button"
                     onClick={() => setShowRunpodKey((value) => !value)}
+                    title={showRunpodKey ? "Hide RunPod API key" : "Show RunPod API key"}
+                    aria-label={showRunpodKey ? "Hide RunPod API key" : "Show RunPod API key"}
                     className="lilly-btn lilly-btn-ghost !px-2.5 !py-2 !text-[10px]"
                   >
                     {showRunpodKey ? "Hide" : "Show"}
@@ -1553,6 +1726,8 @@ export function LillyControlRail({
                     value={runpodWorkflowDraft}
                     onChange={(event) => setRunpodWorkflowDraft(event.target.value)}
                     className="lilly-input !rounded-xl !py-2 !text-sm"
+                    title="RunPod model workflow profile"
+                    aria-label="RunPod model workflow profile"
                   >
                     {runpodWorkflowOptions.length === 0 ? (
                       <option value="lilly_flux_lora_portrait" className="bg-[var(--ink-800)]">
@@ -1595,6 +1770,8 @@ export function LillyControlRail({
                   type="button"
                   onClick={() => void saveRunpodConfig()}
                   disabled={runpodSaveState === "saving"}
+                  title={runpodSaveTitle}
+                  aria-label="Save RunPod image backend settings"
                   className="lilly-btn w-full !border-rose-400/40 !bg-rose-500/15 !text-rose-100"
                 >
                   {runpodSaveState === "saving" ? "Saving..." : runpodSaveState === "ok" ? "Saved" : runpodSaveState === "err" ? "Failed" : "Save RunPod"}
@@ -1603,7 +1780,10 @@ export function LillyControlRail({
             </details>
 
             <details className="lilly-card !p-0 [&_summary]:cursor-pointer">
-              <summary className="flex items-center justify-between px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-200 hover:text-rose-100">
+              <summary
+                className="flex items-center justify-between px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-200 hover:text-rose-100"
+                title="Open scoped reset controls"
+              >
                 <span>Danger Zone</span>
                 <span className="text-rose-200/70">Scoped resets</span>
               </summary>
@@ -1622,11 +1802,15 @@ export function LillyControlRail({
                   onChange={(event) => setResetConfirm(event.target.value)}
                   className="lilly-input"
                   placeholder="Type RESET to enable"
+                  title="Type RESET to enable memory reset"
+                  aria-label="Type RESET to enable memory reset"
                 />
                 <button
                   type="button"
                   onClick={() => void handleResetMemory()}
                   disabled={resetting || resetConfirm.trim().toUpperCase() !== "RESET"}
+                  title={resetMemoryTitle}
+                  aria-label="Reset memory"
                   className="lilly-btn !border-rose-400/50 !bg-rose-500/20 !text-rose-100 hover:!bg-rose-500/30 w-full disabled:opacity-40"
                 >
                   {resetting ? "Resetting..." : "Reset Memory"}
@@ -1636,6 +1820,7 @@ export function LillyControlRail({
                   onClick={() => void onConversationCleared()}
                   className="lilly-btn lilly-btn-ghost w-full !text-[11px]"
                   title="Clears only the active visible chat. Long-term memory and generated assets are preserved."
+                  aria-label="Clear conversation only"
                 >
                   Clear Conversation Only
                 </button>
@@ -1657,6 +1842,8 @@ export function LillyControlRail({
                 <button
                   type="button"
                   onClick={() => setDiagnosticsVisible((value) => !value)}
+                  title={diagnosticsVisible ? "Hide diagnostics panel" : "Show diagnostics panel"}
+                  aria-label={diagnosticsVisible ? "Hide diagnostics panel" : "Show diagnostics panel"}
                   className="lilly-btn lilly-btn-ghost shrink-0 !px-3 !py-2 !text-[10px]"
                 >
                   {diagnosticsVisible ? "Hide" : "Show"}
@@ -1687,27 +1874,35 @@ export function LillyControlRail({
       </div>
     </aside>
   );
-}
+});
 
 function DefRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2">
       <dt className="text-[9px] font-semibold uppercase tracking-[0.22em] text-white/45">{label}</dt>
-      <dd className={`max-w-[60%] truncate text-right text-white/85 ${mono ? "font-mono text-[10px]" : "font-semibold"}`}>{value}</dd>
+      <dd
+        className={`max-w-[60%] truncate text-right text-white/85 ${mono ? "font-mono text-[10px]" : "font-semibold"}`}
+        title={`${label}: ${value}`}
+      >
+        {value}
+      </dd>
     </div>
   );
 }
 
-function HealthChip({ label, ok, detail }: { label: string; ok: boolean; detail?: string }) {
+function HealthChip({ label, ok, detail, title }: { label: string; ok: boolean; detail?: string; title?: string }) {
+  const resolvedDetail = detail || (ok ? "ok" : "check");
   return (
     <div
-      className={`flex items-center gap-1.5 rounded-full border px-2 py-1.5 ${
+      title={title ?? `${label}: ${resolvedDetail}`}
+      aria-label={`${label}: ${resolvedDetail}`}
+      className={`flex min-w-0 items-center gap-1 rounded-full border px-2 py-1.5 ${
         ok ? "border-emerald-300/35 bg-emerald-500/10 text-emerald-100" : "border-amber-300/35 bg-amber-400/10 text-amber-100"
       }`}
     >
       <span className={`inline-block h-1.5 w-1.5 rounded-full ${ok ? "bg-emerald-300" : "bg-amber-300"}`} />
-      <span className="font-semibold tracking-[0.18em]">{label}</span>
-      <span className="ml-auto text-[9px] opacity-70">{detail || (ok ? "ok" : "set")}</span>
+      <span className="min-w-0 truncate font-semibold tracking-[0.18em]">{label}</span>
+      <span className="ml-auto shrink-0 text-[9px] opacity-70">{resolvedDetail}</span>
     </div>
   );
 }
@@ -1719,6 +1914,7 @@ interface VoicePreviewButtonProps {
   apiKey?: string;
   voiceLabel?: string;
   disabled?: boolean;
+  disabledReason?: string;
   onFeedback?: (notice: { kind: "info" | "success" | "error"; message: string } | null) => void;
 }
 
@@ -1729,6 +1925,7 @@ export function VoicePreviewButton({
   apiKey,
   voiceLabel,
   disabled = false,
+  disabledReason,
   onFeedback,
 }: VoicePreviewButtonProps) {
   const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
@@ -1791,11 +1988,22 @@ export function VoicePreviewButton({
 
   useEffect(() => () => stop(), [stop]);
 
+  const actionLabel = state === "playing" ? "Stop generated TTS preview" : "Preview generated TTS voice";
+  const actionTitle =
+    disabledReason ??
+    (state === "loading"
+      ? "Loading generated TTS preview"
+      : state === "playing"
+        ? "Stop generated TTS preview"
+        : `Preview ${voiceLabel ?? voice}`);
+
   return (
     <button
       type="button"
       onClick={() => (disabled ? undefined : state === "idle" ? void play() : stop())}
       disabled={disabled}
+      title={actionTitle}
+      aria-label={actionLabel}
       className={`rounded-xl border px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
         disabled
           ? "cursor-not-allowed border-white/10 bg-white/[0.02] text-white/35"

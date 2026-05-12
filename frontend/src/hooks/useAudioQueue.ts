@@ -132,6 +132,7 @@ export function useAudioQueue() {
         const audio = new Audio(cachedAudio.url);
         audio.crossOrigin = "anonymous";
         activeAudioRef.current = audio;
+        let settled = false;
 
         const cleanup = () => {
           disconnectRef.current();
@@ -145,28 +146,23 @@ export function useAudioQueue() {
           audio.load(); // Release internal audio resources
         };
 
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve();
+        };
+
         audio.oncanplay = () => {
           connectRef.current(audio);
         };
 
-        audio.onended = () => {
-          cleanup();
-          resolve();
-        };
+        audio.onended = finish;
 
-        audio.onerror = () => {
-          cleanup();
-          resolve();
-        };
+        audio.onerror = finish;
 
         audio.play().catch(() => {
-          const resumePlay = () => {
-            audio.play().catch(() => {});
-            document.removeEventListener("click", resumePlay);
-            document.removeEventListener("keydown", resumePlay);
-          };
-          document.addEventListener("click", resumePlay, { once: true });
-          document.addEventListener("keydown", resumePlay, { once: true });
+          finish();
         });
       });
     },

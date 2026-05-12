@@ -378,10 +378,9 @@ export function useChat() {
           return null;
         }
 
-        console.error("Chat error:", err);
         const errorMsg: ChatMessage = {
           role: "assistant",
-          text: "Sorry, I couldn't respond right now...",
+          text: "Sorry, I couldn't get that response through cleanly. Your message stayed in the chat. Tap Regen to try again.",
           expression: "neutral",
           modelExpression: undefined,
           responseMode: "grounding",

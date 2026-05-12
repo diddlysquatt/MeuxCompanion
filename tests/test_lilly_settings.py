@@ -1,4 +1,5 @@
 import json
+import threading
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,6 +23,7 @@ class LillySettingsTests(unittest.TestCase):
         self.assertIn("mempalace", config)
         self.assertIn("voice_realtime", config)
         self.assertIn("runpod", config)
+        self.assertIn("replicate", config)
         self.assertIn("avatar", config)
         self.assertIn("experience", config)
         self.assertEqual(config["openclaw"]["agent_id"], "main")
@@ -47,6 +49,8 @@ class LillySettingsTests(unittest.TestCase):
         self.assertFalse(config["runpod"]["enabled"])
         self.assertEqual(config["runpod"]["base_url"], "https://api.runpod.ai/v2")
         self.assertIn("lilly_flux_lora_portrait", config["runpod"]["workflows"])
+        self.assertFalse(config["replicate"]["enabled"])
+        self.assertEqual(config["replicate"]["default_model"], "replicate:aisha-ai-official/nsfw-flux-dev")
         self.assertEqual(config["llm"]["provider"], "deepseek")
         self.assertEqual(config["llm"]["base_url"], "https://api.deepseek.com")
         self.assertEqual(config["llm"]["model"], "deepseek-v4-flash")
@@ -61,6 +65,7 @@ class LillySettingsTests(unittest.TestCase):
                 "avatar": {"fal_api_key": "fal_abcdefghijklmnopqrstuvwxyz"},
                 "voice_realtime": {"api_key": "xai_abcdefghijklmnopqrstuvwxyz"},
                 "runpod": {"api_key": "rpa_abcdefghijklmnopqrstuvwxyz"},
+                "replicate": {"api_token": "r8_abcdefghijklmnopqrstuvwxyz"},
             }
         )
 
@@ -69,6 +74,7 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(masked["avatar"]["fal_api_key"], "fal_...wxyz")
         self.assertEqual(masked["voice_realtime"]["api_key"], "xai_...wxyz")
         self.assertEqual(masked["runpod"]["api_key"], "rpa_...wxyz")
+        self.assertEqual(masked["replicate"]["api_token"], "r8_a...wxyz")
 
     def test_settings_endpoint_round_trips_lilly_sections(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -403,6 +409,42 @@ class LillySettingsTests(unittest.TestCase):
         self.assertTrue(body["blocked"])
         self.assertEqual(body["category"], "minor_safety")
 
+    def test_image_generation_missing_key_returns_actionable_failure(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            with patch.object(config_service, "CONFIG_PATH", config_path), patch(
+                "backend.services.avatar_assets._get_fal_key",
+                return_value=None,
+            ):
+                client = TestClient(main_app.app)
+                response = client.post(
+                    "/api/avatar/generate-base",
+                    json={"prompt": "warm portrait", "nsfw": False, "character_id": "lilly"},
+                )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["failed"])
+        self.assertEqual(body["reason"], "missing_provider_key")
+        self.assertIn("Provider tokens", body["recovery"])
+
+    def test_image_generation_validation_failure_points_to_repair(self):
+        with patch(
+            "backend.api.avatar.generate_base_avatar",
+            side_effect=RuntimeError("Generated image failed validation: all_black. The broken asset was hidden for review."),
+        ):
+            client = TestClient(main_app.app)
+            response = client.post(
+                "/api/avatar/generate-base",
+                json={"prompt": "warm portrait", "nsfw": False, "character_id": "lilly"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["failed"])
+        self.assertEqual(body["reason"], "image_validation_failed")
+        self.assertIn("Open Repair", body["recovery"])
+
     def test_switch_llm_enables_openclaw_provider_route(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             config_path = Path(tmpdir) / "config.json"
@@ -474,6 +516,45 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(tiktok_body["tts"]["provider"], "tiktok")
         self.assertEqual(tiktok_body["tts"]["voice"], "en_us_001")
         self.assertIsNone(tiktok_body["tts"]["api_key"])
+
+    def test_parallel_settings_updates_preserve_both_sections(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            with patch.object(config_service, "CONFIG_PATH", config_path):
+                client = TestClient(main_app.app)
+                barrier = threading.Barrier(2)
+                errors: list[str] = []
+
+                def post_update(payload: dict) -> None:
+                    try:
+                        barrier.wait(timeout=5)
+                        response = client.post("/api/config", json=payload)
+                        self.assertEqual(response.status_code, 200)
+                    except Exception as exc:  # pragma: no cover - failure surfaced after threads join
+                        errors.append(str(exc))
+
+                threads = [
+                    threading.Thread(
+                        target=post_update,
+                        args=({"experience": {"stage_zoom": 1.33, "stage_framing": "full"}},),
+                    ),
+                    threading.Thread(
+                        target=post_update,
+                        args=({"supermemory": {"container_tag": "parallel_lilly", "shadow_sync": False}},),
+                    ),
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=10)
+
+                raw = config_service.load_config()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(raw["experience"]["stage_zoom"], 1.33)
+        self.assertEqual(raw["experience"]["stage_framing"], "full")
+        self.assertEqual(raw["supermemory"]["container_tag"], "parallel_lilly")
+        self.assertFalse(raw["supermemory"]["shadow_sync"])
 
 
 if __name__ == "__main__":

@@ -123,6 +123,10 @@ export function useRealtimeVoiceSession() {
         onMicLevel: setMicLevel,
         onOutputAudio: setOutputAudioActive,
         onConnectionProblem: (message) => {
+          clientRef.current?.close();
+          clientRef.current = null;
+          setMicLevel(0);
+          setOutputAudioActive(false);
           setError(message);
           setState("error");
         },

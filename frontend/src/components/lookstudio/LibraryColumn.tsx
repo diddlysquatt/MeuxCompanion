@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNowMs } from "../../hooks/useNowMs";
 import type { AvatarAsset, AvatarOutfit } from "../../types";
 import { getLookPackStatusLabel, normalizeLookPackStatus } from "../../lib/lookPackStatus";
@@ -38,10 +38,10 @@ interface LibraryColumnProps {
   onAssetFilterChange: (filter: AssetFilter) => void;
   onLookPackFilterChange: (filter: LookPackFilter) => void;
   onSelectAsset: (assetId: string) => void;
-  onApplyOutfit: (outfit: AvatarOutfit) => void;
-  onCompleteOutfit: (outfit: AvatarOutfit) => void;
-  onDeleteOutfit: (outfitId: string) => void;
-  onSaveCurrentLook: () => void;
+  onApplyOutfit: (outfit: AvatarOutfit) => void | Promise<void>;
+  onCompleteOutfit: (outfit: AvatarOutfit) => void | Promise<void>;
+  onDeleteOutfit: (outfitId: string) => void | Promise<void>;
+  onSaveCurrentLook: () => void | Promise<void>;
   onOutfitNameChange: (value: string) => void;
   onOutfitTagsChange: (value: string) => void;
   // New per-asset menu actions
@@ -53,7 +53,7 @@ interface LibraryColumnProps {
   onDeleteAsset?: (assetId: string) => void;
 }
 
-export function LibraryColumn({
+export const LibraryColumn = memo(function LibraryColumn({
   assets,
   outfits,
   activeAssetId,
@@ -83,6 +83,7 @@ export function LibraryColumn({
   onToggleAssetHidden,
   onDeleteAsset,
 }: LibraryColumnProps) {
+  const assetById = useMemo(() => new Map(assets.map((asset) => [asset.id, asset])), [assets]);
   const renderableAssets = useMemo(
     () => assets.filter((asset) => asset.image_usable !== false && !asset.hidden),
     [assets]
@@ -112,7 +113,7 @@ export function LibraryColumn({
 
   const filteredOutfits = useMemo(() => {
     const resolveAssetById = (assetId: string | null | undefined) =>
-      assets.find((asset) => asset.id === assetId) ?? null;
+      (assetId ? assetById.get(assetId) : null) ?? null;
     return outfits.filter((outfit) => {
       if (lookPackFilter === "all") return true;
       const previewAsset =
@@ -127,23 +128,31 @@ export function LibraryColumn({
       }
       return normalizeLookPackStatus(outfit) === lookPackFilter;
     });
-  }, [assets, lookPackFilter, outfits]);
+  }, [assetById, lookPackFilter, outfits]);
 
   // ---- Currently Applied banner data ----
   const appliedOutfit = outfits.find((outfit) => outfit.id === activeOutfitId) ?? null;
-  const appliedAsset = assets.find((asset) => asset.id === activeAssetId) ?? null;
+  const appliedAsset = activeAssetId ? assetById.get(activeAssetId) ?? null : null;
   const appliedPreview =
     appliedAsset?.local_url ??
     (appliedOutfit
-      ? assets.find(
-          (asset) =>
-            asset.id === appliedOutfit.preview_asset_id ||
-            asset.id === appliedOutfit.expression_base_asset_id ||
-            asset.id === appliedOutfit.slots.fullbody
+      ? (
+          (appliedOutfit.preview_asset_id ? assetById.get(appliedOutfit.preview_asset_id) : null) ??
+          (appliedOutfit.expression_base_asset_id ? assetById.get(appliedOutfit.expression_base_asset_id) : null) ??
+          (appliedOutfit.slots.fullbody ? assetById.get(appliedOutfit.slots.fullbody) : null)
         )?.local_url ?? null
       : null);
   const appliedName = appliedOutfit?.name ?? appliedAsset?.category ?? "Custom look";
   const expressionRootForSave = expressionRootAsset ?? null;
+  const expressionRootFaceCount = Object.keys(expressionRootForSave?.expression_variants ?? {}).length;
+  const expressionRootTalkCount = Object.keys(expressionRootForSave?.talk_variants ?? {}).length;
+  const expressionRootState = !expressionRootForSave
+    ? "No root"
+    : expressionRootForSave.image_usable === false
+      ? "Broken root"
+      : expressionRootForSave.hidden
+        ? "Hidden root"
+        : `${expressionRootForSave.category ?? "Root"} ready`;
   const savePackDisabledReason = !expressionRootForSave
     ? "Pick an active ready look first."
     : expressionRootForSave.image_usable === false
@@ -161,7 +170,7 @@ export function LibraryColumn({
       <section className="lilly-card order-1 flex items-center gap-3 !p-3">
         <div className="grid h-14 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-[rgba(6,8,14,0.55)]">
           {appliedPreview ? (
-            <img src={appliedPreview} alt={appliedName} className="h-full w-full object-cover object-top" />
+            <img src={appliedPreview} alt={appliedName} className="h-full w-full object-cover object-top" decoding="async" />
           ) : (
             <span className="text-[9px] uppercase tracking-[0.18em] text-white/40">none</span>
           )}
@@ -177,11 +186,18 @@ export function LibraryColumn({
             <button
               type="button"
               onClick={() => onEditAssetInWorkshop(appliedAsset.id)}
-              className="mt-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-rose-200/85 transition hover:text-rose-100 focus:outline-none"
+              title={`Open ${appliedName} in Workshop.`}
+              aria-label={`Edit ${appliedName} in Workshop`}
+              className="mt-1 inline-flex min-h-6 items-center rounded-full px-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-rose-200/85 transition hover:text-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
             >
               Edit this look →
             </button>
           )}
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <AppliedStatePill label="Root" value={expressionRootState} />
+            <AppliedStatePill label="Faces" value={`${expressionRootFaceCount}/${REQUIRED_FACE_KEYS}`} />
+            <AppliedStatePill label="Talk" value={`${expressionRootTalkCount}/${REQUIRED_FACE_KEYS}`} />
+          </div>
         </div>
       </section>
 
@@ -200,13 +216,14 @@ export function LibraryColumn({
           {LOOK_PACK_FILTERS.map((filter) => {
             const active = lookPackFilter === filter.id;
             return (
-              <button
-                key={filter.id}
-                type="button"
-                onClick={() => onLookPackFilterChange(filter.id)}
-                className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
-                  active
-                    ? "border-cyan-300/45 bg-cyan-400/12 text-cyan-100"
+                <button
+                  key={filter.id}
+                  type="button"
+                  onClick={() => onLookPackFilterChange(filter.id)}
+                  title={`Show ${filter.label.toLowerCase()} look packs.`}
+                  className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                    active
+                      ? "border-cyan-300/45 bg-cyan-400/12 text-cyan-100"
                     : "border-white/10 bg-white/[0.02] text-white/55 hover:text-white"
                 }`}
               >
@@ -218,10 +235,10 @@ export function LibraryColumn({
         <div className="min-h-0 space-y-2 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
           {filteredOutfits.map((outfit) => {
             const previewAsset =
-              assets.find((asset) => asset.id === outfit.preview_asset_id) ??
-              assets.find((asset) => asset.id === outfit.expression_base_asset_id) ??
-              assets.find((asset) => asset.id === outfit.slots.fullbody) ??
-              assets.find((asset) => asset.id === outfit.slots.top);
+              (outfit.preview_asset_id ? assetById.get(outfit.preview_asset_id) : null) ??
+              (outfit.expression_base_asset_id ? assetById.get(outfit.expression_base_asset_id) : null) ??
+              (outfit.slots.fullbody ? assetById.get(outfit.slots.fullbody) : null) ??
+              (outfit.slots.top ? assetById.get(outfit.slots.top) : null);
             const active = outfit.id === activeOutfitId;
             const faceCount = Object.keys(outfit.expression_variants ?? {}).length;
             const talkCount = Object.keys(outfit.talk_variants ?? {}).length;
@@ -236,8 +253,9 @@ export function LibraryColumn({
                 : status === "partial"
                   ? "border-amber-300/35 bg-amber-400/10 text-amber-100"
                   : status === "broken"
-                    ? "border-rose-300/35 bg-rose-400/12 text-rose-100"
-                    : "border-white/10 bg-white/[0.03] text-white/55";
+                  ? "border-rose-300/35 bg-rose-400/12 text-rose-100"
+                  : "border-white/10 bg-white/[0.03] text-white/55";
+            const statusTitle = getLookPackStatusTitle(outfit, status, faceCount, talkCount);
             return (
               <div
                 key={outfit.id}
@@ -248,12 +266,21 @@ export function LibraryColumn({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-semibold text-white">{outfit.name}</div>
-                    <span className={`mt-1 inline-block rounded-full border px-1.5 py-0.5 text-[10px] uppercase tracking-[0.16em] ${statusClass}`}>
+                    <span
+                      className={`mt-1 inline-block rounded-full border px-1.5 py-0.5 text-[10px] uppercase tracking-[0.16em] ${statusClass}`}
+                      title={statusTitle}
+                    >
                       {getLookPackStatusLabel(status)}
                     </span>
                   </div>
                   {previewAsset?.local_url && (
-                    <img src={previewAsset.local_url} alt={outfit.name} className="h-16 w-14 shrink-0 rounded-xl object-cover" />
+                    <img
+                      src={previewAsset.local_url}
+                      alt={outfit.name}
+                      className="h-16 w-14 shrink-0 rounded-xl object-cover"
+                      loading="lazy"
+                      decoding="async"
+                    />
                   )}
                 </div>
                 {/* Two-bar coverage so the same pack tile reads like the hero column */}
@@ -265,6 +292,7 @@ export function LibraryColumn({
                   <button
                     type="button"
                     onClick={() => onApplyOutfit(outfit)}
+                    title={`Apply ${outfit.name} to the stage.`}
                     className="flex-1 rounded-xl border border-rose-300/45 bg-rose-500/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-rose-100 transition hover:bg-rose-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
                   >
                     Use
@@ -325,7 +353,7 @@ export function LibraryColumn({
                         : "bg-gradient-to-r from-rose-500 to-amber-400 text-white shadow-[0_4px_14px_-4px_rgba(255,94,143,0.6)]"
                       : "border border-white/10 bg-white/[0.02] text-white/60 hover:text-white"
                   }`}
-                  title={spicy ? "18+ category" : undefined}
+                  title={spicy ? `Show ${filter} looks. 18+ category.` : `Show ${filter} looks.`}
                 >
                   {spicy && (
                     <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${active ? "bg-white/85" : "bg-rose-400/85"}`} />
@@ -410,6 +438,18 @@ export function LibraryColumn({
       </section>
     </div>
   );
+});
+
+function AppliedStatePill({ label, value }: { label: string; value: string }) {
+  return (
+    <span
+      className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-white/8 bg-white/[0.025] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-white/55"
+      title={`${label}: ${value}`}
+    >
+      <span className="text-white/35">{label}</span>
+      <span className="truncate text-white/72">{value}</span>
+    </span>
+  );
 }
 
 interface CoverageRowProps {
@@ -440,6 +480,28 @@ function CoverageRow({ label, pct, available, required, tone }: CoverageRowProps
   );
 }
 
+function summarizeMissingExpressions(keys: string[]) {
+  if (keys.length === 0) return "no named missing expressions";
+  const preview = keys.slice(0, 4).join(", ");
+  return keys.length > 4 ? `${preview}, +${keys.length - 4} more` : preview;
+}
+
+function getLookPackStatusTitle(
+  outfit: AvatarOutfit,
+  status: ReturnType<typeof normalizeLookPackStatus>,
+  faceCount: number,
+  talkCount: number
+) {
+  const missing = outfit.look_pack_missing ?? [];
+  const coverage = `${faceCount}/${REQUIRED_FACE_KEYS} face variants, ${talkCount}/${REQUIRED_FACE_KEYS} talking variants`;
+  if (status === "ready") return `Look pack ready: ${coverage}.`;
+  if (status === "partial") {
+    return `Partial look pack: ${coverage}. Missing ${summarizeMissingExpressions(missing)}. Complete missing rebuilds only absent variants.`;
+  }
+  if (status === "broken") return `Broken look pack: ${coverage}. Open Repair for hidden or unusable source assets.`;
+  return `Missing look pack: ${coverage}. Complete missing builds the required face and talking variants.`;
+}
+
 interface OutfitOverflowMenuProps {
   outfit: AvatarOutfit;
   status: ReturnType<typeof normalizeLookPackStatus>;
@@ -459,6 +521,9 @@ function OutfitOverflowMenu({
 }: OutfitOverflowMenuProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const menuItemCount = status !== "ready" ? 2 : 1;
+  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number; width: number } | null>(null);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -469,44 +534,75 @@ function OutfitOverflowMenu({
     return () => document.removeEventListener("mousedown", handler);
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!open || !buttonRef.current) return undefined;
+    const updatePosition = () => {
+      const rect = buttonRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = 160;
+      const estimatedHeight = menuItemCount * 34;
+      const left = Math.min(Math.max(8, rect.right - width), window.innerWidth - width - 8);
+      const top = rect.top >= estimatedHeight + 12
+        ? rect.top - estimatedHeight - 4
+        : rect.bottom + 4;
+      setMenuPosition({ left, top, width });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [menuItemCount, open]);
+
   const isDeleting = deletingOutfitId === outfit.id;
+  const missingExpressions = outfit.look_pack_missing ?? [];
+  const completeTitle = generatingPack
+    ? "Wait for the current pack generation to finish."
+    : `Build only missing face/talking variants for ${outfit.name}: ${summarizeMissingExpressions(missingExpressions)}. Existing variants stay unchanged.`;
 
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((value) => !value)}
         className="grid h-8 w-8 place-items-center rounded-xl border border-white/10 bg-white/[0.02] text-white/65 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
-        aria-label="More actions"
+        aria-label={`More actions for ${outfit.name}`}
         aria-haspopup="menu"
         aria-expanded={open}
-        title="More actions"
+        title={`More actions for ${outfit.name}`}
       >
         ⋮
       </button>
-      {open && (
+      {open && menuPosition && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-30 mt-1 w-40 overflow-hidden rounded-xl border border-white/10 bg-[var(--ink-800)]/95 shadow-xl backdrop-blur"
+          className="fixed z-[120] overflow-hidden rounded-xl border border-white/10 bg-[var(--ink-800)]/95 shadow-xl backdrop-blur"
+          style={{ left: menuPosition.left, top: menuPosition.top, width: menuPosition.width }}
         >
           {status !== "ready" && (
             <button
               type="button"
               role="menuitem"
               disabled={generatingPack}
+              aria-label={`Complete missing look-pack variants for ${outfit.name}`}
+              title={completeTitle}
               onClick={() => {
                 setOpen(false);
                 onComplete();
               }}
               className="block w-full px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-100 transition hover:bg-amber-400/10 disabled:opacity-40"
             >
-              Complete pack
+              Complete missing
             </button>
           )}
           <button
             type="button"
             role="menuitem"
             disabled={isDeleting}
+            title={isDeleting ? `Deleting ${outfit.name}...` : `Delete ${outfit.name}.`}
             onClick={() => {
               setOpen(false);
               onDelete();
@@ -548,6 +644,7 @@ function AssetTile({
 }: AssetTileProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const assetLabel = `${asset.category || "look"}${caption ? `: ${caption}` : ""}`;
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -561,7 +658,7 @@ function AssetTile({
   return (
     <div
       ref={containerRef}
-          className="relative min-w-0"
+      className="relative min-w-0"
       onContextMenu={(event) => {
         event.preventDefault();
         setMenuOpen(true);
@@ -570,6 +667,8 @@ function AssetTile({
       <button
         type="button"
         onClick={onSelect}
+        aria-label={`Select ${assetLabel}`}
+        title={`Select ${asset.category || "look"}${asset.is_primary ? " primary" : ""}. ${caption || "Generated portrait."}`}
         className={`group relative block w-full overflow-hidden rounded-[18px] border text-left transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
           active
             ? "border-rose-300/60 shadow-[0_8px_32px_-6px_rgba(255,94,143,0.55)]"
@@ -581,6 +680,8 @@ function AssetTile({
         <img
           src={asset.local_url}
           alt={asset.prompt}
+          loading="lazy"
+          decoding="async"
           className="aspect-[4/5] w-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
         />
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[rgba(0,0,0,0.9)] via-[rgba(0,0,0,0.35)] to-transparent px-2.5 py-1.5">
@@ -613,19 +714,21 @@ function AssetTile({
           setMenuOpen((value) => !value);
         }}
         className="absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-full border border-white/10 bg-[rgba(6,8,14,0.7)] text-[14px] text-white/75 backdrop-blur transition hover:bg-[rgba(6,8,14,0.9)] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
-        aria-label="Asset actions"
+        aria-label={`Asset actions for ${assetLabel}`}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
+        title={`Asset actions for ${assetLabel}`}
       >
         ⋮
       </button>
       {menuOpen && (
         <div
           role="menu"
-          className="absolute right-1.5 top-9 z-30 w-44 overflow-hidden rounded-xl border border-white/10 bg-[var(--ink-800)]/95 shadow-xl backdrop-blur"
+          className="absolute left-1.5 right-1.5 top-7 z-30 overflow-hidden rounded-xl border border-white/10 bg-[var(--ink-800)]/95 shadow-xl backdrop-blur"
         >
           <AssetMenuItem
-            label={asset.is_primary ? "Already primary" : "Set as primary"}
+            label={asset.is_primary ? "Primary" : "Set primary"}
+            title={asset.is_primary ? "This look is already the primary portrait." : "Set this look as the primary portrait."}
             disabled={asset.is_primary}
             onClick={() => {
               setMenuOpen(false);
@@ -633,14 +736,16 @@ function AssetTile({
             }}
           />
           <AssetMenuItem
-            label="Edit in Workshop"
+            label="Edit"
+            title="Edit this look in Workshop."
             onClick={() => {
               setMenuOpen(false);
               onEdit();
             }}
           />
           <AssetMenuItem
-            label="Save as Look Pack"
+            label="Save pack"
+            title="Save this look as a reusable Look Pack."
             onClick={() => {
               setMenuOpen(false);
               onSaveAsPack();
@@ -648,6 +753,7 @@ function AssetTile({
           />
           <AssetMenuItem
             label={asset.hidden ? "Restore" : "Hide"}
+            title={asset.hidden ? "Restore this look to the visible library." : "Hide this look from the visible library."}
             onClick={() => {
               setMenuOpen(false);
               onToggleHidden();
@@ -656,6 +762,7 @@ function AssetTile({
           {onDelete && (
             <AssetMenuItem
               label="Delete"
+              title="Delete this generated look."
               destructive
               onClick={() => {
                 setMenuOpen(false);
@@ -672,18 +779,20 @@ function AssetTile({
 interface AssetMenuItemProps {
   label: string;
   onClick: () => void;
+  title?: string;
   disabled?: boolean;
   destructive?: boolean;
 }
 
-function AssetMenuItem({ label, onClick, disabled, destructive }: AssetMenuItemProps) {
+function AssetMenuItem({ label, onClick, title, disabled, destructive }: AssetMenuItemProps) {
   return (
     <button
       type="button"
       role="menuitem"
       disabled={disabled}
       onClick={onClick}
-      className={`block w-full px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.18em] transition disabled:opacity-40 ${
+      title={title ?? label}
+      className={`block w-full px-2.5 py-1.5 text-left text-[10px] font-semibold uppercase tracking-[0.18em] transition disabled:opacity-40 ${
         destructive ? "text-rose-100 hover:bg-rose-500/15" : "text-white/80 hover:bg-white/[0.05] hover:text-white"
       }`}
     >

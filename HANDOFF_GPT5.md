@@ -1,5 +1,7 @@
 # LillyCompanion — Handoff for GPT‑5
 
+> Historical note, 2026-05-11: this is the older backend handoff and is superseded by `HANDOFF_GPT5_v2.md`. For current run/build/provider/smoke instructions and the active work queue, start with `README.md` and `docs/LILLY_WORKBENCH_POLISH_PLAN.md`. Keep this file only for historical context and verify every claim against the live repo before implementing.
+
 You're picking up LillyCompanion from a session that focused almost exclusively on
 frontend / UX polish. The goal of the next phase is to make the backend match the
 ambitions the UI now implies: NSFW‑aware companion, multi‑provider LLM, multi

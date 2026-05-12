@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "audit:build-output": "node ../scripts/lilly_build_output_audit.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
     "smoke:browser": "node ../scripts/lilly_browser_smoke.mjs"

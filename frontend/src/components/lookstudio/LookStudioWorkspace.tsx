@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AvatarAsset, AvatarOutfit, LillySettings } from "../../types";
 import {
   EXPRESSION_PACKS,
@@ -8,7 +8,7 @@ import {
   expressionsForPack,
   type ExpressionPackId,
 } from "../../data/expressionPalette";
-import { loadLoraSelection, saveLoraSelection, type SelectedLora } from "../../data/imageProviders";
+import { IMAGE_PROVIDER_PRESETS, loadLoraSelection, saveLoraSelection, type SelectedLora } from "../../data/imageProviders";
 import {
   HeroPreviewColumn,
   type ExpressionGenerationJob,
@@ -66,22 +66,33 @@ interface LookStudioWorkspaceProps {
 
 type NarrowTab = "library" | "hero" | "workshop";
 
+function lookStudioFailureText(data: Record<string, unknown>) {
+  const detailObject = typeof data.detail === "object" && data.detail !== null ? data.detail as Record<string, unknown> : null;
+  const detail = String(detailObject?.detail || data.detail || data.reason || "").trim();
+  const recovery = String(data.recovery || detailObject?.recovery || "").trim();
+  return { detail, recovery };
+}
+
 function describeLookStudioImageFailure(data: Record<string, unknown>, responseStatus: number): string {
-  const detail = String(data.detail || data.reason || "").trim();
+  const { detail, recovery } = lookStudioFailureText(data);
   const lower = detail.toLowerCase();
   if (data.blocked) {
     return detail ? `Safety blocked this image request: ${detail}` : "Safety blocked this image request.";
   }
   if (data.refused) {
     if (lower.includes("fal") || lower.includes("nsfw") || lower.includes("adult") || lower.includes("refus")) {
-      return `FAL refused this generation. Use RunPod ComfyUI or a verified LoRA-capable adult endpoint. ${detail}`;
+      return `The selected image provider refused this generation. Switch to a Replicate Aisha endpoint or RunPod ComfyUI when available. ${detail}`;
     }
     return detail ? `The selected image model refused this request: ${detail}` : "The selected image model refused this request.";
+  }
+  if (data.failed) {
+    const base = detail || (responseStatus ? `Image job failed with HTTP ${responseStatus}.` : "No image returned.");
+    return recovery ? `${base} ${recovery}` : base;
   }
   return detail || (responseStatus ? `Image job failed with HTTP ${responseStatus}.` : "No image returned.");
 }
 
-export function LookStudioWorkspace({
+export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   open,
   characterId,
   characterName,
@@ -127,6 +138,7 @@ export function LookStudioWorkspace({
   const [expressionLoras, setExpressionLoras] = useState<SelectedLora[]>(() => loadLoraSelection());
   const [failedExpressionJobs, setFailedExpressionJobs] = useState<FailedExpressionJob[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<"provider" | "repair">("provider");
   const [workshopMode, setWorkshopMode] = useState<WorkshopMode>("new_base");
   const [narrowTab, setNarrowTab] = useState<NarrowTab>("library");
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -180,6 +192,30 @@ export function LookStudioWorkspace({
   const expressionLorasForModel = useMemo(
     () => (expressionModelAcceptsLoras ? expressionLoras : []),
     [expressionLoras, expressionModelAcceptsLoras]
+  );
+  const activeProviderEndpoint = useMemo(() => {
+    if (workshopMode === "new_base") {
+      return nsfwOn
+        ? settings?.avatar?.nsfw_default_model || "fal-ai/flux-lora"
+        : settings?.avatar?.default_model || "fal-ai/ideogram/character";
+    }
+    return nsfwOn
+      ? settings?.avatar?.nsfw_edit_model || "fal-ai/flux-pro/kontext"
+      : settings?.avatar?.edit_model || "fal-ai/flux-pro/kontext";
+  }, [
+    nsfwOn,
+    settings?.avatar?.default_model,
+    settings?.avatar?.edit_model,
+    settings?.avatar?.nsfw_default_model,
+    settings?.avatar?.nsfw_edit_model,
+    workshopMode,
+  ]);
+  const activeProviderPreset = useMemo(
+    () => IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === activeProviderEndpoint) ?? null,
+    [activeProviderEndpoint]
+  );
+  const activeProviderAcceptsLoras = Boolean(
+    activeProviderPreset?.acceptsLoras || activeProviderEndpoint.toLowerCase().includes("lora")
   );
 
   // ---- Focus + body scroll lock ----
@@ -386,7 +422,7 @@ export function LookStudioWorkspace({
               }),
             });
             const data = await response.json().catch(() => ({}));
-            if (!response.ok || data.blocked || data.refused || !data.asset) {
+            if (!response.ok || data.blocked || data.refused || data.failed || !data.asset) {
               failed += 1;
               const detail = describeLookStudioImageFailure(data, response.status);
               runFailures.push({ expressionKey: job.expressionKey, talkVariant: job.talkVariant, detail });
@@ -431,7 +467,7 @@ export function LookStudioWorkspace({
           }),
         });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.blocked || data.refused) {
+        if (!response.ok || data.blocked || data.refused || data.failed) {
           throw new Error(describeLookStudioImageFailure(data, response.status));
         }
         if (!data.asset) throw new Error("Expression generation did not return an image.");
@@ -639,6 +675,20 @@ export function LookStudioWorkspace({
     [onSelectAsset]
   );
 
+  const handleSetAssetPrimary = useCallback(
+    (assetId: string) => {
+      void updateAssetMeta(assetId, { is_primary: true });
+    },
+    [updateAssetMeta]
+  );
+
+  const handleToggleAssetHidden = useCallback(
+    (asset: AvatarAsset) => {
+      void updateAssetMeta(asset.id, { hidden: !asset.hidden });
+    },
+    [updateAssetMeta]
+  );
+
   const handleOpenWorkshopFor = useCallback(
     (mode: WorkshopMode, expressionKey?: string) => {
       setWorkshopMode(mode);
@@ -689,6 +739,36 @@ export function LookStudioWorkspace({
     parts.push(`${outfits.length} pack${outfits.length === 1 ? "" : "s"}`);
     return parts.join(" · ");
   }, [outfits.length, renderableAssets.length]);
+  const activeGenerationBanner = useMemo(() => {
+    if (generating) {
+      return {
+        title: "Generating a new look from scratch",
+        detail: "Image request is running. The new image will appear at the top of Look Library and become the hero portrait when it returns.",
+        tone: "rose" as const,
+      };
+    }
+    if (editing) {
+      return {
+        title: "Creating an edited variant",
+        detail: "The selected look is being used as the source. The original image will be preserved.",
+        tone: "fuchsia" as const,
+      };
+    }
+    if (generatingExpression !== "idle") {
+      return {
+        title: expressionProgress
+          ? `${expressionProgress.label}: ${expressionProgress.current}`
+          : "Building expression/talking variants",
+        detail: expressionProgress
+          ? `${expressionProgress.completed}/${expressionProgress.total} complete${
+              expressionProgress.failed ? ` · ${expressionProgress.failed} failed` : ""
+            }`
+          : "Variants attach to the active hero portrait.",
+        tone: "amber" as const,
+      };
+    }
+    return null;
+  }, [editing, expressionProgress, generating, generatingExpression]);
 
   if (!open) return null;
 
@@ -711,16 +791,16 @@ export function LookStudioWorkspace({
       onLookPackFilterChange={setLookPackFilter}
       onSelectAsset={onSelectAsset}
       onApplyOutfit={handleApplyOutfit}
-      onCompleteOutfit={(outfit) => void completeLookPack(outfit)}
-      onDeleteOutfit={(outfitId) => void handleDeleteOutfit(outfitId)}
-      onSaveCurrentLook={() => void saveCurrentLook()}
+      onCompleteOutfit={completeLookPack}
+      onDeleteOutfit={handleDeleteOutfit}
+      onSaveCurrentLook={saveCurrentLook}
       onOutfitNameChange={setOutfitName}
       onOutfitTagsChange={setOutfitTags}
       expressionRootAsset={expressionRootAsset}
       onEditAssetInWorkshop={handleEditAssetInWorkshop}
       onSaveAssetAsPack={handleSaveAssetAsPack}
-      onSetAssetPrimary={(assetId) => void updateAssetMeta(assetId, { is_primary: true })}
-      onToggleAssetHidden={(asset) => void updateAssetMeta(asset.id, { hidden: !asset.hidden })}
+      onSetAssetPrimary={handleSetAssetPrimary}
+      onToggleAssetHidden={handleToggleAssetHidden}
     />
   );
 
@@ -759,7 +839,10 @@ export function LookStudioWorkspace({
       savingAssetMetaId={savingAssetMetaId}
       mode={workshopMode}
       onChangeMode={setWorkshopMode}
-      onOpenSettings={() => setSettingsOpen(true)}
+      onOpenSettings={() => {
+        setSettingsInitialSection("provider");
+        setSettingsOpen(true);
+      }}
       onQuickSwitchModel={handleQuickSwitchModel}
       onQuickRemoveLora={handleQuickRemoveLora}
       onGenerateBase={(prompt, tags, slot, options) => onGenerateBase(prompt, tags, slot, options)}
@@ -803,7 +886,10 @@ export function LookStudioWorkspace({
           </button>
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              setSettingsInitialSection("provider");
+              setSettingsOpen(true);
+            }}
             className="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[0.03] text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
             aria-label="Open Look Studio settings"
             title="Settings"
@@ -828,6 +914,32 @@ export function LookStudioWorkspace({
         </div>
       </header>
 
+      <LookStudioWorkflowMap
+        mode={workshopMode}
+        activeAsset={activeAsset}
+        expressionRootAsset={expressionRootAsset}
+        providerLabel={activeProviderPreset?.label ?? "Custom image endpoint"}
+        providerEndpoint={activeProviderEndpoint}
+        providerAcceptsLoras={activeProviderAcceptsLoras}
+        loraCount={expressionLoras.length}
+        nsfwOn={nsfwOn}
+        readyLooks={renderableAssets.length}
+        packCount={outfits.length}
+        repairCount={avatarHealthSummary.total}
+      />
+
+      {activeGenerationBanner && (
+        <div className="border-b border-white/8 px-4 py-2 md:px-6">
+          <LookStudioActivityBanner
+            title={activeGenerationBanner.title}
+            detail={activeGenerationBanner.detail}
+            tone={activeGenerationBanner.tone}
+            completed={expressionProgress?.completed}
+            total={expressionProgress?.total}
+          />
+        </div>
+      )}
+
       {/* Narrow-screen tab strip */}
       <div className="border-b border-white/8 bg-white/[0.015] px-4 py-2 lg:hidden">
         <div className="flex rounded-full border border-white/10 bg-white/[0.03] p-0.5">
@@ -844,6 +956,7 @@ export function LookStudioWorkspace({
                 key={tab.id}
                 type="button"
                 onClick={() => setNarrowTab(tab.id)}
+                title={`Show ${tab.label} column.`}
                 className={`flex-1 rounded-full px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                   active
                     ? "bg-gradient-to-br from-rose-500/85 to-amber-400/85 text-white shadow-[0_4px_14px_-4px_rgba(255,94,143,0.6)]"
@@ -871,7 +984,11 @@ export function LookStudioWorkspace({
             </div>
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => {
+                setSettingsInitialSection("repair");
+                setSettingsOpen(true);
+              }}
+              title="Open the repair list in Look Studio settings."
               className="rounded-full border border-amber-200/35 bg-amber-300/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-amber-50 transition hover:bg-amber-300/20"
             >
               Open Repair
@@ -895,6 +1012,7 @@ export function LookStudioWorkspace({
 
       <SettingsModal
         open={settingsOpen}
+        initialSection={settingsInitialSection}
         nsfwOn={nsfwOn}
         settings={settings}
         editing={editing}
@@ -910,6 +1028,177 @@ export function LookStudioWorkspace({
       />
 
       <LookStudioToast outfitNotice={outfitNotice} avatarNotice={avatarNotice} />
+    </div>
+  );
+});
+
+interface LookStudioWorkflowMapProps {
+  mode: WorkshopMode;
+  activeAsset: AvatarAsset | null;
+  expressionRootAsset: AvatarAsset | null;
+  providerLabel: string;
+  providerEndpoint: string;
+  providerAcceptsLoras: boolean;
+  loraCount: number;
+  nsfwOn: boolean;
+  readyLooks: number;
+  packCount: number;
+  repairCount: number;
+}
+
+function LookStudioWorkflowMap({
+  mode,
+  activeAsset,
+  expressionRootAsset,
+  providerLabel,
+  providerEndpoint,
+  providerAcceptsLoras,
+  loraCount,
+  nsfwOn,
+  readyLooks,
+  packCount,
+  repairCount,
+}: LookStudioWorkflowMapProps) {
+  const operation =
+    mode === "new_base"
+      ? "New look from prompt"
+      : mode === "edit_selected"
+        ? "Remix selected look"
+        : "Build face/talk variants";
+  const sourceValue =
+    mode === "new_base"
+      ? "Prompt only"
+      : mode === "edit_selected"
+        ? activeAsset
+          ? "Selected source"
+          : "Missing source"
+        : expressionRootAsset
+          ? "Hero portrait"
+          : "Missing hero";
+  const sourceDetail =
+    mode === "new_base"
+      ? `${readyLooks} ready looks · ${packCount} packs`
+      : mode === "edit_selected"
+        ? activeAsset
+          ? `${activeAsset.category ?? "selected"} · original preserved`
+          : "Pick a Library look before remixing"
+        : expressionRootAsset
+          ? `${expressionRootAsset.category ?? "active"} · variants attach here`
+          : "Pick a base portrait before face/talk";
+  const sourceTone =
+    mode === "edit_selected" && !activeAsset
+      ? "warning"
+      : mode === "expression_pack" && !expressionRootAsset
+        ? "warning"
+        : mode === "new_base"
+          ? "rose"
+          : mode === "edit_selected"
+            ? "fuchsia"
+            : "amber";
+  const output =
+    mode === "new_base"
+      ? "Adds new library look"
+      : mode === "edit_selected"
+        ? "Adds variant, keeps original"
+        : "Attaches expressions";
+  const providerTone = nsfwOn && providerLabel.toLowerCase().includes("ideogram")
+    ? "warning"
+    : providerEndpoint.startsWith("replicate:")
+      ? "ready"
+    : providerAcceptsLoras
+      ? "ready"
+      : "limited";
+  const providerDetail = providerEndpoint.startsWith("replicate:")
+    ? `Replicate token required · ${providerEndpoint}`
+    : `${providerAcceptsLoras ? `${loraCount} LoRA${loraCount === 1 ? "" : "s"} available` : "LoRA stack ignored"} · ${providerEndpoint}`;
+  return (
+    <div className="border-b border-white/8 bg-white/[0.012] px-4 py-2 md:px-6">
+      <div className="grid gap-2 lg:grid-cols-[1fr_1fr_1fr_1.25fr]">
+        <WorkflowMapCard label="Input" value={sourceValue} detail={sourceDetail} tone={sourceTone} />
+        <WorkflowMapCard label="Current job" value={operation} detail={output} tone={mode === "new_base" ? "rose" : mode === "edit_selected" ? "fuchsia" : "amber"} />
+        <WorkflowMapCard
+          label="Provider"
+          value={providerLabel}
+          detail={providerDetail}
+          tone={providerTone}
+        />
+        <WorkflowMapCard
+          label="Health"
+          value={repairCount > 0 ? `${repairCount} need review` : "Visuals clean"}
+          detail={nsfwOn ? (providerEndpoint.startsWith("replicate:") ? "Adult mode on · Replicate selected" : "Adult mode on · FAL can still refuse") : "SFW mode"}
+          tone={repairCount > 0 ? "warning" : "ready"}
+        />
+      </div>
+    </div>
+  );
+}
+
+interface WorkflowMapCardProps {
+  label: string;
+  value: string;
+  detail: string;
+  tone: "neutral" | "rose" | "fuchsia" | "amber" | "ready" | "limited" | "warning";
+}
+
+function WorkflowMapCard({ label, value, detail, tone }: WorkflowMapCardProps) {
+  const toneClass =
+    tone === "rose"
+      ? "border-rose-300/25 bg-rose-500/[0.07]"
+      : tone === "fuchsia"
+        ? "border-fuchsia-300/25 bg-fuchsia-500/[0.07]"
+        : tone === "amber" || tone === "warning"
+          ? "border-amber-300/25 bg-amber-400/[0.08]"
+          : tone === "ready"
+            ? "border-emerald-300/20 bg-emerald-400/[0.06]"
+            : tone === "limited"
+              ? "border-white/10 bg-white/[0.025]"
+              : "border-white/8 bg-white/[0.018]";
+  return (
+    <div className={`min-w-0 rounded-2xl border px-3 py-2 ${toneClass}`}>
+      <div className="text-[9px] font-semibold uppercase tracking-[0.22em] text-white/42">{label}</div>
+      <div className="mt-1 truncate text-[12px] font-semibold text-white/85">{value}</div>
+      <div className="mt-0.5 truncate text-[10px] leading-relaxed text-white/50" title={detail}>
+        {detail}
+      </div>
+    </div>
+  );
+}
+
+interface LookStudioActivityBannerProps {
+  title: string;
+  detail: string;
+  tone: "rose" | "fuchsia" | "amber";
+  completed?: number;
+  total?: number;
+}
+
+function LookStudioActivityBanner({ title, detail, tone, completed, total }: LookStudioActivityBannerProps) {
+  const toneClass =
+    tone === "amber"
+      ? "border-amber-300/30 bg-amber-400/10 text-amber-50"
+      : tone === "fuchsia"
+        ? "border-fuchsia-300/30 bg-fuchsia-500/10 text-fuchsia-50"
+        : "border-rose-300/30 bg-rose-500/10 text-rose-50";
+  const progress = typeof completed === "number" && typeof total === "number" && total > 0
+    ? Math.max(0, Math.min(100, Math.round((completed / total) * 100)))
+    : null;
+  return (
+    <div className={`rounded-2xl border px-4 py-3 ${toneClass}`}>
+      <div className="flex items-center gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-current/25 bg-white/5">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-current/20 border-t-current" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.24em] opacity-75">Image generation active</div>
+          <div className="mt-0.5 truncate text-sm font-semibold text-white">{title}</div>
+          <div className="mt-0.5 truncate text-[11px] opacity-75">{detail}</div>
+        </div>
+      </div>
+      {progress !== null && (
+        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
+          <div className="h-full rounded-full bg-current transition-all duration-300" style={{ width: `${progress}%` }} />
+        </div>
+      )}
     </div>
   );
 }

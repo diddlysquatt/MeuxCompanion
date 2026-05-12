@@ -4,7 +4,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 from backend.services import avatar_assets as avatar_service
+
+
+def _write_test_image(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (4, 4), (210, 120, 180)).save(path)
+    return path
 
 
 class AvatarExpressionVariantTests(unittest.TestCase):
@@ -60,6 +68,7 @@ class AvatarExpressionVariantTests(unittest.TestCase):
                 },
             ]
             for record in records:
+                _write_test_image(Path(record["local_path"]))
                 (lilly_root / f"{record['id']}.json").write_text(json.dumps(record), encoding="utf-8")
 
             with patch.object(avatar_service, "_resolve_asset_base_dir", return_value=asset_root):

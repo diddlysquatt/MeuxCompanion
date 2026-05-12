@@ -90,6 +90,22 @@ async function visibleBodyText(page) {
   return page.locator("body").innerText({ timeout: 5000 });
 }
 
+async function runFirstScreenSmoke(page) {
+  await waitForBodyText(page, "CONVERSATION");
+  await waitForBodyText(page, "STAGE");
+  const title = await page.title();
+  const url = page.url();
+  const bodyText = await visibleBodyText(page);
+  const stageVisible = bodyText.includes("STAGE") || bodyText.includes("Stage");
+  const conversationVisible = bodyText.includes("CONVERSATION") || bodyText.includes("Conversation");
+  const loadingVisible = bodyText.includes("Loading Lilly");
+  assert(title.includes("Lilly"), `Expected Lilly page title, saw "${title}".`);
+  assert(stageVisible, "First meaningful screen should include the Stage surface.");
+  assert(conversationVisible, "First meaningful screen should include the Conversation surface.");
+  assert(!loadingVisible, "First meaningful screen is still stuck on Loading Lilly.");
+  return { title, url, stageVisible, conversationVisible, loadingVisible };
+}
+
 function isExpectedBrowserWarning(message) {
   return (
     message.includes("WebGL") ||
@@ -101,6 +117,35 @@ function isExpectedBrowserWarning(message) {
 function isExpectedRequestFailure(request) {
   const failureText = request.failure()?.errorText || "";
   return request.url().includes("/api/voices/") && failureText.includes("ERR_ABORTED");
+}
+
+const HEAVY_RENDERER_CHUNK_PATTERNS = [
+  "Live2DCanvas",
+  "VRMCanvas",
+  "pixi",
+  "cubism",
+  "three.module",
+  "three-vrm",
+  "GLTFLoader",
+  "display",
+  "threeStageRuntime",
+];
+
+async function loadedScriptNames(page) {
+  return page.evaluate(() =>
+    performance
+      .getEntriesByType("resource")
+      .filter((entry) => entry.initiatorType === "script" || entry.name.endsWith(".js"))
+      .map((entry) => entry.name.split("/").pop())
+      .filter(Boolean)
+      .sort(),
+  );
+}
+
+function rendererChunkNames(assetScriptNames) {
+  return assetScriptNames.filter((name) =>
+    HEAVY_RENDERER_CHUNK_PATTERNS.some((pattern) => name.includes(pattern)),
+  );
 }
 
 function sseLine(payload) {
@@ -248,13 +293,26 @@ async function acceptAdultGateIfPresent(page) {
   }
 }
 
+async function openLookStudio(page) {
+  const stageOpenButton = page.locator('main button[aria-label="Open Look Studio"]');
+  if (await stageOpenButton.count()) {
+    await stageOpenButton.click();
+    return "stage";
+  }
+  const railOpenButtons = page.getByRole("button", { name: "Open Look Studio" });
+  const railOpenButtonCount = await railOpenButtons.count();
+  assert(railOpenButtonCount > 0, "Could not find an Open Look Studio button.");
+  await railOpenButtons.last().click();
+  return "rail";
+}
+
 async function runWardrobeSmoke(page, mockCalls) {
-  await page.locator("button").filter({ hasText: "Look Studio" }).last().click();
+  const openedFrom = await openLookStudio(page);
   await waitForBodyText(page, "HERO PORTRAIT");
   const bodyText = await visibleBodyText(page);
   if (bodyText.toLowerCase().includes("wardrobe")) {
     await page.getByText("Look Packs", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
-    await page.getByText("Active Models", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+    await page.getByText("Generation Setup", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
     const useButtons = page.getByRole("button", { name: "Use" });
     const useCount = await useButtons.count();
     const closeButtons = page.getByRole("button", { name: /close/i });
@@ -266,6 +324,7 @@ async function runWardrobeSmoke(page, mockCalls) {
       savedOutfitUseButtons: useCount,
       clickedUse: false,
       workspace: "look-studio",
+      openedFrom,
     };
   }
   await page.getByText("Image Provider", { exact: true }).scrollIntoViewIfNeeded();
@@ -294,14 +353,14 @@ async function runWardrobeSmoke(page, mockCalls) {
   await page.getByText("Build Expression Pack", { exact: true }).scrollIntoViewIfNeeded();
   await page.getByText("Avatar Health", { exact: true }).scrollIntoViewIfNeeded();
 
-  return { generatedLookCalls: mockCalls.generateBase, savedOutfitUseButtons: useCount, clickedUse };
+  return { generatedLookCalls: mockCalls.generateBase, savedOutfitUseButtons: useCount, clickedUse, openedFrom };
 }
 
 async function runProviderSmoke(page, mockCalls) {
-  await page.getByRole("button", { name: "✦Companion" }).click();
+  await page.locator('button[aria-label="Voice"]').click();
   await page.getByText("Reply Mode", { exact: true }).scrollIntoViewIfNeeded();
 
-  const voiceSection = page.locator("section").filter({ hasText: "Spoken Reply Provider" }).first();
+  const voiceSection = page.locator("section").filter({ hasText: "Generated TTS Provider" }).first();
   await voiceSection.scrollIntoViewIfNeeded();
   await voiceSection.getByRole("button", { name: /Fast Alt/i }).click();
   const previewButton = voiceSection.getByRole("button", { name: /Preview/i });
@@ -313,26 +372,25 @@ async function runProviderSmoke(page, mockCalls) {
   ]);
   assert(mockCalls.tts === 1, `Expected one mocked TTS preview call, saw ${mockCalls.tts}.`);
 
-  const characterSection = page.locator("section").filter({ hasText: "MODEL & PROVIDER" }).first();
-  if (!(await characterSection.count())) {
-    const text = await visibleBodyText(page);
-    assert(text.toLowerCase().includes("provider"), "Provider controls should remain visible after voice staging.");
-    return { voicePreviewCalls: mockCalls.tts, stagedLlmProvider: "not-visible" };
-  }
-  await characterSection.scrollIntoViewIfNeeded();
-  const advancedModelDetails = characterSection.getByText("Advanced model details", { exact: true });
-  if (await advancedModelDetails.count()) {
-    await advancedModelDetails.click();
-  }
-  const deepSeekButtons = characterSection.getByRole("button", { name: /DeepSeek/i });
-  const deepSeekCount = await deepSeekButtons.count();
-  if (deepSeekCount > 0) {
-    await deepSeekButtons.first().click();
-  }
+  await page.locator('button[aria-label="Companion"]').click();
+  const modelProviderDetails = page.locator("details").filter({ hasText: "Model & Provider" }).first();
+  assert(await modelProviderDetails.count(), "Model & Provider controls should remain visible after voice staging.");
+  await modelProviderDetails.scrollIntoViewIfNeeded();
+  const modelProviderSummary = modelProviderDetails.locator("summary").first();
+  const isOpen = await modelProviderDetails.evaluate((node) => node.open);
+  if (!isOpen) await modelProviderSummary.click();
+
+  const providerSelect = modelProviderDetails.locator("select").first();
+  await providerSelect.waitFor({ state: "visible", timeout: 10000 });
+  const deepSeekOption = providerSelect.locator('option[value="deepseek"]');
+  assert(await deepSeekOption.count(), "DeepSeek provider option should be available for staging.");
+  await providerSelect.selectOption("deepseek");
+  const stagedLlmProvider = await providerSelect.inputValue();
+  assert(stagedLlmProvider === "deepseek", `Expected staged LLM provider deepseek, saw ${stagedLlmProvider}.`);
 
   const text = await visibleBodyText(page);
   assert(text.toLowerCase().includes("provider"), "Provider controls should remain visible after provider staging.");
-  return { voicePreviewCalls: mockCalls.tts, stagedLlmProvider: deepSeekCount > 0 ? "deepseek" : "skipped" };
+  return { voicePreviewCalls: mockCalls.tts, stagedLlmProvider };
 }
 
 async function runRendererSmoke(page, skipRendererToggle) {
@@ -349,13 +407,14 @@ async function runRendererSmoke(page, skipRendererToggle) {
   await live2dButton.click();
   await page.waitForFunction(() => document.querySelectorAll("canvas").length > 0, { timeout: 15000 });
   const canvasAfterLive2D = await page.locator("canvas").count();
+  const heavyChunksAfterLive2D = rendererChunkNames(await loadedScriptNames(page));
 
   const portraitButton = page.locator("button").filter({ hasText: "PORTRAIT" }).first();
   await portraitButton.click();
   await page.waitForFunction(() => document.querySelectorAll("canvas").length === 0, { timeout: 10000 });
   const canvasAfterPortrait = await page.locator("canvas").count();
 
-  return { live2dAvailable: true, canvasAfterLive2D, canvasAfterPortrait };
+  return { live2dAvailable: true, canvasAfterLive2D, canvasAfterPortrait, heavyChunksAfterLive2D };
 }
 
 async function main() {
@@ -397,8 +456,14 @@ async function main() {
     });
     await page.goto(args.baseUrl, { waitUntil: "domcontentloaded", timeout: 20000 });
     await acceptAdultGateIfPresent(page);
-    await waitForBodyText(page, "CONVERSATION");
-    await waitForBodyText(page, "STAGE");
+    summary.firstScreen = await runFirstScreenSmoke(page);
+    const portraitOnlyScripts = await loadedScriptNames(page);
+    const portraitOnlyHeavyChunks = rendererChunkNames(portraitOnlyScripts);
+    summary.lazyLoad = { portraitOnlyScripts, portraitOnlyHeavyChunks };
+    assert(
+      portraitOnlyHeavyChunks.length === 0,
+      `Portrait-only load pulled heavy renderer chunks early: ${portraitOnlyHeavyChunks.join(", ")}`,
+    );
 
     summary.chat = await runChatComposerSmoke(page);
     summary.wardrobe = await runWardrobeSmoke(page, mockCalls);

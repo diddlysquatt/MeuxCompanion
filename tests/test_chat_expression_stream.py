@@ -1,5 +1,6 @@
 import re
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -8,11 +9,51 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import main_app
-from backend.services import memory_store
+from backend.api.chat import _sync_mempalace_in_background
+from backend.services import memory_store, session_store
 from backend.services.state_store import load_character_state, save_character_state
 
 
 class ChatExpressionStreamTests(unittest.TestCase):
+    def setUp(self):
+        self._mempalace_background_patcher = patch("backend.api.chat._sync_mempalace_in_background")
+        self._mempalace_background_patcher.start()
+
+    def tearDown(self):
+        self._mempalace_background_patcher.stop()
+
+    def test_failed_stream_keeps_user_turn_but_does_not_persist_assistant_or_memory(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir) / "data"
+            with patch.object(memory_store, "DATA_DIR", data_dir), patch.object(session_store, "DATA_DIR", data_dir):
+                with patch(
+                    "backend.api.chat.stream_chat_completion",
+                    side_effect=RuntimeError("forced stream failure"),
+                ), patch(
+                    "backend.api.chat.remember_exchange",
+                ) as remember_exchange, patch(
+                    "backend.api.chat.append_daily_conversation_note",
+                ) as append_daily_note, patch(
+                    "backend.api.chat.store_conversation_memory",
+                ) as store_memory, patch(
+                    "backend.api.chat.sync_character_memory_to_mempalace",
+                ) as sync_mempalace:
+                    client = TestClient(main_app.app)
+                    response = client.post(
+                        "/api/chat/stream",
+                        json={"character_id": "lilly", "message": "hold this thought"},
+                    )
+                history = session_store.load_session_history("lilly")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('"type": "error"', response.text)
+        self.assertIn('"failed": true', response.text)
+        self.assertEqual(history, [{"role": "user", "content": "hold this thought"}])
+        remember_exchange.assert_not_called()
+        append_daily_note.assert_not_called()
+        store_memory.assert_not_called()
+        sync_mempalace.assert_not_called()
+
     def test_stream_infers_and_persists_expression_for_untagged_reply(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             with patch.object(memory_store, "DATA_DIR", Path(tmpdir) / "data"):
@@ -50,6 +91,27 @@ class ChatExpressionStreamTests(unittest.TestCase):
         self.assertRegex(response.text, r'"expression":\s*"flirty"')
         self.assertEqual(state["visual_state"]["expression"], "flirty")
         self.assertEqual(state["visual_state"]["asset_id"], "asset_office")
+
+    def test_mempalace_background_sync_returns_without_waiting(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_mempalace_sync(*_args, **_kwargs):
+            started.set()
+            release.wait(timeout=1.0)
+            return {"ok": True}
+
+        with patch(
+            "backend.api.chat.sync_character_memory_to_mempalace",
+            side_effect=slow_mempalace_sync,
+        ):
+            start = time.perf_counter()
+            _sync_mempalace_in_background("lilly", reason="chat_turn")
+            elapsed = time.perf_counter() - start
+
+        self.assertTrue(started.wait(timeout=0.5))
+        release.set()
+        self.assertLess(elapsed, 0.5)
 
     def test_stream_flushes_completed_sentences_before_reply_end(self):
         with tempfile.TemporaryDirectory() as tmpdir:

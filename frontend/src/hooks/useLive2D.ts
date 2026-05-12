@@ -6,13 +6,43 @@ type PixiModule = typeof import("pixi.js");
 type Live2DModule = typeof import("pixi-live2d-display/cubism4");
 type PixiApplication = InstanceType<PixiModule["Application"]>;
 
+const CUBISM_CORE_URL = "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js";
+
+let cubismCoreScriptPromise: Promise<void> | null = null;
 let live2DRuntimePromise: Promise<{
   PIXI: PixiModule;
   Live2DModel: Live2DModule["Live2DModel"];
 }> | null = null;
 
+function cubismCoreLoaded(): boolean {
+  return Boolean((window as Window & { Live2DCubismCore?: unknown }).Live2DCubismCore);
+}
+
+function loadCubismCoreScript(): Promise<void> {
+  if (cubismCoreLoaded()) return Promise.resolve();
+  cubismCoreScriptPromise ??= new Promise((resolve, reject) => {
+    const existing = Array.from(document.scripts).find((script) => script.src === CUBISM_CORE_URL);
+    if (existing) {
+      existing.addEventListener("load", () => resolve(), { once: true });
+      existing.addEventListener("error", () => reject(new Error("Live2D Cubism Core failed to load.")), { once: true });
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = CUBISM_CORE_URL;
+    script.async = true;
+    script.crossOrigin = "anonymous";
+    script.dataset.lillyCubismCore = "true";
+    script.addEventListener("load", () => resolve(), { once: true });
+    script.addEventListener("error", () => reject(new Error("Live2D Cubism Core failed to load.")), { once: true });
+    document.head.appendChild(script);
+  });
+  return cubismCoreScriptPromise;
+}
+
 function loadLive2DRuntime() {
-  live2DRuntimePromise ??= import("pixi.js").then(async (PIXI) => {
+  live2DRuntimePromise ??= loadCubismCoreScript().then(async () => {
+    const PIXI = await import("pixi.js");
     (window as Window & { PIXI?: PixiModule }).PIXI = PIXI;
     const { Live2DModel } = await import("pixi-live2d-display/cubism4");
     return { PIXI, Live2DModel };

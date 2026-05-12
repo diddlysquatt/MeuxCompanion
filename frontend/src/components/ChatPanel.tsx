@@ -55,7 +55,7 @@ interface Props {
   streamingText: string;
   characterId: string;
   characterName: string;
-  onSend: (text: string) => void | Promise<void>;
+  onSend: (text: string) => boolean | void | Promise<boolean | void>;
   onClearConversation?: () => void;
   onFreshStart?: () => void;
   onTypingChange: (isTyping: boolean) => void;
@@ -200,6 +200,7 @@ export const ChatPanel = memo(function ChatPanel({
   };
 
   const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const actionTargetLabel = (msg: ChatMessage) => (msg.role === "user" ? "your message" : `${characterName}'s reply`);
 
   const copyMessage = async (idx: number, text: string) => {
     try {
@@ -225,12 +226,19 @@ export const ChatPanel = memo(function ChatPanel({
     const nextText = input.trim();
     onTypingChange(false);
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    void Promise.resolve(onSend(nextText)).finally(() => {
+    const result = onSend(nextText);
+    if (result === false) {
+      submitLockRef.current = false;
+      return;
+    }
+    setInput("");
+    void Promise.resolve(result).then((accepted) => {
+      if (accepted === false) setInput(nextText);
+    }).finally(() => {
       window.setTimeout(() => {
         submitLockRef.current = false;
       }, 150);
     });
-    setInput("");
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -243,7 +251,12 @@ export const ChatPanel = memo(function ChatPanel({
   const handleQuickSend = (text: string) => {
     if (isProcessing || submitLockRef.current) return;
     submitLockRef.current = true;
-    void Promise.resolve(onSend(text)).finally(() => {
+    const result = onSend(text);
+    if (result === false) {
+      submitLockRef.current = false;
+      return;
+    }
+    void Promise.resolve(result).finally(() => {
       window.setTimeout(() => {
         submitLockRef.current = false;
       }, 150);
@@ -285,6 +298,7 @@ export const ChatPanel = memo(function ChatPanel({
               onClick={onOpenBranches}
               className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/60 transition hover:border-cyan-300/35 hover:text-cyan-100"
               title="Conversation branches"
+              aria-label={`Open conversation branches. Current branch: ${branchName}${branchCount > 1 ? `, ${branchCount} branches` : ""}`}
             >
               <span>Branch</span>
               <span className="max-w-[96px] truncate text-white/85">{branchName}</span>
@@ -438,12 +452,14 @@ export const ChatPanel = memo(function ChatPanel({
                         <span className="ml-1 inline-block h-3 w-[2px] align-middle bg-rose-300 animate-pulse" />
                       )}
                     </p>
-                    <div className="absolute -top-4 right-3 flex items-center gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+                    <div className="relative mt-2 flex flex-wrap items-center gap-1 opacity-100 transition-opacity duration-200 sm:absolute sm:-top-4 sm:right-3 sm:mt-0 sm:flex-nowrap sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                       {isUser ? (
                         <button
                           type="button"
                           onClick={() => onMessageAction?.("edit", i, msg)}
                           className="rounded-full border border-white/20 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-white/80 shadow-lg transition hover:text-white"
+                          title="Edit this message"
+                          aria-label="Edit your message"
                         >
                           Edit
                         </button>
@@ -452,6 +468,8 @@ export const ChatPanel = memo(function ChatPanel({
                           type="button"
                           onClick={() => onMessageAction?.("regenerate", i, msg)}
                           className="rounded-full border border-white/20 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-white/80 shadow-lg transition hover:text-white"
+                          title="Regenerate from this reply"
+                          aria-label={`Regenerate from ${actionTargetLabel(msg)}`}
                         >
                           Regen
                         </button>
@@ -460,6 +478,8 @@ export const ChatPanel = memo(function ChatPanel({
                         type="button"
                         onClick={() => onMessageAction?.("branch", i, msg)}
                         className="rounded-full border border-white/20 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-white/80 shadow-lg transition hover:text-white"
+                        title="Branch from this message"
+                        aria-label={`Branch from ${actionTargetLabel(msg)}`}
                       >
                         Branch
                       </button>
@@ -467,6 +487,8 @@ export const ChatPanel = memo(function ChatPanel({
                         type="button"
                         onClick={() => void copyMessage(i, msg.text)}
                         className="rounded-full border border-white/20 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-white/80 shadow-lg transition hover:text-white"
+                        title="Copy this message"
+                        aria-label={`Copy ${actionTargetLabel(msg)}`}
                       >
                         {copiedIdx === i ? "Copied" : "Copy"}
                       </button>
@@ -474,6 +496,8 @@ export const ChatPanel = memo(function ChatPanel({
                         type="button"
                         onClick={() => onMessageAction?.("delete", i, msg)}
                         className="rounded-full border border-rose-300/25 bg-[var(--ink-800)]/90 px-2 py-1 text-[10px] font-semibold text-rose-100/85 shadow-lg transition hover:text-rose-50"
+                        title="Delete this message"
+                        aria-label={`Delete ${actionTargetLabel(msg)}`}
                       >
                         Delete
                       </button>
@@ -786,7 +810,7 @@ export const ChatPanel = memo(function ChatPanel({
               </span>
             )}
           </span>
-          <span className="shrink-0 uppercase tracking-[0.22em] text-white/55">
+          <span className="max-w-[45%] shrink-0 truncate text-right uppercase tracking-[0.22em] text-white/55" title={composerModeHint}>
             {composerModeHint}
           </span>
         </div>

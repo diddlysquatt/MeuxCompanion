@@ -9,7 +9,7 @@ except ImportError:  # pragma: no cover
     Anthropic = None  # type: ignore[assignment]
 
 from backend.services.config import (
-    load_config, save_config, mask_config,
+    load_config, mutate_config, mask_config,
     get_configured_providers,
     LLM_PRESETS, TTS_PRESETS,
 )
@@ -31,6 +31,7 @@ class ConfigUpdate(BaseModel):
     mempalace: Optional[dict] = None
     voice_realtime: Optional[dict] = None
     runpod: Optional[dict] = None
+    replicate: Optional[dict] = None
     avatar: Optional[dict] = None
 
 
@@ -72,18 +73,20 @@ def get_config():
 
 @router.post("/api/config")
 def update_config(body: ConfigUpdate):
-    config = load_config()
     update = body.model_dump(exclude_none=True) if hasattr(body, "model_dump") else body.dict(exclude_none=True)
-    for key, value in update.items():
-        if key == "llm" and isinstance(value, dict):
-            config[key] = _merge_scoped_provider_config(config, "llm", value, "llm_providers")
-        elif key == "tts" and isinstance(value, dict):
-            config[key] = _merge_scoped_provider_config(config, "tts", value, "tts_providers")
-        elif isinstance(value, dict) and isinstance(config.get(key), dict):
-            config[key] = {**config[key], **value}
-        else:
-            config[key] = value
-    save_config(config)
+
+    def apply_update(config: dict) -> None:
+        for key, value in update.items():
+            if key == "llm" and isinstance(value, dict):
+                config[key] = _merge_scoped_provider_config(config, "llm", value, "llm_providers")
+            elif key == "tts" and isinstance(value, dict):
+                config[key] = _merge_scoped_provider_config(config, "tts", value, "tts_providers")
+            elif isinstance(value, dict) and isinstance(config.get(key), dict):
+                config[key] = {**config[key], **value}
+            else:
+                config[key] = value
+
+    mutate_config(apply_update)
     return {"ok": True}
 
 
@@ -198,41 +201,43 @@ class SwitchProviderRequest(BaseModel):
 @router.post("/api/config/switch-llm")
 def switch_llm(body: SwitchProviderRequest):
     """Switch active LLM provider, restoring saved per-provider config."""
-    config = load_config()
-    saved = config.get("llm_providers", {}).get(body.provider)
     preset = LLM_PRESETS.get(body.provider)
     if not preset:
         raise HTTPException(status_code=400, detail="Unknown provider")
 
-    config["llm"] = {
-        "provider": body.provider,
-        "base_url": saved.get("base_url", preset["base_url"]) if saved else preset["base_url"],
-        "api_key": saved.get("api_key") if saved else None,
-        "model": saved.get("model", preset["default_model"]) if saved else preset["default_model"],
-        "preset_id": saved.get("preset_id", preset.get("default_preset_id", "")) if saved else preset.get("default_preset_id", ""),
-        "reasoning_enabled": saved.get("reasoning_enabled", preset.get("default_reasoning_enabled", False)) if saved else preset.get("default_reasoning_enabled", False),
-        "reasoning_effort": saved.get("reasoning_effort", preset.get("default_reasoning_effort", "high")) if saved else preset.get("default_reasoning_effort", "high"),
-    }
-    if body.provider == "openclaw":
-        config.setdefault("openclaw", {})["enabled"] = True
-    save_config(config)
+    def apply_switch(config: dict) -> None:
+        saved = config.get("llm_providers", {}).get(body.provider)
+        config["llm"] = {
+            "provider": body.provider,
+            "base_url": saved.get("base_url", preset["base_url"]) if saved else preset["base_url"],
+            "api_key": saved.get("api_key") if saved else None,
+            "model": saved.get("model", preset["default_model"]) if saved else preset["default_model"],
+            "preset_id": saved.get("preset_id", preset.get("default_preset_id", "")) if saved else preset.get("default_preset_id", ""),
+            "reasoning_enabled": saved.get("reasoning_enabled", preset.get("default_reasoning_enabled", False)) if saved else preset.get("default_reasoning_enabled", False),
+            "reasoning_effort": saved.get("reasoning_effort", preset.get("default_reasoning_effort", "high")) if saved else preset.get("default_reasoning_effort", "high"),
+        }
+        if body.provider == "openclaw":
+            config.setdefault("openclaw", {})["enabled"] = True
+
+    mutate_config(apply_switch)
     return {"ok": True}
 
 
 @router.post("/api/config/switch-tts")
 def switch_tts(body: SwitchProviderRequest):
     """Switch active TTS provider, restoring saved per-provider config."""
-    config = load_config()
     preset = TTS_PRESETS.get(body.provider)
     if not preset:
         raise HTTPException(status_code=400, detail="Unknown provider")
-    saved = config.get("tts_providers", {}).get(body.provider)
     default_voice = preset.get("default_voice", "jp_001")
 
-    config["tts"] = {
-        "provider": body.provider,
-        "api_key": saved.get("api_key") if saved else None,
-        "voice": saved.get("voice", default_voice) if saved else default_voice,
-    }
-    save_config(config)
+    def apply_switch(config: dict) -> None:
+        saved = config.get("tts_providers", {}).get(body.provider)
+        config["tts"] = {
+            "provider": body.provider,
+            "api_key": saved.get("api_key") if saved else None,
+            "voice": saved.get("voice", default_voice) if saved else default_voice,
+        }
+
+    mutate_config(apply_switch)
     return {"ok": True}

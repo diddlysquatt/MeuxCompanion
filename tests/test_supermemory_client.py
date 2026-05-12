@@ -6,6 +6,8 @@ import requests
 from backend.services.supermemory_client import (
     _PROFILE_CACHE,
     _PROFILE_FAILURES,
+    REDACTED_SUPERMEMORY_KEY,
+    format_supermemory_error,
     get_supermemory_profile_safe,
     resolve_supermemory_settings,
     summarize_supermemory_profile,
@@ -45,15 +47,20 @@ class SupermemoryClientTests(unittest.TestCase):
     def test_get_supermemory_profile_safe_returns_none_on_request_failure(self):
         with patch(
             "backend.services.supermemory_client.get_supermemory_profile",
-            side_effect=requests.RequestException("timeout"),
+            side_effect=requests.RequestException("timeout sm_test_secret"),
         ), patch(
             "backend.services.supermemory_client.resolve_supermemory_settings",
             return_value={
                 "enabled": True,
                 "container_tag": "lilly_companion__default-user",
+                "api_key": "sm_test_secret",
             },
-        ):
+        ), patch("builtins.print") as printed:
             self.assertIsNone(get_supermemory_profile_safe("wardrobe"))
+            printed.assert_called()
+            logged = str(printed.call_args[0][0])
+            self.assertIn(REDACTED_SUPERMEMORY_KEY, logged)
+            self.assertNotIn("sm_test_secret", logged)
 
     def test_get_supermemory_profile_safe_uses_cached_payload_during_cooldown(self):
         cached_payload = {"_container_tag": "lilly_companion__default-user", "profile": {}}
@@ -90,6 +97,15 @@ class SupermemoryClientTests(unittest.TestCase):
         self.assertTrue(settings["enabled"])
         self.assertEqual(settings["root_tag"], "lilly_companion")
         self.assertEqual(settings["container_tag"], "lilly_companion__desktop-user__raven")
+
+    def test_format_supermemory_error_redacts_configured_key(self):
+        message = format_supermemory_error(
+            requests.RequestException("headers include Bearer sm_live_secret"),
+            settings={"api_key": "sm_live_secret"},
+        )
+
+        self.assertIn(REDACTED_SUPERMEMORY_KEY, message)
+        self.assertNotIn("sm_live_secret", message)
 
 
 if __name__ == "__main__":

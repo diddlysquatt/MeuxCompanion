@@ -185,7 +185,7 @@ export const Live2DCanvas = memo(function Live2DCanvas({
         <button
           onClick={() => setShowDebug((v) => !v)}
           title="Show Live2D debug overlay"
-          className={`absolute left-2 top-2 grid h-5 w-5 place-items-center rounded-full text-[8px] font-semibold uppercase tracking-[0.2em] backdrop-blur transition ${
+          className={`absolute left-2 top-2 grid h-6 w-6 place-items-center rounded-full text-[8px] font-semibold uppercase tracking-[0.2em] backdrop-blur transition focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 ${
             showDebug
               ? "bg-emerald-400/25 text-emerald-200 ring-1 ring-emerald-400/50"
               : "bg-white/[0.05] text-white/35 opacity-50 hover:opacity-100 hover:bg-white/15 hover:text-white"

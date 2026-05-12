@@ -1,73 +1,46 @@
-# React + TypeScript + Vite
+# Lilly Companion Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 + Vite + TypeScript frontend for Lilly Companion.
 
-Currently, two official plugins are available:
+## Scripts
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```powershell
+npm run dev
+npm run build
+npm run audit:build-output
+npm run smoke:browser
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+- `npm run dev` starts the Vite dev server. The dev proxy sends `/api` and `/static` to `http://localhost:8000`.
+- `npm run build` type-checks and builds `frontend/dist`.
+- `npm run audit:build-output` inspects the built `dist` output for eager heavy renderer/runtime imports, duplicated vendor chunks, and oversize chunks.
+- `npm run smoke:browser` runs the Playwright smoke harness against `http://127.0.0.1:8012` by default.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Normal App URL
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+The integrated local app is served by the backend at:
+
+```text
+http://127.0.0.1:8012
 ```
+
+From the repo root, use:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start_lilly_companion.ps1
+```
+
+## Smoke Output
+
+The smoke harness writes its screenshot to:
+
+```text
+output/browser-smoke/latest.png
+```
+
+It covers the first meaningful screen, chat streaming, duplicate-submit guard, Look Studio opening, generated TTS preview, LLM provider staging, portrait-only lazy-load checks, and Live2D-to-Portrait renderer cleanup.
+
+## Related Docs
+
+- `../README.md` for integrated app setup and provider ownership.
+- `../docs/LILLY_RECOVERY_RUNBOOK.md` for stuck launch, broken image, provider, memory, and backend recovery.

@@ -33,7 +33,7 @@ from backend.services.state_store import (
     update_character_state_from_exchange,
     update_character_visual_state_from_action,
 )
-from backend.services.supermemory_client import store_conversation_memory
+from backend.services.supermemory_client import format_supermemory_error, store_conversation_memory
 from backend.services.wardrobe_actions import resolve_wardrobe_request
 from backend.utils.emotion import _validate_expression
 
@@ -43,6 +43,16 @@ EXPR_TAG = re.compile(r'<<([^/>][^>]*)>>')
 CLOSING_TAG = re.compile(r'<</[^>]*>>')
 FACE_TOKEN = re.compile(r'\[(?:face|expr|expression)(?:\s*:\s*([a-z_][a-z0-9_]*))?(?:\s*\|\s*([a-z_]+))?\s*\]', re.IGNORECASE)
 TTS_SENTENCE_TIMEOUT_SEC = float(os.getenv("LILLY_TTS_SENTENCE_TIMEOUT_SEC", "8"))
+
+
+def _sync_mempalace_in_background(character_id: str, *, reason: str) -> None:
+    def run_sync() -> None:
+        try:
+            sync_character_memory_to_mempalace(character_id, reason=reason)
+        except Exception as exc:
+            print(f"MemPalace sync failed: {exc}")
+
+    threading.Thread(target=run_sync, daemon=True).start()
 
 
 class ChatRequest(BaseModel):
@@ -449,7 +459,7 @@ def stream_message(req: ChatRequest):
                     last_resolved_expression[0],
                 )
             update_character_state_from_exchange(req.character_id, req.message, assistant_text)
-            sync_character_memory_to_mempalace(req.character_id, reason="chat_turn")
+            _sync_mempalace_in_background(req.character_id, reason="chat_turn")
 
             def capture_remote_memory():
                 try:
@@ -460,7 +470,10 @@ def stream_message(req: ChatRequest):
                         tags=["desktop_chat", req.character_id],
                     )
                 except Exception as exc:
-                    print(f"Supermemory capture failed: {exc}")
+                    print(
+                        "Supermemory capture failed: "
+                        f"{format_supermemory_error(exc, character_id=req.character_id)}"
+                    )
 
             threading.Thread(target=capture_remote_memory, daemon=True).start()
         yield f"data: {json.dumps({'type': 'done', 'failed': stream_failed[0]})}\n\n"
@@ -473,7 +486,7 @@ def clear_history(character_id: str = ""):
     clear_session_history(character_id=character_id)
     rotate_remote_session(character_id=character_id)
     if character_id:
-        sync_character_memory_to_mempalace(character_id, reason="chat_clear")
+        _sync_mempalace_in_background(character_id, reason="chat_clear")
     return {"status": "ok"}
 
 

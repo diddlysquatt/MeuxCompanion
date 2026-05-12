@@ -44,7 +44,7 @@ class LillyProfileResetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             with patch.object(memory_store, "DATA_DIR", Path(tmpdir) / "data"), patch.object(
                 session_store, "DATA_DIR", Path(tmpdir) / "data"
-            ):
+            ), patch("backend.api.chat._sync_mempalace_in_background") as sync_mempalace:
                 append_memory("lilly", "episodic", "remembered preference")
                 append_session_message("lilly", "user", "temporary chat turn")
                 save_character_state("lilly", {"trust": 0.8, "affection": 0.9, "mood": "warm"})
@@ -56,6 +56,7 @@ class LillyProfileResetTests(unittest.TestCase):
                 self.assertEqual(load_character_state("lilly")["trust"], 0.8)
                 self.assertEqual(len(memory_store.list_memories("lilly", limit=50)), 1)
                 self.assertEqual(len(load_session_history("lilly", limit=50)), 0)
+                sync_mempalace.assert_called_once_with("lilly", reason="chat_clear")
 
     def test_mempalace_sync_writes_default_local_export(self):
         with tempfile.TemporaryDirectory() as tmpdir:

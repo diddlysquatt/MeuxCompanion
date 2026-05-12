@@ -13,7 +13,16 @@ from urllib.parse import urlparse
 import requests
 from PIL import Image, ImageStat
 
-from backend.services.config import ROOT_DIR, load_config, save_config
+from backend.services.config import ROOT_DIR, load_config, mutate_config
+from backend.services.replicate_image import (
+    ReplicateError,
+    create_prediction,
+    extract_output_image_url,
+    infer_image_dimensions,
+    is_replicate_model,
+    normalize_replicate_model,
+    wait_for_prediction,
+)
 
 VALID_SLOTS = {"top", "bottom", "shoes", "extras", "fullbody"}
 KNOWN_CATEGORY_TAGS = {"canonical", "casual", "office", "teasing", "soft", "bedroom", "lingerie", "beach"}
@@ -183,19 +192,22 @@ def delete_avatar_assets_for_character(character_id: str) -> bool:
         deleted = True
 
     with _OUTFIT_CONFIG_WRITE_LOCK:
-        config = load_config()
-        outfits = config.get("outfits", [])
-        if isinstance(outfits, list):
+        def remove_character_outfits(config: dict) -> bool:
+            outfits = config.get("outfits", [])
+            if not isinstance(outfits, list):
+                return False
             kept = [
                 record
                 for record in outfits
                 if not isinstance(record, dict)
                 or _normalize_character_id(record.get("character_id")) != normalized_character_id
             ]
-            if len(kept) != len(outfits):
-                config["outfits"] = kept
-                save_config(config)
-                deleted = True
+            if len(kept) == len(outfits):
+                return False
+            config["outfits"] = kept
+            return True
+
+        deleted = mutate_config(remove_character_outfits) or deleted
     return deleted
 
 
@@ -255,6 +267,18 @@ def _write_metadata_record(record: dict) -> None:
     normalized = _normalize_record(record)
     with _AVATAR_METADATA_WRITE_LOCK:
         _atomic_write_json(_metadata_path(normalized["id"], normalized["character_id"]), normalized)
+
+
+def _record_needs_validation_cache(record: dict) -> bool:
+    local_path = str(record.get("local_path") or "").strip()
+    if not local_path or not Path(local_path).exists():
+        return False
+    return not {"image_usable", "image_status", "image_mean_luminance"}.issubset(record.keys())
+
+
+def _cache_normalized_metadata(metadata_file: Path, normalized: dict) -> None:
+    with _AVATAR_METADATA_WRITE_LOCK:
+        _atomic_write_json(metadata_file, normalized)
 
 
 def _find_metadata_path(asset_id: str, character_id: str | None = None) -> Path | None:
@@ -404,7 +428,17 @@ def _normalize_record(record: dict) -> dict:
     if local_path:
         filename = Path(local_path).name
         normalized["local_url"] = f"/generated/avatar/{normalized['character_id']}/{filename}"
-    normalized.update(_validate_asset_image(local_path))
+    cached_validation_keys = {"image_usable", "image_status", "image_mean_luminance"}
+    if local_path and cached_validation_keys.issubset(record.keys()) and Path(local_path).exists():
+        normalized.update(
+            {
+                "image_usable": bool(record.get("image_usable")),
+                "image_status": record.get("image_status"),
+                "image_mean_luminance": record.get("image_mean_luminance"),
+            }
+        )
+    else:
+        normalized.update(_validate_asset_image(local_path))
     return normalized
 
 
@@ -415,7 +449,10 @@ def list_avatar_assets(character_id: str = "lilly") -> list[dict]:
             record = json.loads(metadata_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             continue
-        assets.append(_normalize_record(record))
+        normalized = _normalize_record(record)
+        if _record_needs_validation_cache(record):
+            _cache_normalized_metadata(metadata_file, normalized)
+        assets.append(normalized)
 
     by_id = {asset["id"]: asset for asset in assets}
     for asset in assets:
@@ -820,21 +857,22 @@ def get_lora_library() -> dict:
 
 
 def save_lora_library(library: list[dict] | None = None, selection: list[dict] | None = None) -> dict:
-    config = load_config()
-    avatar = config.setdefault("avatar", {})
-    if library is not None:
-        avatar["lora_library"] = [
-            normalized
-            for item in library
-            if (normalized := _normalize_lora_preset(item))
-        ]
-    if selection is not None:
-        avatar["lora_selection"] = [
-            normalized
-            for item in selection
-            if (normalized := _normalize_lora_selection_item(item))
-        ]
-    save_config(config)
+    def apply_lora_update(config: dict) -> None:
+        avatar = config.setdefault("avatar", {})
+        if library is not None:
+            avatar["lora_library"] = [
+                normalized
+                for item in library
+                if (normalized := _normalize_lora_preset(item))
+            ]
+        if selection is not None:
+            avatar["lora_selection"] = [
+                normalized
+                for item in selection
+                if (normalized := _normalize_lora_selection_item(item))
+            ]
+
+    mutate_config(apply_lora_update)
     return get_lora_library()
 
 
@@ -913,6 +951,11 @@ def _payload_for_model(model_id: str, payload: dict, loras: list[dict] | None = 
         model_payload["loras"] = normalized_loras
     else:
         model_payload.pop("loras", None)
+    if "negative_prompt" in model_payload and _model_accepts_loras(model_id):
+        avatar = load_config().get("avatar", {})
+        model_payload["enable_safety_checker"] = bool(avatar.get("nsfw_enable_safety_checker", False))
+    else:
+        model_payload.pop("enable_safety_checker", None)
     return model_payload
 
 
@@ -979,6 +1022,8 @@ def _extract_first_image(result: dict) -> dict:
 
 def _resolve_model_family(model_id: str) -> str:
     lowered = str(model_id or "").lower()
+    if "replicate:" in lowered or "aisha-ai-official/" in lowered:
+        return "default"
     if "flux" in lowered:
         return "flux"
     if "ideogram" in lowered:
@@ -991,6 +1036,135 @@ def _resolve_model_family(model_id: str) -> str:
 def _build_nsfw_negative_prompt(model_id: str) -> str:
     family = _resolve_model_family(model_id)
     return NSFW_NEGATIVE_PROMPTS.get(family, NSFW_NEGATIVE_PROMPTS["default"])
+
+
+def _save_remote_avatar_asset(
+    *,
+    image_url: str,
+    provider: str,
+    model_id: str,
+    prompt: str,
+    tags: list[str] | None,
+    character_id: str,
+    slot: str | None,
+    kind: str,
+    width: int | None = None,
+    height: int | None = None,
+    seed: int | None = None,
+    parent_asset_id: str | None = None,
+) -> dict:
+    normalized_character_id = _normalize_character_id(character_id)
+    normalized_tags = tags or (["variant"] if parent_asset_id else ["default"])
+    asset_id = f"{normalized_character_id}_{uuid.uuid4().hex[:12]}"
+    file_path = _download_image(image_url, asset_id, normalized_character_id)
+    record = {
+        "id": asset_id,
+        "character_id": normalized_character_id,
+        "slot": _normalize_slot(slot, normalized_tags),
+        "kind": kind,
+        "provider": provider,
+        "model": model_id,
+        "prompt": prompt,
+        "tags": normalized_tags,
+        "category": _infer_category(normalized_tags),
+        "is_primary": parent_asset_id is None and "canonical" in {tag.strip().lower() for tag in normalized_tags},
+        "source_url": image_url,
+        "local_url": f"/generated/avatar/{normalized_character_id}/{file_path.name}",
+        "local_path": str(file_path),
+        "width": width,
+        "height": height,
+        "seed": seed,
+        "parent_asset_id": parent_asset_id,
+    }
+    return _save_generated_asset_record(record) if parent_asset_id is None else _save_asset_record(record)
+
+
+def _replicate_generate_avatar(
+    *,
+    prompt: str,
+    model_id: str,
+    tags: list[str] | None,
+    aspect_ratio: str,
+    character_id: str,
+    slot: str | None,
+    nsfw: bool,
+    loras: list[dict] | None = None,
+) -> dict:
+    effective_prompt = prompt
+    if nsfw and NSFW_PROMPT_SUFFIX.lower() not in prompt.lower():
+        effective_prompt = f"{prompt.strip()}, {NSFW_PROMPT_SUFFIX}"
+    normalized_model = normalize_replicate_model(model_id)
+    prediction = create_prediction(
+        model_id=normalized_model,
+        prompt=effective_prompt,
+        negative_prompt=_build_nsfw_negative_prompt(normalized_model) if nsfw else None,
+        aspect_ratio=aspect_ratio,
+        loras=loras,
+    )
+    result = wait_for_prediction(prediction)
+    image_url = extract_output_image_url(result)
+    if not image_url:
+        raise ReplicateError("Replicate response did not include an image URL.")
+    width, height = infer_image_dimensions(result)
+    return _save_remote_avatar_asset(
+        image_url=image_url,
+        provider="replicate",
+        model_id=f"replicate:{normalized_model}",
+        prompt=effective_prompt,
+        tags=tags,
+        character_id=character_id,
+        slot=slot,
+        kind="base",
+        width=width,
+        height=height,
+        seed=result.get("seed") if isinstance(result.get("seed"), int) else None,
+    )
+
+
+def _replicate_edit_avatar(
+    *,
+    prompt: str,
+    model_id: str,
+    source: dict,
+    tags: list[str] | None,
+    character_id: str,
+    slot: str | None,
+    nsfw: bool,
+    loras: list[dict] | None = None,
+) -> dict:
+    image_url = source.get("source_url")
+    if not image_url:
+        raise RuntimeError("Selected asset does not have a source URL for editing.")
+    effective_prompt = prompt
+    if nsfw and NSFW_PROMPT_SUFFIX.lower() not in prompt.lower():
+        effective_prompt = f"{prompt.strip()}, {NSFW_PROMPT_SUFFIX}"
+    normalized_model = normalize_replicate_model(model_id)
+    prediction = create_prediction(
+        model_id=normalized_model,
+        prompt=effective_prompt,
+        negative_prompt=_build_nsfw_negative_prompt(normalized_model) if nsfw else None,
+        image_url=image_url,
+        loras=loras,
+    )
+    result = wait_for_prediction(prediction)
+    edited_url = extract_output_image_url(result)
+    if not edited_url:
+        raise ReplicateError("Replicate edit response did not include an image URL.")
+    width, height = infer_image_dimensions(result)
+    return _save_remote_avatar_asset(
+        image_url=edited_url,
+        provider="replicate",
+        model_id=f"replicate:{normalized_model}",
+        prompt=effective_prompt,
+        tags=tags or ["variant"],
+        character_id=character_id,
+        slot=slot,
+        kind="edit",
+        width=width,
+        height=height,
+        seed=result.get("seed") if isinstance(result.get("seed"), int) else None,
+        parent_asset_id=source["id"],
+    )
 
 
 def _resolve_avatar_models(nsfw: bool = False) -> tuple[str, str, list[str], str]:
@@ -1025,11 +1199,22 @@ def generate_base_avatar(
 ) -> dict:
     avatar = load_config().get("avatar", {})
     provider = avatar.get("provider", "fal")
+    configured_model, _, fallback_models, safety_tolerance = _resolve_avatar_models(nsfw=nsfw)
+    model_id = str(base_model or configured_model).strip() or configured_model
+    if provider == "replicate" or is_replicate_model(model_id):
+        return _replicate_generate_avatar(
+            prompt=prompt,
+            model_id=model_id,
+            tags=tags,
+            aspect_ratio=aspect_ratio,
+            character_id=character_id,
+            slot=slot,
+            nsfw=nsfw,
+            loras=loras,
+        )
     if provider != "fal":
         raise RuntimeError(f"Unsupported image provider: {provider}")
 
-    configured_model, _, fallback_models, safety_tolerance = _resolve_avatar_models(nsfw=nsfw)
-    model_id = str(base_model or configured_model).strip() or configured_model
     normalized_tags = tags or ["default"]
     effective_prompt = prompt
     if nsfw and NSFW_PROMPT_SUFFIX.lower() not in prompt.lower():
@@ -1108,11 +1293,21 @@ def edit_avatar_asset(
 
     avatar = load_config().get("avatar", {})
     provider = avatar.get("provider", "fal")
-    if provider != "fal":
-        raise RuntimeError(f"Unsupported image provider: {provider}")
-
     _, configured_edit_model, fallback_models, safety_tolerance = _resolve_avatar_models(nsfw=nsfw)
     selected_model = str(base_model or model_id or configured_edit_model).strip() or configured_edit_model
+    if provider == "replicate" or is_replicate_model(selected_model):
+        return _replicate_edit_avatar(
+            prompt=prompt,
+            model_id=selected_model,
+            source=source,
+            tags=tags,
+            character_id=source["character_id"],
+            slot=slot,
+            nsfw=nsfw,
+            loras=loras,
+        )
+    if provider != "fal":
+        raise RuntimeError(f"Unsupported image provider: {provider}")
     image_url = source.get("source_url")
     if not image_url:
         raise RuntimeError("Selected asset does not have a source URL for editing.")
@@ -1270,9 +1465,10 @@ def _resolve_outfit_expression_pack(
     base_asset_id: str | None,
     expression_variants: dict | None = None,
     talk_variants: dict | None = None,
+    assets: list[dict] | None = None,
 ) -> dict:
-    assets = list_avatar_assets(character_id=character_id)
-    by_id = {asset["id"]: asset for asset in assets}
+    resolved_assets = assets if assets is not None else list_avatar_assets(character_id=character_id)
+    by_id = {asset["id"]: asset for asset in resolved_assets}
     normalized_base_id = str(base_asset_id or "").strip() or None
 
     if normalized_base_id:
@@ -1312,7 +1508,7 @@ def _resolve_outfit_expression_pack(
     }
 
 
-def _normalize_outfit_record(record: dict) -> dict:
+def _normalize_outfit_record(record: dict, *, assets: list[dict] | None = None) -> dict:
     normalized = {**record}
     normalized["id"] = str(record.get("id") or "").strip()
     normalized["character_id"] = _normalize_character_id(record.get("character_id"))
@@ -1336,6 +1532,7 @@ def _normalize_outfit_record(record: dict) -> dict:
         base_asset_id=normalized["expression_base_asset_id"] or normalized["preview_asset_id"],
         expression_variants=normalized["expression_variants"],
         talk_variants=normalized["talk_variants"],
+        assets=assets,
     )
     normalized.update(refreshed_pack)
     normalized.update(
@@ -1353,8 +1550,9 @@ def _normalize_outfit_record(record: dict) -> dict:
 def list_avatar_outfits(character_id: str = "lilly") -> list[dict]:
     normalized_character_id = _normalize_character_id(character_id)
     config = load_config()
+    asset_cache = list_avatar_assets(normalized_character_id)
     outfits = [
-        _normalize_outfit_record(record)
+        _normalize_outfit_record(record, assets=asset_cache)
         for record in config.get("outfits", [])
         if _normalize_character_id(record.get("character_id")) == normalized_character_id
     ]
@@ -1417,41 +1615,44 @@ def save_avatar_outfit(
     )
 
     with _OUTFIT_CONFIG_WRITE_LOCK:
-        config = load_config()
-        outfits = []
-        replaced = False
-        for current in config.get("outfits", []):
-            normalized_current = _normalize_outfit_record(current)
-            if normalized_current["id"] == record["id"]:
-                record["created_at"] = normalized_current.get("created_at") or record["created_at"]
+        def apply_outfit_save(config: dict) -> None:
+            outfits = []
+            replaced = False
+            for current in config.get("outfits", []):
+                normalized_current = _normalize_outfit_record(current)
+                if normalized_current["id"] == record["id"]:
+                    record["created_at"] = normalized_current.get("created_at") or record["created_at"]
+                    outfits.append(record)
+                    replaced = True
+                else:
+                    outfits.append(normalized_current)
+            if not replaced:
                 outfits.append(record)
-                replaced = True
-            else:
-                outfits.append(normalized_current)
-        if not replaced:
-            outfits.append(record)
-        config["outfits"] = outfits
-        save_config(config)
+            config["outfits"] = outfits
+
+        mutate_config(apply_outfit_save)
     return record
 
 
 def delete_avatar_outfit(outfit_id: str, *, character_id: str | None = None) -> bool:
     normalized_character_id = _normalize_character_id(character_id) if character_id else None
     with _OUTFIT_CONFIG_WRITE_LOCK:
-        config = load_config()
-        original_outfits = config.get("outfits", [])
-        kept_outfits = []
-        removed = False
-        for current in original_outfits:
-            normalized_current = _normalize_outfit_record(current)
-            if normalized_current["id"] != outfit_id:
-                kept_outfits.append(normalized_current)
-                continue
-            if normalized_character_id and normalized_current["character_id"] != normalized_character_id:
-                kept_outfits.append(normalized_current)
-                continue
-            removed = True
-        if removed:
-            config["outfits"] = kept_outfits
-            save_config(config)
+        def apply_outfit_delete(config: dict) -> bool:
+            original_outfits = config.get("outfits", [])
+            kept_outfits = []
+            removed = False
+            for current in original_outfits:
+                normalized_current = _normalize_outfit_record(current)
+                if normalized_current["id"] != outfit_id:
+                    kept_outfits.append(normalized_current)
+                    continue
+                if normalized_character_id and normalized_current["character_id"] != normalized_character_id:
+                    kept_outfits.append(normalized_current)
+                    continue
+                removed = True
+            if removed:
+                config["outfits"] = kept_outfits
+            return removed
+
+        removed = mutate_config(apply_outfit_delete)
     return removed

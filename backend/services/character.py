@@ -4,7 +4,7 @@ import re
 import yaml
 from pathlib import Path
 
-from backend.services.config import load_config, save_config
+from backend.services.config import load_config, mutate_config
 from backend.services.expressions import build_face_token_prompt_block
 
 ROOT_DIR = Path(__file__).parent.parent.parent
@@ -92,9 +92,10 @@ def _list_config_characters() -> list[dict]:
 
 
 def _save_config_characters(records: list[dict]) -> None:
-    config = load_config()
-    config["characters"] = records
-    save_config(config)
+    def apply_character_update(config: dict) -> None:
+        config["characters"] = records
+
+    mutate_config(apply_character_update)
 
 
 def _iter_character_sources() -> list[tuple[str, Path, str]]:
@@ -375,9 +376,10 @@ def set_character_live2d_model(character_id: str, live2d_model: str) -> dict:
             return character
 
     if character_id == "lilly":
-        config = load_config()
-        config["lilly_live2d_model"] = model_id
-        save_config(config)
+        def apply_lilly_model_update(config: dict) -> None:
+            config["lilly_live2d_model"] = model_id
+
+        mutate_config(apply_lilly_model_update)
         _char_cache.pop(character_id, None)
         character = load_character(character_id)
         if not character:
@@ -390,9 +392,11 @@ def set_character_live2d_model(character_id: str, live2d_model: str) -> dict:
 def activate_character(character_id: str) -> None:
     if not load_character(character_id):
         raise ValueError(f"Character not found: {character_id}")
-    config = load_config()
-    config["active_character"] = character_id
-    save_config(config)
+
+    def apply_active_character(config: dict) -> None:
+        config["active_character"] = character_id
+
+    mutate_config(apply_active_character)
 
 
 def delete_config_character(character_id: str) -> bool:
@@ -401,11 +405,12 @@ def delete_config_character(character_id: str) -> bool:
     if len(kept) == len(records):
         return False
 
-    config = load_config()
-    config["characters"] = kept
-    if config.get("active_character") == character_id:
-        config["active_character"] = "lilly"
-    save_config(config)
+    def apply_delete(config: dict) -> None:
+        config["characters"] = kept
+        if config.get("active_character") == character_id:
+            config["active_character"] = "lilly"
+
+    mutate_config(apply_delete)
     _char_cache.pop(character_id, None)
     return True
 

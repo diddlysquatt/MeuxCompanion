@@ -1,5 +1,7 @@
 # Lilly Companion — Backend Handoff v2
 
+> Historical note, 2026-05-11: this remains useful backend contract context, but it is not the active polish queue. For current launch instructions, verification commands, and completed evidence, start with `README.md` and `docs/LILLY_WORKBENCH_POLISH_PLAN.md`; verify this handoff against the live repo before implementing backend work.
+
 This supersedes [`HANDOFF_GPT5.md`](HANDOFF_GPT5.md). The frontend has just received a full overhaul (3-zone shell, Look Studio overlay, character switcher, expression palette, NSFW LoRA pipeline, memory cleanup, advanced diagnostics). This document is the contract the backend must honor and the prioritized list of work that remains.
 
 > Read this once top-to-bottom before touching any backend file. The "Do not break" list (§5) is non-negotiable — those names and shapes are wired into running UI.

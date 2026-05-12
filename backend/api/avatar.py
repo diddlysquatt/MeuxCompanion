@@ -19,8 +19,72 @@ from backend.services.avatar_assets import (
     update_avatar_asset_meta,
 )
 from backend.services.adult_safety import check_adult_image_prompt
+from backend.services.replicate_image import ReplicateError, replicate_status
 
 router = APIRouter()
+
+
+def _image_failure_detail(exc: Exception) -> dict | None:
+    detail = str(exc).strip() or exc.__class__.__name__
+    lowered = detail.lower()
+    if "api key is not configured" in lowered or "api token is not configured" in lowered:
+        return {
+            "reason": "missing_provider_key",
+            "detail": detail,
+            "recovery": "Open Look Studio Settings > Provider tokens and paste the missing provider key, or switch to a configured image endpoint.",
+        }
+    if "replicate model must look" in lowered or "could not resolve latest replicate version" in lowered:
+        return {
+            "reason": "invalid_provider_endpoint",
+            "detail": detail,
+            "recovery": "Open Look Studio Settings and check the Replicate endpoint. It should look like replicate:owner/model or replicate:owner/model:version.",
+        }
+    if "unsupported image provider" in lowered:
+        return {
+            "reason": "unsupported_provider",
+            "detail": detail,
+            "recovery": "Open Look Studio Settings and choose a supported FAL or Replicate endpoint before generating.",
+        }
+    if "does not have a source url" in lowered or "avatar asset not found" in lowered:
+        return {
+            "reason": "missing_source_image",
+            "detail": detail,
+            "recovery": "Pick a repaired library image with a saved source URL, or generate a fresh base portrait before editing.",
+        }
+    if "response did not include an image url" in lowered or "did not return an image" in lowered:
+        return {
+            "reason": "no_image_returned",
+            "detail": detail,
+            "recovery": "Retry with a simpler prompt or switch provider endpoints; the provider completed without returning an image URL.",
+        }
+    if "generated image failed validation" in lowered:
+        return {
+            "reason": "image_validation_failed",
+            "detail": detail,
+            "recovery": "Open Repair in Look Studio settings. The broken image was hidden for review so it will not become the active portrait.",
+        }
+    if isinstance(exc, ReplicateError) or lowered.startswith("fal request failed") or "prediction timed out" in lowered:
+        return {
+            "reason": "provider_request_failed",
+            "detail": detail,
+            "recovery": "Check the selected image provider status and retry. If the provider keeps failing, switch to another configured endpoint.",
+        }
+    if "client error" in lowered or "server error" in lowered or "connection" in lowered or "timed out" in lowered:
+        return {
+            "reason": "image_download_failed",
+            "detail": detail,
+            "recovery": "The provider returned an image URL, but the file could not be downloaded locally. Retry once, then check provider availability.",
+        }
+    return None
+
+
+def _image_failure_response(exc: Exception, key: str) -> dict:
+    failure = _image_failure_detail(exc)
+    if not failure:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    payload = {key: [] if key == "assets" else None, "failed": True}
+    payload.update(failure)
+    return payload
 
 
 class FalLoraRequest(BaseModel):
@@ -169,6 +233,11 @@ def get_avatar_loras():
     return get_lora_library()
 
 
+@router.get("/api/avatar/replicate/status")
+def get_replicate_status():
+    return replicate_status()
+
+
 @router.post("/api/avatar/loras")
 def save_avatar_loras(body: SaveLoraLibraryRequest):
     library = [item.dict() for item in body.library] if body.library is not None else None
@@ -232,7 +301,7 @@ def generate_avatar_base(body: GenerateAvatarRequest):
     except FalRefusalError as exc:
         return {"asset": None, "refused": True, "reason": exc.reason, "detail": exc.detail}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _image_failure_response(exc, "asset")
     return {"asset": asset}
 
 
@@ -256,7 +325,7 @@ def edit_avatar(body: EditAvatarRequest):
     except FalRefusalError as exc:
         return {"asset": None, "refused": True, "reason": exc.reason, "detail": exc.detail}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _image_failure_response(exc, "asset")
     return {"asset": asset}
 
 
@@ -298,7 +367,7 @@ def create_expression_variant(body: GenerateExpressionVariantRequest):
     except FalRefusalError as exc:
         return {"asset": None, "refused": True, "reason": exc.reason, "detail": exc.detail}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _image_failure_response(exc, "asset")
     return {"asset": asset}
 
 
@@ -322,7 +391,7 @@ def create_expression_pack(body: GenerateExpressionPackRequest):
     except FalRefusalError as exc:
         return {"assets": [], "refused": True, "reason": exc.reason, "detail": exc.detail}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _image_failure_response(exc, "assets")
     return {"assets": assets}
 
 

@@ -17,6 +17,13 @@ export function VoiceSessionPanel({
 }: VoiceSessionPanelProps) {
   const session = useRealtimeVoiceSession();
   const active = session.connected || session.state === "requesting_token" || session.state === "connecting";
+  const starting = session.state === "requesting_token" || session.state === "connecting";
+  const startDisabledReason = disabled
+    ? "Save an xAI realtime voice key before starting Live Voice"
+    : starting
+      ? "Live Voice session is connecting"
+      : undefined;
+  const actionTitle = startDisabledReason ?? (active ? "Stop Live Voice session" : "Start Live Voice session");
 
   return (
     <div className="rounded-xl border border-cyan-300/20 bg-cyan-500/10 p-3">
@@ -31,11 +38,13 @@ export function VoiceSessionPanel({
         </div>
         <button
           type="button"
-          disabled={disabled || session.state === "requesting_token" || session.state === "connecting"}
+          disabled={disabled || starting}
           onClick={() => {
             if (active) session.stop();
             else void session.start({ characterId, deviceId, vadSensitivity });
           }}
+          title={actionTitle}
+          aria-label={active ? "Stop Live Voice session" : "Start Live Voice session"}
           className="rounded-full border border-cyan-200/35 bg-cyan-300/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-50 transition hover:bg-cyan-300/20 disabled:cursor-not-allowed disabled:opacity-45"
         >
           {active ? "Stop" : "Start"}
@@ -44,7 +53,7 @@ export function VoiceSessionPanel({
 
       {disabled && (
         <div className="mt-2 rounded-lg border border-amber-300/25 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-100/85">
-          Add and save an xAI key before starting a live voice session.
+          Save an xAI realtime key before starting Live Voice.
         </div>
       )}
       {session.token?.character_name && (

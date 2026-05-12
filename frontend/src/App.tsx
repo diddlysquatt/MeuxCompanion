@@ -10,6 +10,7 @@ import type {
   AvatarOutfit,
   Character,
   CharacterState,
+  ChatMessage,
   LillySettings,
   ModelInfo,
   ShadowMemoryProfile,
@@ -134,8 +135,15 @@ function computeExtendedTextReplyPulseDeadline(
   return Math.max(currentDeadlineMs, nowMs + 160) + Math.round(duration * 0.72);
 }
 
+function imageFailureText(data: Record<string, unknown>) {
+  const detailObject = typeof data.detail === "object" && data.detail !== null ? data.detail as Record<string, unknown> : null;
+  const detail = String(detailObject?.detail || data.detail || data.reason || "").trim();
+  const recovery = String(data.recovery || detailObject?.recovery || "").trim();
+  return { detail, recovery };
+}
+
 function describeImageGenerationFailure(data: Record<string, unknown>, fallback: string): string {
-  const detail = String(data.detail || data.reason || "").trim();
+  const { detail, recovery } = imageFailureText(data);
   const lower = detail.toLowerCase();
   if (data.blocked) {
     return detail ? `Safety blocked this image request: ${detail}` : "Safety blocked this image request.";
@@ -146,7 +154,11 @@ function describeImageGenerationFailure(data: Record<string, unknown>, fallback:
     }
     return detail ? `The selected image model refused this request: ${detail}` : fallback;
   }
-  return detail || fallback;
+  if (data.failed) {
+    const base = detail || fallback;
+    return recovery ? `${base} ${recovery}` : base;
+  }
+  return recovery ? `${detail || fallback} ${recovery}` : detail || fallback;
 }
 
 function readStoredNsfwPreference(): string | null {
@@ -550,7 +562,16 @@ function App() {
       const scopedQuery = nextSelectedCharId
         ? `?character_id=${encodeURIComponent(nextSelectedCharId)}`
         : "";
-      const [memoryRes, avatarRes, outfitRes, stateRes] = await Promise.all([
+      if (requestId !== desktopRefreshRequestRef.current) return;
+
+      setCharacters(nextCharacters);
+      setModels(nextModels);
+      setSettings(nextSettings);
+      loadedCharacterScopeRef.current = nextSelectedCharId || null;
+      selectedCharIdRef.current = nextSelectedCharId;
+      setSelectedCharId(nextSelectedCharId);
+
+      const [memoryResult, avatarResult, outfitResult, stateResult] = await Promise.allSettled([
         fetch(`/api/memory/profile${scopedQuery}`),
         fetch(`/api/avatar/assets${scopedQuery}`),
         fetch(`/api/avatar/outfits${scopedQuery}`),
@@ -558,24 +579,27 @@ function App() {
           ? fetch(`/api/state/${encodeURIComponent(nextSelectedCharId)}`)
           : Promise.resolve(null),
       ]);
-      const nextMemory = await memoryRes.json();
-      const nextAvatar = await avatarRes.json();
-      const nextOutfits = await outfitRes.json();
-      const nextState = stateRes && "ok" in stateRes && stateRes.ok ? await stateRes.json() : null;
-      const visualState = nextState?.state?.visual_state;
       if (requestId !== desktopRefreshRequestRef.current) return;
 
-      setCharacters(nextCharacters);
-      setModels(nextModels);
-      setSettings(nextSettings);
+      const memoryRes = memoryResult.status === "fulfilled" ? memoryResult.value : null;
+      const avatarRes = avatarResult.status === "fulfilled" ? avatarResult.value : null;
+      const outfitRes = outfitResult.status === "fulfilled" ? outfitResult.value : null;
+      const stateRes = stateResult.status === "fulfilled" ? stateResult.value : null;
+
+      const nextMemory = memoryRes?.ok ? await memoryRes.json() : null;
+      if (requestId !== desktopRefreshRequestRef.current) return;
+      const nextAvatar = avatarRes?.ok ? await avatarRes.json() : { assets: [] };
+      if (requestId !== desktopRefreshRequestRef.current) return;
+      const nextOutfits = outfitRes?.ok ? await outfitRes.json() : { outfits: [] };
+      if (requestId !== desktopRefreshRequestRef.current) return;
+      const nextState = stateRes && "ok" in stateRes && stateRes.ok ? await stateRes.json() : null;
+      const visualState = nextState?.state?.visual_state;
+
       setMemoryProfile(nextMemory);
       setCharacterState(nextState?.state ?? null);
       const nextAssets = nextAvatar.assets || [];
       setAvatarAssets(nextAssets);
       setAvatarOutfits(nextOutfits.outfits || []);
-      loadedCharacterScopeRef.current = nextSelectedCharId || null;
-      selectedCharIdRef.current = nextSelectedCharId;
-      setSelectedCharId(nextSelectedCharId);
 
       setActiveAssetId((prev) => {
         return chooseDisplayAssetId(nextAssets, visualState?.asset_id ?? prev);
@@ -669,27 +693,34 @@ function App() {
   );
 
   const handleSend = useCallback(
-    async (text: string, options: { inputSource?: InputSource; visibleUserMessage?: boolean } = {}) => {
-      if (!selectedCharId || loading || hiddenTurnInFlightRef.current || userTurnInFlightRef.current) return;
+    (text: string, options: { inputSource?: InputSource; visibleUserMessage?: boolean } = {}) => {
+      if (!selectedCharId || loading || hiddenTurnInFlightRef.current || userTurnInFlightRef.current) return false;
       userTurnInFlightRef.current = true;
-      try {
-        currentTurnVoiceEnabledRef.current = shouldEnableVoiceForInput(options.inputSource ?? "text");
-        resetIdleTimer();
-        clearTextReplyTalking();
-        clearQueue();
-        applyStagePreviewState(null);
+      const characterId = selectedCharId;
+      currentTurnVoiceEnabledRef.current = shouldEnableVoiceForInput(options.inputSource ?? "text");
+      resetIdleTimer();
+      clearTextReplyTalking();
+      clearQueue();
+      applyStagePreviewState(null);
 
-        await sendMessage(selectedCharId, text, {
-          visibleUserMessage: options.visibleUserMessage,
-          wantsVoice: currentTurnVoiceEnabledRef.current,
-        });
-        await refreshCharacterState(selectedCharId);
-      } finally {
-        userTurnInFlightRef.current = false;
-        startIdleTimer();
-      }
+      void (async () => {
+        try {
+          await sendMessage(characterId, text, {
+            visibleUserMessage: options.visibleUserMessage,
+            wantsVoice: currentTurnVoiceEnabledRef.current,
+          });
+          await refreshCharacterState(characterId);
+        } catch (err) {
+          console.error("Send error:", err);
+          showStatus("error", "The message could not finish cleanly. Try again when Lilly is idle.");
+        } finally {
+          userTurnInFlightRef.current = false;
+          startIdleTimer();
+        }
+      })();
+      return true;
     },
-    [applyStagePreviewState, clearQueue, clearTextReplyTalking, loading, refreshCharacterState, resetIdleTimer, selectedCharId, sendMessage, shouldEnableVoiceForInput, startIdleTimer]
+    [applyStagePreviewState, clearQueue, clearTextReplyTalking, loading, refreshCharacterState, resetIdleTimer, selectedCharId, sendMessage, shouldEnableVoiceForInput, showStatus, startIdleTimer]
   );
 
   const handleRetry = useCallback(async () => {
@@ -1138,7 +1169,7 @@ function App() {
           body: JSON.stringify(body),
         });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.blocked || data.refused) {
+        if (!response.ok || data.blocked || data.refused || data.failed) {
           throw new Error(
             describeImageGenerationFailure(
               data,
@@ -1163,7 +1194,6 @@ function App() {
         if (newAssetId) setActiveAssetId(newAssetId);
         showStatus("success", "Generated a new primary portrait.");
       } catch (error) {
-        console.error("Generate avatar error:", error);
         showStatus("error", error instanceof Error ? error.message : "Portrait generation failed. Check the FAL key or try again.");
       } finally {
         setGeneratingAsset(false);
@@ -1200,7 +1230,7 @@ function App() {
           body: JSON.stringify(body),
         });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.blocked || data.refused) {
+        if (!response.ok || data.blocked || data.refused || data.failed) {
           throw new Error(
             describeImageGenerationFailure(
               data,
@@ -1225,7 +1255,6 @@ function App() {
         setActiveAssetId(newAssetId);
         showStatus("success", "Created a new look variant.");
       } catch (error) {
-        console.error("Edit avatar error:", error);
         showStatus("error", error instanceof Error ? error.message : "Variant generation failed. Try a simpler prompt.");
       } finally {
         setEditingAsset(false);
@@ -1405,6 +1434,81 @@ function App() {
     [refreshDesktopData, saveStageExperience, selectedCharId, showStatus]
   );
 
+  const openLookStudio = useCallback(() => setLookStudioOpen(true), []);
+  const closeLookStudio = useCallback(() => setLookStudioOpen(false), []);
+  const toggleRail = useCallback(() => setRightColumnOpen((v) => !v), []);
+  const closeRail = useCallback(() => setRightColumnOpen(false), []);
+  const toggleNsfw = useCallback(() => {
+    setNsfwConfigReady(true);
+    setNsfwOn((v) => !v);
+  }, []);
+  const handleStageZoomChange = useCallback(
+    (zoom: number) => void saveStageExperience({ stage_zoom: zoom }),
+    [saveStageExperience]
+  );
+  const handleStageFramingChange = useCallback(
+    (framing: "full" | "half") => void saveStageExperience({ stage_framing: framing }),
+    [saveStageExperience]
+  );
+  const handleStageBackgroundChange = useCallback(
+    (background: string) => void saveStageExperience({ stage_background: background }),
+    [saveStageExperience]
+  );
+  const handleStagePresetChange = useCallback(
+    (preset: string) => void applyStagePreset(preset),
+    [applyStagePreset]
+  );
+  const handleConversationCleared = useCallback(async () => {
+    await handleClearConversation();
+  }, [handleClearConversation]);
+  const handleFreshStartWithReset = useCallback(async () => {
+    await handleFreshStart();
+    setReactionByMessage({});
+    setCurrentExpression("neutral");
+    setCurrentModelExpression(resolveSelectedLive2DExpression("neutral"));
+    applyStagePreviewState(null);
+  }, [applyStagePreviewState, handleFreshStart, resolveSelectedLive2DExpression]);
+  const handleAutoScrollToggle = useCallback(
+    (enabled: boolean) => void saveExperience({ auto_scroll: enabled }),
+    [saveExperience]
+  );
+  const handleReact = useCallback((idx: number, emoji: string) => {
+    setReactionByMessage((prev) => ({ ...prev, [idx]: emoji }));
+  }, []);
+  const handleReactionReply = useCallback(
+    (emoji: string, assistantText: string) => {
+      const snippet = assistantText.length > 80 ? `${assistantText.slice(0, 77)}...` : assistantText;
+      const prompt = `[system: Tim just reacted to your last message with ${emoji}. The message was: "${snippet}". Reply briefly and warmly - 1 short sentence - acknowledging the reaction in-character without naming the emoji literally.]`;
+      void runHiddenSystemMessage(prompt);
+    },
+    [runHiddenSystemMessage]
+  );
+  const handleRetryClick = useCallback(() => void handleRetry(), [handleRetry]);
+  const handleOpenBranches = useCallback(() => {
+    showStatus("info", "Conversation branches are wired on the backend. The branch picker screen is next.");
+  }, [showStatus]);
+  const handleMessageAction = useCallback(
+    (action: "edit" | "regenerate" | "branch" | "delete", index: number, message: ChatMessage) => {
+      if (action === "regenerate" && index === messages.length - 1 && message.role === "assistant") {
+        void handleRetry();
+        return;
+      }
+      const actionLabel =
+        action === "edit"
+          ? "Edit-as-branch"
+          : action === "regenerate"
+            ? "Regenerate alternative"
+            : action === "branch"
+              ? "Branch from message"
+              : "Delete message";
+      showStatus("info", `${actionLabel} controls are visible. Data-safe branch editing is the next wiring step.`);
+    },
+    [handleRetry, messages.length, showStatus]
+  );
+  const handleRailStateChanged = useCallback(() => {
+    if (selectedCharId) void refreshCharacterState(selectedCharId);
+  }, [refreshCharacterState, selectedCharId]);
+
   const lookStudioSummary = useMemo(() => {
     const ready = avatarAssets.filter((asset) => asset.image_usable !== false && !asset.hidden && !asset.expression_variant_of).length;
     const expressionRoot = avatarAssets.find((asset) => asset.id === activeAssetId && !asset.expression_variant_of);
@@ -1528,7 +1632,8 @@ function App() {
         loading={loading}
         listening={listening}
         userTyping={userTyping}
-        toggleRail={() => setRightColumnOpen((v) => !v)}
+        openLookStudio={openLookStudio}
+        toggleRail={toggleRail}
         railOpen={rightColumnOpen}
       />
 
@@ -1568,13 +1673,13 @@ function App() {
             stagePreset={stagePreset}
             stageStyle={stageStyle}
             onResolvedPortraitExpressionChange={setResolvedPortraitExpression}
-            onStageZoomChange={(zoom) => void saveStageExperience({ stage_zoom: zoom })}
-            onStageFramingChange={(framing) => void saveStageExperience({ stage_framing: framing })}
-            onStageBackgroundChange={(background) => void saveStageExperience({ stage_background: background })}
-            onStagePresetChange={(preset) => void applyStagePreset(preset)}
+            onStageZoomChange={handleStageZoomChange}
+            onStageFramingChange={handleStageFramingChange}
+            onStageBackgroundChange={handleStageBackgroundChange}
+            onStagePresetChange={handleStagePresetChange}
             onStageStyleChange={handleStageStyleChange}
             onLive2DModelChange={handleLive2DModelChange}
-            onOpenLookStudio={() => setLookStudioOpen(true)}
+            onOpenLookStudio={openLookStudio}
           />
 
           <ChatPanel
@@ -1585,21 +1690,13 @@ function App() {
             characterId={selectedCharId}
             characterName={charName}
             onSend={handleSend}
-            onClearConversation={async () => {
-              await handleClearConversation();
-            }}
-            onFreshStart={async () => {
-              await handleFreshStart();
-              setReactionByMessage({});
-              setCurrentExpression("neutral");
-              setCurrentModelExpression(resolveSelectedLive2DExpression("neutral"));
-              applyStagePreviewState(null);
-            }}
+            onClearConversation={handleConversationCleared}
+            onFreshStart={handleFreshStartWithReset}
             onTypingChange={handleTypingChange}
             listening={listening}
             onMicToggle={handleMicToggle}
             autoScrollEnabled={settings?.experience.auto_scroll ?? true}
-            onAutoScrollToggle={(enabled) => void saveExperience({ auto_scroll: enabled })}
+            onAutoScrollToggle={handleAutoScrollToggle}
             composerModeHint={composerModeHint}
             speaking={speaking}
             pendingSpeech={pendingSpeech}
@@ -1609,33 +1706,13 @@ function App() {
             replyMode={settings?.experience.reply_mode ?? "text"}
             mood={stateMoodLabel}
             reactions={reactionByMessage}
-            onReact={(idx, emoji) => setReactionByMessage((prev) => ({ ...prev, [idx]: emoji }))}
-            onReactionReply={(emoji, assistantText) => {
-              const snippet = assistantText.length > 80 ? `${assistantText.slice(0, 77)}…` : assistantText;
-              const prompt = `[system: Tim just reacted to your last message with ${emoji}. The message was: "${snippet}". Reply briefly and warmly — 1 short sentence — acknowledging the reaction in-character without naming the emoji literally.]`;
-              void runHiddenSystemMessage(prompt);
-            }}
-            onRetry={() => void handleRetry()}
+            onReact={handleReact}
+            onReactionReply={handleReactionReply}
+            onRetry={handleRetryClick}
             branchName="Main"
             branchCount={1}
-            onOpenBranches={() => {
-              showStatus("info", "Conversation branches are wired on the backend. The branch picker screen is next.");
-            }}
-            onMessageAction={(action, index, message) => {
-              if (action === "regenerate" && index === messages.length - 1 && message.role === "assistant") {
-                void handleRetry();
-                return;
-              }
-              const actionLabel =
-                action === "edit"
-                  ? "Edit-as-branch"
-                  : action === "regenerate"
-                    ? "Regenerate alternative"
-                    : action === "branch"
-                      ? "Branch from message"
-                      : "Delete message";
-              showStatus("info", `${actionLabel} controls are visible. Data-safe branch editing is the next wiring step.`);
-            }}
+            onOpenBranches={handleOpenBranches}
+            onMessageAction={handleMessageAction}
           />
         </main>
 
@@ -1645,7 +1722,7 @@ function App() {
             <button
               type="button"
               aria-label="Close Lilly console"
-              onClick={() => setRightColumnOpen(false)}
+              onClick={closeRail}
               className="fixed inset-0 z-30 cursor-default bg-black/60 backdrop-blur-[6px] animate-scrim-in xl:hidden"
             />
             <div
@@ -1656,10 +1733,7 @@ function App() {
             >
               <LillyControlRail
                 nsfwOn={nsfwOn}
-                onToggleNsfw={() => {
-                  setNsfwConfigReady(true);
-                  setNsfwOn((v) => !v);
-                }}
+                onToggleNsfw={toggleNsfw}
                 characters={characters}
                 characterId={selectedCharId}
                 characterName={charName}
@@ -1668,13 +1742,9 @@ function App() {
                 state={characterState}
                 assets={avatarAssets}
                 models={models}
-                onClose={() => setRightColumnOpen(false)}
-                onConversationCleared={async () => {
-                  await handleClearConversation();
-                }}
-                onStateChanged={() => {
-                  if (selectedCharId) void refreshCharacterState(selectedCharId);
-                }}
+                onClose={closeRail}
+                onConversationCleared={handleConversationCleared}
+                onStateChanged={handleRailStateChanged}
                 onRefreshData={refreshDesktopData}
                 onSaveExperience={saveExperience}
                 onSaveTtsSettings={saveTtsSettings}
@@ -1683,7 +1753,7 @@ function App() {
                 onCharacterSwitch={handleCharacterSwitchWithNotice}
                 onFreshStart={handleFreshStart}
                 onApplyStagePreset={applyStagePreset}
-                onOpenLookStudio={() => setLookStudioOpen(true)}
+                onOpenLookStudio={openLookStudio}
                 lookStudioSummary={lookStudioSummary}
               />
             </div>
@@ -1692,7 +1762,7 @@ function App() {
         <aside className="hidden xl:flex xl:items-start xl:justify-center">
           <button
             type="button"
-            onClick={() => setRightColumnOpen((v) => !v)}
+            onClick={toggleRail}
             className="surface-glass sticky top-4 mt-1 inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 text-white/75 transition hover:text-white"
             title={rightColumnOpen ? "Collapse companion rail" : "Expand companion rail"}
             aria-label={rightColumnOpen ? "Collapse companion rail" : "Expand companion rail"}
@@ -1715,10 +1785,7 @@ function App() {
             characterId={selectedCharId}
             characterName={charName}
             nsfwOn={nsfwOn}
-            onToggleNsfw={() => {
-              setNsfwConfigReady(true);
-              setNsfwOn((v) => !v);
-            }}
+            onToggleNsfw={toggleNsfw}
             settings={settings}
             assets={avatarAssets}
             outfits={avatarOutfits}
@@ -1727,7 +1794,7 @@ function App() {
             editing={editingAsset}
             previewExpression={stageExpressionPreview}
             previewTalkingVariant={stageTalkingPreview}
-            onClose={() => setLookStudioOpen(false)}
+            onClose={closeLookStudio}
             onSelectAsset={handleSelectAsset}
             onApplyOutfit={handleApplyOutfit}
             onDeleteOutfit={handleDeleteOutfit}
@@ -1756,11 +1823,12 @@ interface TopStripProps {
   loading: boolean;
   listening: boolean;
   userTyping: boolean;
+  openLookStudio: () => void;
   toggleRail: () => void;
   railOpen: boolean;
 }
 
-function TopStrip({ characterName, modelName, mood, visualSummary, voiceSupported, state, speaking, pendingSpeech, loading, listening, userTyping, toggleRail, railOpen }: TopStripProps) {
+function TopStrip({ characterName, modelName, mood, visualSummary, voiceSupported, state, speaking, pendingSpeech, loading, listening, userTyping, openLookStudio, toggleRail, railOpen }: TopStripProps) {
   const affection = Math.round((state?.affection ?? 0) * 100);
   const trust = Math.round((state?.trust ?? 0) * 100);
   const shortModel = useMemo(() => {
@@ -1817,6 +1885,15 @@ function TopStrip({ characterName, modelName, mood, visualSummary, voiceSupporte
           look · {visualSummary}
         </div>
       </div>
+      <button
+        type="button"
+        onClick={openLookStudio}
+        className="lilly-btn lilly-btn-ghost shrink-0 !px-3 !py-1.5 !text-[10px] !tracking-[0.18em] md:hidden"
+        aria-label="Open Look Studio"
+        title="Open Look Studio"
+      >
+        Look
+      </button>
       <button
         type="button"
         onClick={toggleRail}

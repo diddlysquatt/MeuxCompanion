@@ -51,3 +51,5 @@ config.json
 # Runtime artifacts
 runtime-logs/
 tests/__pycache__/
+frontend/nul
+output/browser-smoke/*.png

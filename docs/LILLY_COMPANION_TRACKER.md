@@ -1,8 +1,46 @@
 # Lilly Companion Work Tracker
 
-Last updated: 2026-04-27
+Last updated: 2026-05-11
 
-## Current Direction
+## Current Reader Guide
+
+This tracker is now a historical ledger and backlog, not the active execution queue. Use these files in this order:
+
+1. `docs/LILLY_WORKBENCH_POLISH_PLAN.md` - active polish queue, checkoff rules, ownership map, and execution evidence.
+2. `README.md` - current run, build, provider setup, smoke, and audit commands.
+3. `docs/LILLY_RECOVERY_RUNBOOK.md` - practical recovery steps for stuck launch, broken images, provider config, and memory sync.
+4. `docs/LILLY_FINAL_QA_PACKET.md` - final polish proof packet, pass/fail matrix, residual risk, and next recommended item.
+5. `frontend/README.md` - current frontend scripts and smoke coverage.
+6. `HANDOFF_GPT5_v2.md` - historical backend contract context only; verify every claim against the live repo before implementing.
+7. `HANDOFF_GPT5.md` - older superseded handoff kept for historical reference only.
+
+Current integrated app URL:
+
+```text
+http://127.0.0.1:8012
+```
+
+Current verification commands:
+
+```powershell
+cd frontend
+npm run build
+npm run audit:build-output
+npm run smoke:browser
+cd ..
+```
+
+Focused backend suites are listed in `README.md` and the active polish plan. Do not treat the completed notes below as permission to skip current proof; every new checkoff still needs code/docs inspection, Browser or Playwright evidence, tests or audits, and an execution-log entry in the polish plan.
+
+## Active Status As Of 2026-05-11
+
+- Active source of truth: `docs/LILLY_WORKBENCH_POLISH_PLAN.md`.
+- Active queue after the final QA packet pass: complete.
+- Completed polish evidence already lives in the polish plan through README accuracy, including Look Studio, rail, chat, stage, memory, voice, accessibility, responsiveness, recovery, concurrency, performance, lazy-load, build-output, smoke harness, and README passes.
+- `output/browser-smoke/latest.png` is the current smoke screenshot artifact; additional screenshots may exist as historical evidence.
+- Known process rule: heartbeat runs may inspect and notify, but must not check off items unless they actually changed code or documentation, verified UI where relevant, ran the required checks, and logged evidence.
+
+## Historical Direction From April 2026
 
 - Make the primary app feel like a companion surface first: stage and chat should sit together, with the rail as secondary tooling.
 - Keep portrait/image generation as the main outfit path. Live2D stays useful for presence, lip sync, and model experiments, but generated portrait expression packs are the practical v1 for clothing and mood changes.
@@ -132,7 +170,7 @@ Last updated: 2026-04-27
 - Add request cancellation for image-generation UI operations once backend support exists.
 - Track build chunk sizes and smoke runtime in this tracker.
 
-## Completed In This Pass
+## Historical Completed Notes
 
 - Created a one-minute heartbeat automation for continued work in this thread.
 - Added optional xAI Grok TTS provider support with the five current xAI voices (`eve`, `ara`, `rex`, `sal`, `leo`).
