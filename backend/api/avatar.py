@@ -3,6 +3,8 @@ from pydantic import BaseModel, Field
 
 from backend.services.avatar_assets import (
     FalRefusalError,
+    copy_avatar_asset_to_character,
+    delete_avatar_asset,
     delete_avatar_outfit,
     edit_avatar_asset,
     generate_base_avatar,
@@ -19,7 +21,6 @@ from backend.services.avatar_assets import (
     update_avatar_asset_meta,
 )
 from backend.services.adult_safety import check_adult_image_prompt
-from backend.services.replicate_image import ReplicateError, replicate_status
 
 router = APIRouter()
 
@@ -33,17 +34,11 @@ def _image_failure_detail(exc: Exception) -> dict | None:
             "detail": detail,
             "recovery": "Open Look Studio Settings > Provider tokens and paste the missing provider key, or switch to a configured image endpoint.",
         }
-    if "replicate model must look" in lowered or "could not resolve latest replicate version" in lowered:
-        return {
-            "reason": "invalid_provider_endpoint",
-            "detail": detail,
-            "recovery": "Open Look Studio Settings and check the Replicate endpoint. It should look like replicate:owner/model or replicate:owner/model:version.",
-        }
     if "unsupported image provider" in lowered:
         return {
             "reason": "unsupported_provider",
             "detail": detail,
-            "recovery": "Open Look Studio Settings and choose a supported FAL or Replicate endpoint before generating.",
+            "recovery": "Open Look Studio Settings and choose a supported FAL or RunPod endpoint before generating.",
         }
     if "does not have a source url" in lowered or "avatar asset not found" in lowered:
         return {
@@ -63,7 +58,7 @@ def _image_failure_detail(exc: Exception) -> dict | None:
             "detail": detail,
             "recovery": "Open Repair in Look Studio settings. The broken image was hidden for review so it will not become the active portrait.",
         }
-    if isinstance(exc, ReplicateError) or lowered.startswith("fal request failed") or "prediction timed out" in lowered:
+    if lowered.startswith("fal request failed") or "prediction timed out" in lowered:
         return {
             "reason": "provider_request_failed",
             "detail": detail,
@@ -183,6 +178,16 @@ class DeleteOutfitRequest(BaseModel):
     character_id: str | None = None
 
 
+class DeleteAssetRequest(BaseModel):
+    character_id: str | None = None
+
+
+class CopyAssetRequest(BaseModel):
+    source_character_id: str | None = None
+    target_character_id: str = Field(min_length=1)
+    make_primary: bool = True
+
+
 class GenerateExpressionVariantRequest(BaseModel):
     base_asset_id: str
     character_id: str = "lilly"
@@ -231,11 +236,6 @@ def get_expression_library():
 @router.get("/api/avatar/loras")
 def get_avatar_loras():
     return get_lora_library()
-
-
-@router.get("/api/avatar/replicate/status")
-def get_replicate_status():
-    return replicate_status()
 
 
 @router.post("/api/avatar/loras")
@@ -342,6 +342,28 @@ def update_avatar_meta(body: AvatarMetaUpdateRequest):
             expression_variant_of=body.expression_variant_of,
             talk_variant=body.talk_variant,
             hidden=body.hidden,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"asset": asset}
+
+
+@router.delete("/api/avatar/assets/{asset_id}")
+def remove_avatar_asset(asset_id: str, body: DeleteAssetRequest | None = None):
+    deleted = delete_avatar_asset(asset_id, character_id=body.character_id if body else None)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Avatar asset not found")
+    return {"deleted": True}
+
+
+@router.post("/api/avatar/assets/{asset_id}/copy")
+def copy_avatar_asset(asset_id: str, body: CopyAssetRequest):
+    try:
+        asset = copy_avatar_asset_to_character(
+            asset_id,
+            source_character_id=body.source_character_id,
+            target_character_id=body.target_character_id,
+            make_primary=body.make_primary,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

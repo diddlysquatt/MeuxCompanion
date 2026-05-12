@@ -251,6 +251,65 @@ async function installProviderMocks(page) {
   return calls;
 }
 
+async function installSmokeSettingsGuard(page) {
+  let smokeSettings = null;
+
+  function mergeSettingsPatch(patch) {
+    smokeSettings = {
+      ...(smokeSettings || {}),
+      ...patch,
+      experience: {
+        ...((smokeSettings || {}).experience || {}),
+        ...(patch.experience || {}),
+      },
+      tts: {
+        ...((smokeSettings || {}).tts || {}),
+        ...(patch.tts || {}),
+      },
+      llm: {
+        ...((smokeSettings || {}).llm || {}),
+        ...(patch.llm || {}),
+      },
+    };
+  }
+
+  await page.route("**/api/settings", async (route) => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      if (!smokeSettings) {
+        const response = await route.fetch();
+        smokeSettings = await response.json();
+      }
+      smokeSettings = {
+        ...smokeSettings,
+        experience: {
+          ...(smokeSettings.experience || {}),
+          stage_style: "portrait",
+        },
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(smokeSettings),
+      });
+      return;
+    }
+
+    if (request.method() === "POST") {
+      const patch = request.postDataJSON();
+      mergeSettingsPatch(patch || {});
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true }),
+      });
+      return;
+    }
+
+    await route.continue();
+  });
+}
+
 async function runChatComposerSmoke(page) {
   const composer = page.getByPlaceholder(/Say something to/i);
   await composer.waitFor({ state: "visible", timeout: 10000 });
@@ -451,6 +510,7 @@ async function main() {
   try {
     await installChatMock(page);
     const mockCalls = await installProviderMocks(page);
+    await installSmokeSettingsGuard(page);
     await page.addInitScript(() => {
       window.localStorage.setItem("lilly.adult_gate_accepted", "1");
     });

@@ -109,16 +109,26 @@ export function useChat() {
   const onWardrobeActionRef = useRef<((action: WardrobeAction) => void) | null>(null);
   const onLiveExpressionRef = useRef<((expression: string) => void) | null>(null);
   const streamingDraftRef = useRef<{ requestId: number } | null>(null);
+  const activeTurnKeyRef = useRef<string | null>(null);
 
   const sendMessage = useCallback(
     async (characterId: string, text: string, options: SendMessageOptions = {}) => {
+      const messageText = text.trim();
+      if (!messageText) return null;
+      const visibleUserMessage = options.visibleUserMessage ?? true;
+      const turnModeKey = options.isRetry ? "retry" : visibleUserMessage ? "visible" : "hidden";
+      const turnKey = `${characterId}\u0000${turnModeKey}\u0000${messageText}`;
+      if (activeTurnKeyRef.current) {
+        return null;
+      }
+      activeTurnKeyRef.current = turnKey;
       activeAbortControllerRef.current?.abort();
       streamingDraftRef.current = null;
       setMessages((prev) => prev.map((message) => (
         message.streaming ? { ...message, streaming: false } : message
       )));
-      if (options.visibleUserMessage ?? true) {
-        const userMsg: ChatMessage = { role: "user", text };
+      if (visibleUserMessage) {
+        const userMsg: ChatMessage = { role: "user", text: messageText };
         setMessages((prev) => trimVisibleMessages([...prev, userMsg]));
         setTotalMessageCount((prev) => prev + 1);
       }
@@ -205,7 +215,7 @@ export function useChat() {
           signal: controller.signal,
           body: JSON.stringify({
             character_id: characterId,
-            message: text,
+            message: messageText,
             is_retry: options.isRetry ?? false,
             wants_voice: options.wantsVoice ?? false,
           }),
@@ -398,6 +408,9 @@ export function useChat() {
           activeAbortControllerRef.current = null;
           activeAbortStateRef.current = null;
           setLoading(false);
+        }
+        if (activeTurnKeyRef.current === turnKey) {
+          activeTurnKeyRef.current = null;
         }
       }
     },

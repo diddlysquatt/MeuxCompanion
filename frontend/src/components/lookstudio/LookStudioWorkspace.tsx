@@ -81,7 +81,7 @@ function describeLookStudioImageFailure(data: Record<string, unknown>, responseS
   }
   if (data.refused) {
     if (lower.includes("fal") || lower.includes("nsfw") || lower.includes("adult") || lower.includes("refus")) {
-      return `The selected image provider refused this generation. Switch to a Replicate Aisha endpoint or RunPod ComfyUI when available. ${detail}`;
+      return `The selected image provider refused this generation. Simplify the prompt or wait for RunPod ComfyUI when available. ${detail}`;
     }
     return detail ? `The selected image model refused this request: ${detail}` : "The selected image model refused this request.";
   }
@@ -305,7 +305,15 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   const updateAssetMeta = useCallback(
     async (
       assetId: string,
-      patch: { hidden?: boolean; is_primary?: boolean; category?: string; slot?: string }
+      patch: {
+        hidden?: boolean;
+        is_primary?: boolean;
+        category?: string;
+        slot?: string;
+        expression_key?: string;
+        expression_variant_of?: string;
+        talk_variant?: boolean;
+      }
     ) => {
       setSavingAssetMetaId(assetId);
       try {
@@ -677,9 +685,15 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
 
   const handleSetAssetPrimary = useCallback(
     (assetId: string) => {
-      void updateAssetMeta(assetId, { is_primary: true });
+      onSelectAsset(assetId);
+      void updateAssetMeta(assetId, {
+        is_primary: true,
+        expression_variant_of: "",
+        expression_key: "",
+        talk_variant: false,
+      });
     },
-    [updateAssetMeta]
+    [onSelectAsset, updateAssetMeta]
   );
 
   const handleToggleAssetHidden = useCallback(
@@ -687,6 +701,32 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       void updateAssetMeta(asset.id, { hidden: !asset.hidden });
     },
     [updateAssetMeta]
+  );
+
+  const handleDeleteAsset = useCallback(
+    async (assetId: string) => {
+      const asset = resolveAssetById(assetId);
+      const label = asset?.category ?? asset?.prompt?.slice(0, 32) ?? "this photo";
+      const confirmed = window.confirm(`Delete ${label} from the local Library? This removes the image file and metadata.`);
+      if (!confirmed) return;
+      setSavingAssetMetaId(assetId);
+      try {
+        const response = await fetch(`/api/avatar/assets/${encodeURIComponent(assetId)}`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ character_id: characterId }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || "Delete failed");
+        setAvatarNotice({ kind: "success", message: "Deleted photo from the local Library." });
+        await onRefreshData();
+      } catch (error) {
+        setAvatarNotice({ kind: "error", message: error instanceof Error ? error.message : "Delete failed." });
+      } finally {
+        setSavingAssetMetaId(null);
+      }
+    },
+    [characterId, onRefreshData, resolveAssetById]
   );
 
   const handleOpenWorkshopFor = useCallback(
@@ -735,7 +775,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
 
   const headerSummary = useMemo(() => {
     const parts: string[] = [];
-    parts.push(`${renderableAssets.length} look${renderableAssets.length === 1 ? "" : "s"}`);
+    parts.push(`${renderableAssets.length} photo${renderableAssets.length === 1 ? "" : "s"}`);
     parts.push(`${outfits.length} pack${outfits.length === 1 ? "" : "s"}`);
     return parts.join(" · ");
   }, [outfits.length, renderableAssets.length]);
@@ -801,6 +841,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       onSaveAssetAsPack={handleSaveAssetAsPack}
       onSetAssetPrimary={handleSetAssetPrimary}
       onToggleAssetHidden={handleToggleAssetHidden}
+      onDeleteAsset={handleDeleteAsset}
     />
   );
 
@@ -1103,14 +1144,10 @@ function LookStudioWorkflowMap({
         : "Attaches expressions";
   const providerTone = nsfwOn && providerLabel.toLowerCase().includes("ideogram")
     ? "warning"
-    : providerEndpoint.startsWith("replicate:")
-      ? "ready"
     : providerAcceptsLoras
       ? "ready"
       : "limited";
-  const providerDetail = providerEndpoint.startsWith("replicate:")
-    ? `Replicate token required · ${providerEndpoint}`
-    : `${providerAcceptsLoras ? `${loraCount} LoRA${loraCount === 1 ? "" : "s"} available` : "LoRA stack ignored"} · ${providerEndpoint}`;
+  const providerDetail = `${providerAcceptsLoras ? `${loraCount} LoRA${loraCount === 1 ? "" : "s"} available` : "LoRA stack ignored"} · ${providerEndpoint}`;
   return (
     <div className="border-b border-white/8 bg-white/[0.012] px-4 py-2 md:px-6">
       <div className="grid gap-2 lg:grid-cols-[1fr_1fr_1fr_1.25fr]">
@@ -1125,7 +1162,7 @@ function LookStudioWorkflowMap({
         <WorkflowMapCard
           label="Health"
           value={repairCount > 0 ? `${repairCount} need review` : "Visuals clean"}
-          detail={nsfwOn ? (providerEndpoint.startsWith("replicate:") ? "Adult mode on · Replicate selected" : "Adult mode on · FAL can still refuse") : "SFW mode"}
+          detail={nsfwOn ? "Adult mode on · FAL can still refuse" : "SFW mode"}
           tone={repairCount > 0 ? "warning" : "ready"}
         />
       </div>

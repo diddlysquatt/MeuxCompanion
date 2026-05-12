@@ -80,7 +80,7 @@ What you still need:
    provider switch in `avatar_assets.py`:
    - **Fal.ai Flux.1 dev** (via `fal-client`) — excellent quality, allows
      soft NSFW. Endpoint `fal-ai/flux/dev` or `fal-ai/flux-lora`.
-   - **Replicate** — `black-forest-labs/flux-1.1-pro`, or the many NSFW
+   - **RunPod/FAL** — controlled RunPod workflows when funded, with FAL as the local stopgap
      community LoRAs like `fofr/lora-sdxl-emoji`, `fofr/sticker-maker`.
      For explicit: `asiryan/reliberate-v3`, `asiryan/meina-mix-v11`.
    - **RunPod Serverless** running AUTOMATIC1111 or ComfyUI with an NSFW

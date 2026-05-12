@@ -266,6 +266,108 @@ class AvatarAssetValidationTests(unittest.TestCase):
         self.assertTrue(hidden["hidden"])
         self.assertFalse(restored["hidden"])
 
+    def test_folder_images_without_metadata_are_listed_and_can_be_promoted(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            asset_root = Path(tmpdir) / "avatar_assets"
+            lilly_root = asset_root / "lilly"
+            lilly_root.mkdir(parents=True, exist_ok=True)
+            image_path = lilly_root / "folder_only.jpg"
+            Image.new("RGB", (256, 256), color=(210, 190, 220)).save(image_path)
+
+            with patch.object(avatar_service, "_resolve_asset_base_dir", return_value=asset_root):
+                listed = avatar_service.list_avatar_assets("lilly")
+                promoted = avatar_service.update_avatar_asset_meta("folder_only", character_id="lilly", is_primary=True)
+                metadata_exists = (lilly_root / "folder_only.json").exists()
+
+        self.assertEqual(listed[0]["id"], "folder_only")
+        self.assertTrue(listed[0]["metadata_missing"])
+        self.assertTrue(promoted["is_primary"])
+        self.assertTrue(metadata_exists)
+
+    def test_delete_avatar_asset_removes_file_and_metadata(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            asset_root = Path(tmpdir) / "avatar_assets"
+            lilly_root = asset_root / "lilly"
+            lilly_root.mkdir(parents=True, exist_ok=True)
+            image_path = lilly_root / "delete_me.jpg"
+            Image.new("RGB", (256, 256), color=(210, 190, 220)).save(image_path)
+            metadata_path = lilly_root / "delete_me.json"
+            metadata_path.write_text(
+                json.dumps(
+                    {
+                        "id": "delete_me",
+                        "character_id": "lilly",
+                        "kind": "base",
+                        "provider": "fal",
+                        "model": "fal-ai/flux/dev",
+                        "prompt": "portrait",
+                        "tags": ["casual", "portrait"],
+                        "category": "casual",
+                        "slot": "fullbody",
+                        "source_url": "https://example.com/delete.jpg",
+                        "local_path": str(image_path),
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with patch.object(avatar_service, "_resolve_asset_base_dir", return_value=asset_root), patch.object(
+                avatar_service, "mutate_config", side_effect=lambda fn: fn({"outfits": []})
+            ):
+                deleted = avatar_service.delete_avatar_asset("delete_me", character_id="lilly")
+
+        self.assertTrue(deleted)
+        self.assertFalse(image_path.exists())
+        self.assertFalse(metadata_path.exists())
+
+    def test_copy_avatar_asset_to_character_creates_primary_base_copy(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            asset_root = Path(tmpdir) / "avatar_assets"
+            lilly_root = asset_root / "lilly"
+            lilly_root.mkdir(parents=True, exist_ok=True)
+            image_path = lilly_root / "source.jpg"
+            Image.new("RGB", (256, 256), color=(210, 190, 220)).save(image_path)
+            (lilly_root / "source_asset.json").write_text(
+                json.dumps(
+                    {
+                        "id": "source_asset",
+                        "character_id": "lilly",
+                        "kind": "expression",
+                        "provider": "fal",
+                        "model": "fal-ai/flux/dev",
+                        "prompt": "source portrait",
+                        "tags": ["teasing", "portrait", "expression"],
+                        "category": "teasing",
+                        "slot": "fullbody",
+                        "expression_key": "teasing",
+                        "expression_variant_of": "root",
+                        "talk_variant": True,
+                        "source_url": "https://example.com/source.jpg",
+                        "local_path": str(image_path),
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with patch.object(avatar_service, "_resolve_asset_base_dir", return_value=asset_root):
+                copied = avatar_service.copy_avatar_asset_to_character(
+                    "source_asset",
+                    source_character_id="lilly",
+                    target_character_id="New Character",
+                )
+                copied_path = Path(copied["local_path"])
+                copied_exists = copied_path.exists()
+                target_assets = avatar_service.list_avatar_assets("new_character")
+
+        self.assertTrue(copied_exists)
+        self.assertEqual(copied["character_id"], "new_character")
+        self.assertTrue(copied["is_primary"])
+        self.assertEqual(copied["kind"], "base")
+        self.assertIsNone(copied["expression_variant_of"])
+        self.assertIsNone(copied["expression_key"])
+        self.assertFalse(copied["talk_variant"])
+        self.assertEqual(target_assets[0]["id"], copied["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

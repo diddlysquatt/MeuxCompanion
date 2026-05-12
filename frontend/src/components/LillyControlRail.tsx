@@ -686,11 +686,7 @@ export const LillyControlRail = memo(function LillyControlRail({
           ...settings.avatar,
           api_key: settings.avatar.api_key ? "***" : null,
           fal_api_key: settings.avatar.fal_api_key ? "***" : null,
-          replicate_api_key: settings.avatar.replicate_api_key ? "***" : null,
         },
-        replicate: settings.replicate
-          ? { ...settings.replicate, api_token: settings.replicate.api_token ? "***" : null }
-          : settings.replicate,
         runpod: maskSecret(settings.runpod, "api_key"),
         voice_realtime: maskSecret(settings.voice_realtime, "api_key"),
         openclaw: maskSecret(settings.openclaw, "gateway_token"),

@@ -72,19 +72,35 @@ def append_session_message(
     content: str,
     user_id: str | None = None,
     metadata: dict | None = None,
-) -> None:
+) -> bool:
     path = get_session_path(character_id, user_id)
+    normalized_content = str(content or "").strip()
+    if not normalized_content:
+        return False
     record = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "role": role,
-        "content": content,
+        "content": normalized_content,
     }
     if metadata:
         record["metadata"] = metadata
 
     with _SESSION_LOCK:
+        if path.exists():
+            for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    previous = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if previous.get("role") == role and str(previous.get("content", "")).strip() == normalized_content:
+                    return False
+                break
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return True
 
 
 def ensure_initial_greeting(

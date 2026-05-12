@@ -111,7 +111,7 @@ LLM providers are configured in the rail under `Companion -> Model & Provider`. 
 
 Generated TTS providers are configured in the rail under `Voice -> Generated TTS Provider`.
 
-Image providers and LoRA settings are configured in Look Studio settings. Current image paths include FAL, Replicate, RunPod, and provider-specific endpoint/model controls. Secrets should remain masked and should not be copied into docs, screenshots, or logs.
+Image providers and LoRA settings are configured in Look Studio settings. Current image paths include FAL, RunPod, and provider-specific endpoint/model controls. Secrets should remain masked and should not be copied into docs, screenshots, or logs.
 
 Memory integrations are exposed under the Memory rail. Supermemory and MemPalace are separate integrations and should not be collapsed into chat, voice, or provider setup.
 

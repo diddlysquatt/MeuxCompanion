@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from backend.services import avatar_assets, comfy_workflows, memory_store, realtime_voice, replicate_image, runpod_image, session_store
+from backend.services import avatar_assets, comfy_workflows, memory_store, realtime_voice, runpod_image, session_store
 from backend.services.session_store import load_session_history
 
 
@@ -88,116 +88,6 @@ class ProviderServiceTests(unittest.TestCase):
             self.assertEqual(result["status"], "COMPLETED")
             assets = result["local_record"]["assets"]
         self.assertEqual(len(assets), 1)
-
-    def test_replicate_status_masks_token(self):
-        with patch.object(
-            replicate_image,
-            "load_config",
-            return_value={
-                "replicate": {
-                    "enabled": True,
-                    "api_token": "r8_secret_token_12345",
-                    "base_url": "https://api.replicate.com/v1",
-                    "default_model": "replicate:aisha-ai-official/nsfw-flux-dev",
-                },
-                "avatar": {},
-            },
-        ), patch.object(replicate_image, "_first_env_value", return_value=None):
-            status = replicate_image.replicate_status()
-
-        self.assertTrue(status["configured"])
-        self.assertNotIn("r8_secret_token_12345", str(status))
-        self.assertEqual(status["default_model"], "replicate:aisha-ai-official/nsfw-flux-dev")
-
-    def test_replicate_status_enables_when_avatar_endpoint_uses_replicate(self):
-        with patch.object(
-            replicate_image,
-            "load_config",
-            return_value={
-                "replicate": {
-                    "enabled": False,
-                    "api_token": "",
-                    "base_url": "https://api.replicate.com/v1",
-                    "default_model": "replicate:aisha-ai-official/nsfw-flux-dev",
-                },
-                "avatar": {
-                    "provider": "fal",
-                    "default_model": "fal-ai/ideogram/character",
-                    "nsfw_default_model": "replicate:aisha-ai-official/nsfw-flux-dev",
-                    "edit_model": "fal-ai/flux-pro/kontext",
-                    "nsfw_edit_model": "replicate:aisha-ai-official/nsfw-flux-dev",
-                },
-            },
-        ), patch.object(replicate_image, "_first_env_value", return_value=None):
-            status = replicate_image.replicate_status()
-
-        self.assertTrue(status["enabled"])
-        self.assertFalse(status["configured"])
-
-    def test_replicate_prediction_uses_generic_endpoint_without_exposing_token(self):
-        response = Mock()
-        response.status_code = 201
-        response.json.return_value = {"id": "pred_123", "status": "starting", "urls": {"get": "https://api.replicate.com/v1/predictions/pred_123"}}
-        with patch.object(
-            replicate_image,
-            "load_config",
-            return_value={
-                "replicate": {
-                    "api_token": "r8_secret_token_12345",
-                    "base_url": "https://api.replicate.com/v1",
-                    "input_defaults": {"width": 768, "height": 1024},
-                },
-                "avatar": {},
-            },
-        ), patch.object(replicate_image, "_first_env_value", return_value=None), patch.object(
-            replicate_image, "_schema_input_keys", return_value={"prompt", "width", "height", "negative_prompt"}
-        ), patch.object(
-            replicate_image, "_latest_version_ref", return_value="aisha-ai-official/nsfw-flux-dev:version_123"
-        ), patch.object(replicate_image.requests, "post", return_value=response) as post:
-            result = replicate_image.create_prediction(
-                model_id="replicate:aisha-ai-official/nsfw-flux-dev",
-                prompt="adult fictional portrait",
-                negative_prompt="bad anatomy",
-            )
-
-        self.assertEqual(result["id"], "pred_123")
-        self.assertEqual(
-            post.call_args.args[0],
-            "https://api.replicate.com/v1/predictions",
-        )
-        self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer r8_secret_token_12345")
-        self.assertEqual(post.call_args.kwargs["json"]["version"], "aisha-ai-official/nsfw-flux-dev:version_123")
-        self.assertEqual(post.call_args.kwargs["json"]["input"]["prompt"], "adult fictional portrait")
-        self.assertNotIn("r8_secret_token_12345", str(result))
-
-    def test_avatar_generation_routes_replicate_endpoint(self):
-        prediction = {"id": "pred_123", "status": "starting"}
-        completed = {"id": "pred_123", "status": "succeeded", "output": ["https://example.test/out.jpg"]}
-        with tempfile.TemporaryDirectory() as tmpdir:
-            asset_root = Path(tmpdir) / "avatar_assets"
-            with patch.object(
-                avatar_assets,
-                "load_config",
-                return_value={"avatar": {"provider": "fal"}},
-            ), patch.object(avatar_assets, "_resolve_asset_base_dir", return_value=asset_root), patch.object(
-                avatar_assets, "create_prediction", return_value=prediction
-            ) as create, patch.object(
-                avatar_assets, "wait_for_prediction", return_value=completed
-            ), patch.object(
-                avatar_assets, "_download_image", return_value=asset_root / "lilly" / "replicate.jpg"
-            ), patch.object(
-                avatar_assets, "_validate_asset_image", return_value={"image_usable": True, "image_status": "ok", "image_mean_luminance": 42.0}
-            ):
-                asset = avatar_assets.generate_base_avatar(
-                    "adult fictional portrait",
-                    character_id="lilly",
-                    nsfw=True,
-                    base_model="replicate:aisha-ai-official/nsfw-flux-dev",
-                )
-
-        self.assertEqual(asset["provider"], "replicate")
-        self.assertEqual(asset["model"], "replicate:aisha-ai-official/nsfw-flux-dev")
-        self.assertEqual(create.call_args.kwargs["model_id"], "aisha-ai-official/nsfw-flux-dev")
 
     def test_comfy_payload_substitutes_prompt_controls_and_loras(self):
         with patch.object(

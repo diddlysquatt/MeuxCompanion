@@ -154,7 +154,6 @@ FAL_ENV_KEYS = ("FAL_KEY", "FAL_API_KEY", "LILLY_FAL_API_KEY")
 RUNPOD_ENV_KEYS = ("RUNPOD_API_KEY", "RUNPOD_KEY", "RUNPOD_TOKEN", "LILLY_RUNPOD_API_KEY")
 RUNPOD_ENDPOINT_ENV_KEYS = ("RUNPOD_ENDPOINT_ID", "LILLY_RUNPOD_ENDPOINT_ID")
 XAI_ENV_KEYS = ("XAI_API_KEY", "LILLY_XAI_API_KEY")
-REPLICATE_ENV_KEYS = ("REPLICATE_API_TOKEN", "REPLICATE_API_KEY", "LILLY_REPLICATE_API_TOKEN")
 
 DEFAULT_CONFIG = {
     "user": {"name": "", "about": ""},
@@ -381,22 +380,6 @@ DEFAULT_CONFIG = {
         },
         "lora_registry": [],
     },
-    "replicate": {
-        "enabled": False,
-        "api_token": None,
-        "base_url": "https://api.replicate.com/v1",
-        "default_model": "replicate:aisha-ai-official/nsfw-flux-dev",
-        "default_edit_model": "replicate:aisha-ai-official/nsfw-flux-dev",
-        "timeout_seconds": 180,
-        "poll_interval_seconds": 1.0,
-        "input_defaults": {
-            "width": 768,
-            "height": 1024,
-            "num_inference_steps": 28,
-            "guidance_scale": 7.0,
-            "num_outputs": 1,
-        },
-    },
     "avatar": {
         "provider": "fal",
         "api_key": None,
@@ -416,7 +399,6 @@ DEFAULT_CONFIG = {
         "nsfw_safety_tolerance": "6",
         "nsfw_enable_safety_checker": False,
         "fal_api_key": None,
-        "replicate_api_key": None,
         "asset_dir": "data/avatar_assets/lilly",
     },
 }
@@ -496,13 +478,6 @@ def _apply_env_provider_fallbacks(config: dict[str, Any]) -> dict[str, Any]:
         runpod["api_key"] = runpod_key
     if runpod_endpoint and not runpod.get("endpoint_id"):
         runpod["endpoint_id"] = runpod_endpoint
-
-    replicate_key = _first_env_value(REPLICATE_ENV_KEYS)
-    replicate = config.setdefault("replicate", {})
-    if replicate_key and not replicate.get("api_token"):
-        replicate["api_token"] = replicate_key
-    if replicate_key and not avatar.get("replicate_api_key"):
-        avatar["replicate_api_key"] = replicate_key
 
     xai_key = _first_env_value(XAI_ENV_KEYS)
     voice_realtime = config.setdefault("voice_realtime", {})
@@ -620,10 +595,8 @@ def mask_config(config: dict) -> dict:
         ("supermemory", "api_key"),
         ("avatar", "api_key"),
         ("avatar", "fal_api_key"),
-        ("avatar", "replicate_api_key"),
         ("voice_realtime", "api_key"),
         ("runpod", "api_key"),
-        ("replicate", "api_token"),
     ):
         value = masked.get(section, {}).get(key_name)
         if value and isinstance(value, str) and len(value) > 8:

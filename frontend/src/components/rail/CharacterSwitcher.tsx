@@ -19,6 +19,7 @@ interface NewCharacterDraft {
   tone_blurb: string;
   seed_identity_text: string;
   avatar_prompt: string;
+  base_asset_id: string;
   live2d_model: string;
 }
 
@@ -27,6 +28,7 @@ const DEFAULT_DRAFT: Omit<NewCharacterDraft, "live2d_model"> = {
   tone_blurb: "Late-night, flirty, adult, playful energy.",
   seed_identity_text: "A warm, sexy, emotionally coherent companion who stays playful and close without sounding clinical.",
   avatar_prompt: "",
+  base_asset_id: "",
 };
 
 function pickPrimaryAsset(assets: AvatarAsset[], characterId: string, activeCharacterId: string): AvatarAsset | null {
@@ -73,6 +75,12 @@ function formatLive2DModelLabel(model: ModelInfo): string {
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
+function formatAssetOptionLabel(asset: AvatarAsset): string {
+  const kind = asset.expression_variant_of || asset.expression_key || asset.talk_variant ? "expression" : "base";
+  const prompt = (asset.prompt || asset.id || "photo").trim().split(/\s+/).slice(0, 5).join(" ");
+  return `${kind} · ${asset.category || "photo"} · ${prompt}`;
+}
+
 export function CharacterSwitcher({
   characters,
   characterId,
@@ -87,6 +95,20 @@ export function CharacterSwitcher({
 }: CharacterSwitcherProps) {
   const live2dModels = useMemo(() => models.filter((model) => model.type === "live2d"), [models]);
   const defaultLive2d = live2dModels[0]?.id ?? "haru";
+  const basePhotoOptions = useMemo(
+    () =>
+      assets
+        .filter((asset) => asset.image_usable !== false && !asset.hidden && asset.local_url)
+        .slice()
+        .sort((a, b) => {
+          if (a.is_primary !== b.is_primary) return a.is_primary ? -1 : 1;
+          const aTs = a.created_at ? new Date(a.created_at).getTime() : 0;
+          const bTs = b.created_at ? new Date(b.created_at).getTime() : 0;
+          if (aTs !== bTs) return bTs - aTs;
+          return (a.id || "").localeCompare(b.id || "");
+        }),
+    [assets]
+  );
   const [showCreator, setShowCreator] = useState(false);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState<NewCharacterDraft>({ ...DEFAULT_DRAFT, live2d_model: defaultLive2d });
@@ -103,11 +125,23 @@ export function CharacterSwitcher({
   // additional taps and visually disable every tile (including the create one).
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const live2dStageActive = stageStyle === "live2d";
+  const selectedBasePhoto = useMemo(
+    () => basePhotoOptions.find((asset) => asset.id === draft.base_asset_id) ?? null,
+    [basePhotoOptions, draft.base_asset_id]
+  );
 
   useEffect(() => {
     setActiveLive2dModel(activeCharacter?.live2d_model ?? defaultLive2d);
     setLive2dModelNotice(null);
   }, [activeCharacter?.live2d_model, defaultLive2d]);
+
+  useEffect(() => {
+    setDraft((prev) =>
+      prev.base_asset_id && !basePhotoOptions.some((asset) => asset.id === prev.base_asset_id)
+        ? { ...prev, base_asset_id: "" }
+        : prev
+    );
+  }, [basePhotoOptions]);
 
   const handleSwitch = useCallback(
     async (id: string) => {
@@ -140,6 +174,21 @@ export function CharacterSwitcher({
       if (!response.ok) {
         throw new Error(data.detail || `create failed: ${response.status}`);
       }
+      if (data.id && draft.base_asset_id) {
+        const copyResponse = await fetch(`/api/avatar/assets/${encodeURIComponent(draft.base_asset_id)}/copy`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source_character_id: characterId,
+            target_character_id: data.id,
+            make_primary: true,
+          }),
+        });
+        const copyData = await copyResponse.json().catch(() => ({}));
+        if (!copyResponse.ok) {
+          throw new Error(copyData.detail || `Character created, but base photo copy failed: ${copyResponse.status}`);
+        }
+      }
       setShowCreator(false);
       setDraft({ ...DEFAULT_DRAFT, live2d_model: defaultLive2d });
       if (data.id) await onCharacterSwitch(data.id);
@@ -150,7 +199,7 @@ export function CharacterSwitcher({
     } finally {
       setCreating(false);
     }
-  }, [defaultLive2d, draft, onCharacterSwitch, onRefreshData]);
+  }, [characterId, defaultLive2d, draft, onCharacterSwitch, onRefreshData]);
 
   const handleDelete = useCallback(
     async (id: string) => {
@@ -414,6 +463,46 @@ export function CharacterSwitcher({
             className="lilly-input"
             placeholder="Optional avatar prompt"
           />
+          <label className="grid gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-100/75">
+              Base photo
+            </span>
+            <select
+              value={draft.base_asset_id}
+              onChange={(event) => setDraft((prev) => ({ ...prev, base_asset_id: event.target.value }))}
+              className="lilly-input !rounded-xl !py-2 !text-sm"
+              title="Copy one current photobook image as this new character's primary base portrait."
+              aria-label="New character base photo"
+            >
+              <option value="" className="bg-[var(--ink-800)]">
+                No base photo yet
+              </option>
+              {basePhotoOptions.map((asset) => (
+                <option key={asset.id} value={asset.id} className="bg-[var(--ink-800)]">
+                  {formatAssetOptionLabel(asset)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selectedBasePhoto && (
+            <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] p-2">
+              <img
+                src={selectedBasePhoto.local_url}
+                alt={selectedBasePhoto.prompt || "Selected base photo"}
+                className="h-14 w-12 shrink-0 rounded-lg object-cover object-top"
+                loading="lazy"
+                decoding="async"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] font-semibold text-white">
+                  {selectedBasePhoto.category || "Selected photo"}
+                </div>
+                <div className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-white/52">
+                  This will become the new character's primary base image.
+                </div>
+              </div>
+            </div>
+          )}
           <select
             value={draft.live2d_model}
             onChange={(event) => setDraft((prev) => ({ ...prev, live2d_model: event.target.value }))}

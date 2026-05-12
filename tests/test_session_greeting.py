@@ -10,6 +10,21 @@ from backend.services import session_store
 
 
 class SessionGreetingTests(unittest.TestCase):
+    def test_adjacent_duplicate_session_rows_are_not_written(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir) / "data"
+            with patch.object(session_store, "DATA_DIR", data_dir):
+                self.assertTrue(session_store.append_session_message("lilly", "user", "hello"))
+                self.assertFalse(session_store.append_session_message("lilly", "user", "hello"))
+                self.assertTrue(session_store.append_session_message("lilly", "assistant", "hello"))
+
+                history = session_store.load_session_history("lilly")
+
+        self.assertEqual(
+            [(message["role"], message["content"]) for message in history],
+            [("user", "hello"), ("assistant", "hello")],
+        )
+
     def test_history_endpoint_seeds_one_server_owned_greeting(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             data_dir = Path(tmpdir) / "data"

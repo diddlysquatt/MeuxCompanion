@@ -143,6 +143,7 @@ export interface AvatarAsset {
   image_usable?: boolean;
   image_status?: "ok" | "all_black" | "corrupt" | "missing" | string;
   image_mean_luminance?: number | null;
+  metadata_missing?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -306,21 +307,10 @@ export interface LillySettings {
       blurb?: string;
     }>;
   };
-  replicate?: {
-    enabled: boolean;
-    api_token?: string | null;
-    base_url: string;
-    default_model: string;
-    default_edit_model: string;
-    timeout_seconds: number;
-    poll_interval_seconds: number;
-    input_defaults?: Record<string, unknown>;
-  };
   avatar: {
     provider?: string;
     api_key?: string | null;
     fal_api_key?: string | null;
-    replicate_api_key?: string | null;
     default_model: string;
     nsfw_default_model?: string;
     edit_model: string;

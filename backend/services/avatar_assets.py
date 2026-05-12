@@ -14,18 +14,10 @@ import requests
 from PIL import Image, ImageStat
 
 from backend.services.config import ROOT_DIR, load_config, mutate_config
-from backend.services.replicate_image import (
-    ReplicateError,
-    create_prediction,
-    extract_output_image_url,
-    infer_image_dimensions,
-    is_replicate_model,
-    normalize_replicate_model,
-    wait_for_prediction,
-)
 
 VALID_SLOTS = {"top", "bottom", "shoes", "extras", "fullbody"}
 KNOWN_CATEGORY_TAGS = {"canonical", "casual", "office", "teasing", "soft", "bedroom", "lingerie", "beach"}
+IMAGE_FILE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 NSFW_NEGATIVE_PROMPTS = {
     "flux": "low quality, deformed hands, extra limbs, bad anatomy, censored, mosaic, childlike proportions, overexposed skin",
     "ideogram": "low quality, censored, mosaic, watermark, text overlay, bad anatomy, malformed fingers",
@@ -292,6 +284,57 @@ def _find_metadata_path(asset_id: str, character_id: str | None = None) -> Path 
     return None
 
 
+def _find_orphan_image_path(asset_id: str, character_id: str | None = None) -> Path | None:
+    roots = [_asset_root(character_id)] if character_id else [path for path in _resolve_asset_base_dir().glob("*") if path.is_dir()]
+    for root in roots:
+        for suffix in IMAGE_FILE_SUFFIXES:
+            candidate = root / f"{asset_id}{suffix}"
+            if candidate.exists():
+                return candidate
+    return None
+
+
+def _is_within_path(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _orphan_image_record(image_file: Path, character_id: str) -> dict:
+    normalized_character_id = _normalize_character_id(character_id)
+    try:
+        timestamp = datetime.fromtimestamp(image_file.stat().st_mtime, UTC).isoformat()
+    except OSError:
+        timestamp = _utc_now_iso()
+    label = image_file.stem.replace("_", " ").replace("-", " ").strip() or "folder image"
+    return _normalize_record(
+        {
+            "id": image_file.stem,
+            "character_id": normalized_character_id,
+            "slot": "fullbody",
+            "kind": "folder",
+            "provider": "local-folder",
+            "model": "local-folder",
+            "prompt": label,
+            "tags": ["folder", "portrait"],
+            "category": "casual",
+            "is_primary": False,
+            "source_url": "",
+            "local_url": f"/generated/avatar/{normalized_character_id}/{image_file.name}",
+            "local_path": str(image_file),
+            "width": None,
+            "height": None,
+            "seed": None,
+            "parent_asset_id": None,
+            "metadata_missing": True,
+            "created_at": timestamp,
+            "updated_at": timestamp,
+        }
+    )
+
+
 def _infer_category(tags: list[str] | None) -> str:
     normalized = {str(tag).strip().lower() for tag in tags or [] if str(tag).strip()}
     for category in ("canonical", "casual", "office", "teasing", "soft", "bedroom", "lingerie", "beach"):
@@ -444,7 +487,9 @@ def _normalize_record(record: dict) -> dict:
 
 def list_avatar_assets(character_id: str = "lilly") -> list[dict]:
     assets: list[dict] = []
-    for metadata_file in sorted(_asset_root(character_id).glob("*.json"), reverse=True):
+    normalized_character_id = _normalize_character_id(character_id)
+    root = _asset_root(normalized_character_id)
+    for metadata_file in sorted(root.glob("*.json"), reverse=True):
         try:
             record = json.loads(metadata_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
@@ -453,6 +498,19 @@ def list_avatar_assets(character_id: str = "lilly") -> list[dict]:
         if _record_needs_validation_cache(record):
             _cache_normalized_metadata(metadata_file, normalized)
         assets.append(normalized)
+
+    known_ids = {asset["id"] for asset in assets}
+    known_local_paths = {
+        str(Path(str(asset.get("local_path") or "")).resolve())
+        for asset in assets
+        if str(asset.get("local_path") or "").strip()
+    }
+    for image_file in sorted(root.iterdir(), key=lambda path: path.stat().st_mtime if path.exists() else 0, reverse=True):
+        if not image_file.is_file() or image_file.suffix.lower() not in IMAGE_FILE_SUFFIXES:
+            continue
+        if image_file.stem in known_ids or str(image_file.resolve()) in known_local_paths:
+            continue
+        assets.append(_orphan_image_record(image_file, normalized_character_id))
 
     by_id = {asset["id"]: asset for asset in assets}
     for asset in assets:
@@ -519,11 +577,156 @@ def _save_generated_asset_record(record: dict) -> dict:
 def get_avatar_asset(asset_id: str, character_id: str | None = None) -> dict | None:
     path = _find_metadata_path(asset_id, character_id)
     if not path:
-        return None
+        image_path = _find_orphan_image_path(asset_id, character_id)
+        if not image_path:
+            return None
+        resolved_character_id = _normalize_character_id(character_id) if character_id else image_path.parent.name
+        return _orphan_image_record(image_path, resolved_character_id)
     try:
         return _normalize_record(json.loads(path.read_text(encoding="utf-8")))
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, OSError):
         return None
+
+
+def delete_avatar_asset(asset_id: str, character_id: str | None = None) -> bool:
+    record = get_avatar_asset(asset_id, character_id=character_id)
+    if not record:
+        return False
+
+    normalized_character_id = _normalize_character_id(record.get("character_id") or character_id)
+    root = _asset_root(normalized_character_id)
+    metadata_path = _find_metadata_path(asset_id, normalized_character_id)
+    image_path = Path(str(record.get("local_path") or "")) if record.get("local_path") else None
+    deleted = False
+
+    with _AVATAR_METADATA_WRITE_LOCK:
+        if metadata_path and _is_within_path(metadata_path, root) and metadata_path.exists():
+            metadata_path.unlink()
+            deleted = True
+        if image_path and _is_within_path(image_path, root) and image_path.exists():
+            image_path.unlink()
+            deleted = True
+
+    for child in list_avatar_assets(normalized_character_id):
+        if child.get("expression_variant_of") != asset_id:
+            continue
+        child["expression_variant_of"] = None
+        child["parent_asset_id"] = None
+        _write_metadata_record(child)
+
+    with _OUTFIT_CONFIG_WRITE_LOCK:
+        def remove_asset_refs(config: dict) -> bool:
+            changed = False
+            next_outfits = []
+            for current in config.get("outfits", []):
+                normalized = _normalize_outfit_record(current)
+                if normalized.get("character_id") != normalized_character_id:
+                    next_outfits.append(normalized)
+                    continue
+                slots = dict(normalized.get("slots") or {})
+                for slot, value in list(slots.items()):
+                    if value == asset_id:
+                        slots[slot] = None
+                        changed = True
+                expressions = {
+                    key: value
+                    for key, value in (normalized.get("expression_variants") or {}).items()
+                    if value != asset_id
+                }
+                talks = {
+                    key: value
+                    for key, value in (normalized.get("talk_variants") or {}).items()
+                    if value != asset_id
+                }
+                if len(expressions) != len(normalized.get("expression_variants") or {}):
+                    changed = True
+                if len(talks) != len(normalized.get("talk_variants") or {}):
+                    changed = True
+                if normalized.get("preview_asset_id") == asset_id:
+                    normalized["preview_asset_id"] = None
+                    changed = True
+                if normalized.get("expression_base_asset_id") == asset_id:
+                    normalized["expression_base_asset_id"] = None
+                    changed = True
+                normalized["slots"] = slots
+                normalized["expression_variants"] = expressions
+                normalized["talk_variants"] = talks
+                normalized["updated_at"] = _utc_now_iso()
+                next_outfits.append(normalized)
+            if changed:
+                config["outfits"] = next_outfits
+            return changed
+
+        deleted = mutate_config(remove_asset_refs) or deleted
+
+    return deleted
+
+
+def copy_avatar_asset_to_character(
+    asset_id: str,
+    *,
+    source_character_id: str | None = None,
+    target_character_id: str,
+    make_primary: bool = True,
+) -> dict:
+    source = get_avatar_asset(asset_id, character_id=source_character_id)
+    if not source:
+        raise RuntimeError(f"Avatar asset not found: {asset_id}")
+    if source.get("image_usable") is False:
+        raise RuntimeError("Cannot use a broken image as a character base.")
+
+    target_character = _normalize_character_id(target_character_id)
+    source_path = Path(str(source.get("local_path") or ""))
+    if not source_path.exists() or source_path.suffix.lower() not in IMAGE_FILE_SUFFIXES:
+        raise RuntimeError("Selected base image is missing from the local library.")
+
+    source_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(source.get("id") or "photo")).strip("_")[:42] or "photo"
+    copied_id = f"base_{source_slug}_{uuid.uuid4().hex[:8]}"
+    copied_path = _asset_root(target_character) / f"{copied_id}{source_path.suffix.lower()}"
+    shutil.copy2(source_path, copied_path)
+
+    tags = [
+        str(tag).strip()
+        for tag in (source.get("tags") or [])
+        if str(tag).strip().lower() not in {"expression", "talking", "folder"}
+    ]
+    if "portrait" not in {tag.lower() for tag in tags}:
+        tags.append("portrait")
+    category = str(source.get("category") or "canonical").strip() or "canonical"
+    if category not in KNOWN_CATEGORY_TAGS:
+        category = "canonical"
+    if category not in {tag.lower() for tag in tags}:
+        tags.insert(0, category)
+
+    now = _utc_now_iso()
+    return _save_asset_record(
+        {
+            "id": copied_id,
+            "character_id": target_character,
+            "kind": "base",
+            "provider": "local-copy",
+            "model": "local-copy",
+            "prompt": source.get("prompt") or f"Base copied from {asset_id}",
+            "tags": tags,
+            "category": category,
+            "slot": source.get("slot") or "fullbody",
+            "is_primary": make_primary,
+            "source_url": source.get("local_url") or source.get("source_url") or "",
+            "local_path": str(copied_path),
+            "width": source.get("width"),
+            "height": source.get("height"),
+            "seed": source.get("seed"),
+            "parent_asset_id": None,
+            "expression_key": None,
+            "expression_variant_of": None,
+            "talk_variant": False,
+            "expression_variants": {},
+            "talk_variants": {},
+            "metadata_missing": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
 
 
 def update_avatar_asset_meta(
@@ -1022,8 +1225,6 @@ def _extract_first_image(result: dict) -> dict:
 
 def _resolve_model_family(model_id: str) -> str:
     lowered = str(model_id or "").lower()
-    if "replicate:" in lowered or "aisha-ai-official/" in lowered:
-        return "default"
     if "flux" in lowered:
         return "flux"
     if "ideogram" in lowered:
@@ -1079,94 +1280,6 @@ def _save_remote_avatar_asset(
     return _save_generated_asset_record(record) if parent_asset_id is None else _save_asset_record(record)
 
 
-def _replicate_generate_avatar(
-    *,
-    prompt: str,
-    model_id: str,
-    tags: list[str] | None,
-    aspect_ratio: str,
-    character_id: str,
-    slot: str | None,
-    nsfw: bool,
-    loras: list[dict] | None = None,
-) -> dict:
-    effective_prompt = prompt
-    if nsfw and NSFW_PROMPT_SUFFIX.lower() not in prompt.lower():
-        effective_prompt = f"{prompt.strip()}, {NSFW_PROMPT_SUFFIX}"
-    normalized_model = normalize_replicate_model(model_id)
-    prediction = create_prediction(
-        model_id=normalized_model,
-        prompt=effective_prompt,
-        negative_prompt=_build_nsfw_negative_prompt(normalized_model) if nsfw else None,
-        aspect_ratio=aspect_ratio,
-        loras=loras,
-    )
-    result = wait_for_prediction(prediction)
-    image_url = extract_output_image_url(result)
-    if not image_url:
-        raise ReplicateError("Replicate response did not include an image URL.")
-    width, height = infer_image_dimensions(result)
-    return _save_remote_avatar_asset(
-        image_url=image_url,
-        provider="replicate",
-        model_id=f"replicate:{normalized_model}",
-        prompt=effective_prompt,
-        tags=tags,
-        character_id=character_id,
-        slot=slot,
-        kind="base",
-        width=width,
-        height=height,
-        seed=result.get("seed") if isinstance(result.get("seed"), int) else None,
-    )
-
-
-def _replicate_edit_avatar(
-    *,
-    prompt: str,
-    model_id: str,
-    source: dict,
-    tags: list[str] | None,
-    character_id: str,
-    slot: str | None,
-    nsfw: bool,
-    loras: list[dict] | None = None,
-) -> dict:
-    image_url = source.get("source_url")
-    if not image_url:
-        raise RuntimeError("Selected asset does not have a source URL for editing.")
-    effective_prompt = prompt
-    if nsfw and NSFW_PROMPT_SUFFIX.lower() not in prompt.lower():
-        effective_prompt = f"{prompt.strip()}, {NSFW_PROMPT_SUFFIX}"
-    normalized_model = normalize_replicate_model(model_id)
-    prediction = create_prediction(
-        model_id=normalized_model,
-        prompt=effective_prompt,
-        negative_prompt=_build_nsfw_negative_prompt(normalized_model) if nsfw else None,
-        image_url=image_url,
-        loras=loras,
-    )
-    result = wait_for_prediction(prediction)
-    edited_url = extract_output_image_url(result)
-    if not edited_url:
-        raise ReplicateError("Replicate edit response did not include an image URL.")
-    width, height = infer_image_dimensions(result)
-    return _save_remote_avatar_asset(
-        image_url=edited_url,
-        provider="replicate",
-        model_id=f"replicate:{normalized_model}",
-        prompt=effective_prompt,
-        tags=tags or ["variant"],
-        character_id=character_id,
-        slot=slot,
-        kind="edit",
-        width=width,
-        height=height,
-        seed=result.get("seed") if isinstance(result.get("seed"), int) else None,
-        parent_asset_id=source["id"],
-    )
-
-
 def _resolve_avatar_models(nsfw: bool = False) -> tuple[str, str, list[str], str]:
     avatar = load_config().get("avatar", {})
     default_model = avatar.get("default_model", "fal-ai/ideogram/character")
@@ -1201,17 +1314,6 @@ def generate_base_avatar(
     provider = avatar.get("provider", "fal")
     configured_model, _, fallback_models, safety_tolerance = _resolve_avatar_models(nsfw=nsfw)
     model_id = str(base_model or configured_model).strip() or configured_model
-    if provider == "replicate" or is_replicate_model(model_id):
-        return _replicate_generate_avatar(
-            prompt=prompt,
-            model_id=model_id,
-            tags=tags,
-            aspect_ratio=aspect_ratio,
-            character_id=character_id,
-            slot=slot,
-            nsfw=nsfw,
-            loras=loras,
-        )
     if provider != "fal":
         raise RuntimeError(f"Unsupported image provider: {provider}")
 
@@ -1295,17 +1397,6 @@ def edit_avatar_asset(
     provider = avatar.get("provider", "fal")
     _, configured_edit_model, fallback_models, safety_tolerance = _resolve_avatar_models(nsfw=nsfw)
     selected_model = str(base_model or model_id or configured_edit_model).strip() or configured_edit_model
-    if provider == "replicate" or is_replicate_model(selected_model):
-        return _replicate_edit_avatar(
-            prompt=prompt,
-            model_id=selected_model,
-            source=source,
-            tags=tags,
-            character_id=source["character_id"],
-            slot=slot,
-            nsfw=nsfw,
-            loras=loras,
-        )
     if provider != "fal":
         raise RuntimeError(f"Unsupported image provider: {provider}")
     image_url = source.get("source_url")

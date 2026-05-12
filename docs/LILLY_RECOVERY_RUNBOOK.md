@@ -104,9 +104,9 @@ Use Look Studio first:
 
 Known backend failure reasons from `backend/api/avatar.py`:
 
-- `missing_provider_key`: open Look Studio Settings -> Provider tokens and paste the missing FAL or Replicate key, or switch to a configured endpoint.
-- `invalid_provider_endpoint`: check the Replicate endpoint format. It should look like `replicate:owner/model` or `replicate:owner/model:version`.
-- `unsupported_provider`: choose a supported FAL or Replicate endpoint.
+- `missing_provider_key`: open Look Studio Settings -> Provider token and paste the missing FAL key, or switch to a configured endpoint.
+- `invalid_provider_endpoint`: check the image endpoint format. Current Look Studio presets should use `fal-ai/...` endpoints until RunPod is funded and wired.
+- `unsupported_provider`: choose a supported FAL or RunPod endpoint.
 - `missing_source_image`: pick a repaired library image with a saved source URL, or generate a fresh base portrait before editing.
 - `no_image_returned`: retry with a simpler prompt or switch provider endpoints.
 - `image_validation_failed`: open Repair. The broken image should be hidden for review instead of becoming active.

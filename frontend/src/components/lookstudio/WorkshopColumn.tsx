@@ -222,9 +222,7 @@ export function WorkshopColumn({
     : busy
       ? "Expression generation is already running."
       : "";
-  const activeProviderName = currentModelEndpoint.startsWith("replicate:")
-    ? "Replicate"
-    : currentModelEndpoint.startsWith("fal-ai/")
+  const activeProviderName = currentModelEndpoint.startsWith("fal-ai/")
       ? "FAL"
       : "Custom";
   const inputSourceLabel =
@@ -326,9 +324,7 @@ export function WorkshopColumn({
 
       {nsfwOn && (
         <section className="rounded-2xl border border-amber-300/30 bg-amber-400/10 p-3 text-[11px] leading-relaxed text-amber-50/78">
-          {activeProviderName === "Replicate"
-            ? "Replicate is selected for this job. The backend will use the Replicate token and the exact Aisha model shown below; LoRA stack is ignored unless that model schema supports it."
-            : "FAL is selected for this job and may still refuse NSFW prompts, even on LoRA endpoints. If it refuses, switch the model row below to a Replicate Aisha endpoint."}
+          {activeProviderName} is selected for this job. FAL and upstream models may still refuse NSFW prompts even when Adult Mode is on; RunPod is the intended controlled lane once funded.
         </section>
       )}
 

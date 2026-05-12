@@ -13,8 +13,23 @@ const LOOK_PACK_FILTERS = [
 ] as const;
 type LookPackFilter = (typeof LOOK_PACK_FILTERS)[number]["id"];
 
-const ASSET_FILTERS = ["all", "canonical", "casual", "office", "teasing", "soft", "bedroom", "lingerie", "beach"] as const;
-type AssetFilter = (typeof ASSET_FILTERS)[number];
+const ASSET_FILTERS = [
+  { id: "all", label: "All photos", title: "Show every usable base and expression image." },
+  { id: "base", label: "Base looks", title: "Show base portraits only." },
+  { id: "expressions", label: "Expressions", title: "Show expression and talking-frame images." },
+  { id: "folder", label: "Folder images", title: "Show image files found in the folder even when metadata is missing." },
+  { id: "hidden", label: "Hidden", title: "Show hidden photos." },
+  { id: "broken", label: "Needs repair", title: "Show photos that failed validation or are missing from disk." },
+  { id: "canonical", label: "Canonical", title: "Show canonical base looks." },
+  { id: "casual", label: "Casual", title: "Show casual looks." },
+  { id: "office", label: "Office", title: "Show office looks." },
+  { id: "teasing", label: "Teasing", title: "Show teasing looks." },
+  { id: "soft", label: "Soft", title: "Show soft looks." },
+  { id: "bedroom", label: "Bedroom", title: "Show bedroom looks. 18+ category." },
+  { id: "lingerie", label: "Lingerie", title: "Show lingerie looks. 18+ category." },
+  { id: "beach", label: "Beach", title: "Show beach looks. 18+ category." },
+] as const;
+type AssetFilter = (typeof ASSET_FILTERS)[number]["id"];
 const NSFW_CATEGORIES = new Set<AssetFilter>(["bedroom", "lingerie", "beach"]);
 
 // Required talk variant count per look pack — used by the inline mini-meters on
@@ -90,10 +105,17 @@ export const LibraryColumn = memo(function LibraryColumn({
   );
 
   const filteredAssets = useMemo(() => {
-    const list = renderableAssets.filter(
-      (asset) =>
-        !asset.expression_variant_of && (assetFilter === "all" || asset.category === assetFilter)
-    );
+    const list = assets.filter((asset) => {
+      const usable = asset.image_usable !== false;
+      const visible = usable && !asset.hidden;
+      if (assetFilter === "all") return visible;
+      if (assetFilter === "base") return visible && !asset.expression_variant_of;
+      if (assetFilter === "expressions") return visible && Boolean(asset.expression_variant_of || asset.expression_key || asset.talk_variant);
+      if (assetFilter === "folder") return visible && Boolean(asset.metadata_missing);
+      if (assetFilter === "hidden") return Boolean(asset.hidden);
+      if (assetFilter === "broken") return asset.image_usable === false;
+      return visible && !asset.expression_variant_of && asset.category === assetFilter;
+    });
     // Newest first so a freshly generated portrait lands at the top-left and is
     // immediately visible. Falls back to id ordering for assets without a
     // created_at timestamp.
@@ -103,7 +125,7 @@ export const LibraryColumn = memo(function LibraryColumn({
       if (aTs !== bTs) return bTs - aTs;
       return (b.id || "").localeCompare(a.id || "");
     });
-  }, [renderableAssets, assetFilter]);
+  }, [assets, assetFilter]);
 
   // Treat anything created in the last 3 minutes as "new" so the user can spot
   // the fresh generation at a glance. Time tick keeps the badge from going stale
@@ -146,6 +168,8 @@ export const LibraryColumn = memo(function LibraryColumn({
   const expressionRootForSave = expressionRootAsset ?? null;
   const expressionRootFaceCount = Object.keys(expressionRootForSave?.expression_variants ?? {}).length;
   const expressionRootTalkCount = Object.keys(expressionRootForSave?.talk_variants ?? {}).length;
+  const formatCoverageValue = (count: number) =>
+    count > REQUIRED_FACE_KEYS ? `${REQUIRED_FACE_KEYS}/${REQUIRED_FACE_KEYS}+` : `${count}/${REQUIRED_FACE_KEYS}`;
   const expressionRootState = !expressionRootForSave
     ? "No root"
     : expressionRootForSave.image_usable === false
@@ -195,8 +219,8 @@ export const LibraryColumn = memo(function LibraryColumn({
           )}
           <div className="mt-2 flex flex-wrap gap-1.5">
             <AppliedStatePill label="Root" value={expressionRootState} />
-            <AppliedStatePill label="Faces" value={`${expressionRootFaceCount}/${REQUIRED_FACE_KEYS}`} />
-            <AppliedStatePill label="Talk" value={`${expressionRootTalkCount}/${REQUIRED_FACE_KEYS}`} />
+            <AppliedStatePill label="Faces" value={formatCoverageValue(expressionRootFaceCount)} />
+            <AppliedStatePill label="Talk" value={formatCoverageValue(expressionRootTalkCount)} />
           </div>
         </div>
       </section>
@@ -331,39 +355,29 @@ export const LibraryColumn = memo(function LibraryColumn({
           </span>
         </div>
         <p className="hidden text-[11px] leading-relaxed text-white/50 xl:block">
-          Pick a generated portrait for {characterName}. Use the menu on a tile for edit, pack, primary, or hide.
+          Pick any generated photo for {characterName}. Base looks and expression images share one photobook; the tile menu handles base, edit, pack, hide, and delete.
         </p>
-        <div className="space-y-2">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/40">
-            Wardrobe Category
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {ASSET_FILTERS.filter((filter) => nsfwOn || !NSFW_CATEGORIES.has(filter)).map((filter) => {
-              const spicy = NSFW_CATEGORIES.has(filter);
-              const active = assetFilter === filter;
-              return (
-                <button
-                  key={filter}
-                  type="button"
-                  onClick={() => onAssetFilterChange(filter)}
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
-                    active
-                      ? spicy
-                        ? "bg-gradient-to-r from-rose-600 to-rose-400 text-white shadow-[0_4px_14px_-4px_rgba(255,10,100,0.7)]"
-                        : "bg-gradient-to-r from-rose-500 to-amber-400 text-white shadow-[0_4px_14px_-4px_rgba(255,94,143,0.6)]"
-                      : "border border-white/10 bg-white/[0.02] text-white/60 hover:text-white"
-                  }`}
-                  title={spicy ? `Show ${filter} looks. 18+ category.` : `Show ${filter} looks.`}
-                >
-                  {spicy && (
-                    <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${active ? "bg-white/85" : "bg-rose-400/85"}`} />
-                  )}
-                  {filter}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <label className="grid gap-1.5">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/40">
+            Photobook filter
+          </span>
+          <select
+            value={assetFilter}
+            onChange={(event) => onAssetFilterChange(event.target.value as AssetFilter)}
+            className="lilly-input !rounded-xl !py-2 !text-sm"
+            aria-label="Look Library photobook filter"
+            title="Choose which photos to show in the Library photobook."
+          >
+            {ASSET_FILTERS.filter((filter) => nsfwOn || !NSFW_CATEGORIES.has(filter.id)).map((filter) => (
+              <option key={filter.id} value={filter.id} className="bg-[var(--ink-800)]">
+                {filter.label}
+              </option>
+            ))}
+          </select>
+          <span className="text-[10px] leading-relaxed text-white/42" title={ASSET_FILTERS.find((filter) => filter.id === assetFilter)?.title}>
+            {ASSET_FILTERS.find((filter) => filter.id === assetFilter)?.title}
+          </span>
+        </label>
         <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-3 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
           {filteredAssets.map((asset) => {
             const active = activeAssetId === asset.id;
@@ -645,6 +659,7 @@ function AssetTile({
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const assetLabel = `${asset.category || "look"}${caption ? `: ${caption}` : ""}`;
+  const isExpressionImage = Boolean(asset.expression_variant_of || asset.expression_key || asset.talk_variant);
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -668,7 +683,7 @@ function AssetTile({
         type="button"
         onClick={onSelect}
         aria-label={`Select ${assetLabel}`}
-        title={`Select ${asset.category || "look"}${asset.is_primary ? " primary" : ""}. ${caption || "Generated portrait."}`}
+        title={`Select ${asset.category || "look"}${asset.is_primary ? " base" : ""}${isExpressionImage ? " expression image" : ""}. ${caption || "Generated portrait."}`}
         className={`group relative block w-full overflow-hidden rounded-[18px] border text-left transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
           active
             ? "border-rose-300/60 shadow-[0_8px_32px_-6px_rgba(255,94,143,0.55)]"
@@ -692,7 +707,17 @@ function AssetTile({
               </span>
             )}
             {asset.is_primary && (
-              <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white">★</span>
+              <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white">Base</span>
+            )}
+            {isExpressionImage && (
+              <span className="rounded-full bg-fuchsia-500/90 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white">
+                {asset.talk_variant ? "Talk" : "Expr"}
+              </span>
+            )}
+            {asset.metadata_missing && (
+              <span className="rounded-full bg-cyan-400/90 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-cyan-950">
+                Folder
+              </span>
             )}
             {asset.category && (
               <span className="rounded-full bg-white/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white/85">
@@ -727,8 +752,8 @@ function AssetTile({
           className="absolute left-1.5 right-1.5 top-7 z-30 overflow-hidden rounded-xl border border-white/10 bg-[var(--ink-800)]/95 shadow-xl backdrop-blur"
         >
           <AssetMenuItem
-            label={asset.is_primary ? "Primary" : "Set primary"}
-            title={asset.is_primary ? "This look is already the primary portrait." : "Set this look as the primary portrait."}
+            label={asset.is_primary ? "Base image" : "Use as base"}
+            title={asset.is_primary ? "This photo is already the base image." : "Use this photo as the character's base image and stage portrait."}
             disabled={asset.is_primary}
             onClick={() => {
               setMenuOpen(false);
@@ -762,7 +787,7 @@ function AssetTile({
           {onDelete && (
             <AssetMenuItem
               label="Delete"
-              title="Delete this generated look."
+              title="Delete this photo from the local library."
               destructive
               onClick={() => {
                 setMenuOpen(false);

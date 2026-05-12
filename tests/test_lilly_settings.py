@@ -23,7 +23,6 @@ class LillySettingsTests(unittest.TestCase):
         self.assertIn("mempalace", config)
         self.assertIn("voice_realtime", config)
         self.assertIn("runpod", config)
-        self.assertIn("replicate", config)
         self.assertIn("avatar", config)
         self.assertIn("experience", config)
         self.assertEqual(config["openclaw"]["agent_id"], "main")
@@ -49,8 +48,6 @@ class LillySettingsTests(unittest.TestCase):
         self.assertFalse(config["runpod"]["enabled"])
         self.assertEqual(config["runpod"]["base_url"], "https://api.runpod.ai/v2")
         self.assertIn("lilly_flux_lora_portrait", config["runpod"]["workflows"])
-        self.assertFalse(config["replicate"]["enabled"])
-        self.assertEqual(config["replicate"]["default_model"], "replicate:aisha-ai-official/nsfw-flux-dev")
         self.assertEqual(config["llm"]["provider"], "deepseek")
         self.assertEqual(config["llm"]["base_url"], "https://api.deepseek.com")
         self.assertEqual(config["llm"]["model"], "deepseek-v4-flash")
@@ -65,7 +62,6 @@ class LillySettingsTests(unittest.TestCase):
                 "avatar": {"fal_api_key": "fal_abcdefghijklmnopqrstuvwxyz"},
                 "voice_realtime": {"api_key": "xai_abcdefghijklmnopqrstuvwxyz"},
                 "runpod": {"api_key": "rpa_abcdefghijklmnopqrstuvwxyz"},
-                "replicate": {"api_token": "r8_abcdefghijklmnopqrstuvwxyz"},
             }
         )
 
@@ -74,7 +70,6 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(masked["avatar"]["fal_api_key"], "fal_...wxyz")
         self.assertEqual(masked["voice_realtime"]["api_key"], "xai_...wxyz")
         self.assertEqual(masked["runpod"]["api_key"], "rpa_...wxyz")
-        self.assertEqual(masked["replicate"]["api_token"], "r8_a...wxyz")
 
     def test_settings_endpoint_round_trips_lilly_sections(self):
         with tempfile.TemporaryDirectory() as tmpdir:

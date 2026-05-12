@@ -345,6 +345,60 @@ export const LillyStage = memo(function LillyStage({
     }
     return portraitBaseAsset;
   }, [assetById, forceTalkingVariant, portraitAudioState.mouthOpen, portraitBaseAsset, portraitDisplayExpressionKey, portraitTalkHoldActive, voicePresence]);
+  const portraitTargetUrl = portraitDisplayAsset?.local_url ?? null;
+  const [displayPortraitUrl, setDisplayPortraitUrl] = useState<string | null>(portraitTargetUrl);
+  const [portraitSwapPending, setPortraitSwapPending] = useState(false);
+
+  const portraitVariantUrls = useMemo(() => {
+    if (!portraitBaseAsset) return [];
+    const ids = new Set<string>([
+      ...Object.values(portraitBaseAsset.expression_variants ?? {}),
+      ...Object.values(portraitBaseAsset.talk_variants ?? {}),
+    ]);
+    return Array.from(ids)
+      .map((id) => assetById.get(id)?.local_url)
+      .filter((url): url is string => Boolean(url));
+  }, [assetById, portraitBaseAsset]);
+
+  useEffect(() => {
+    if (effectiveStyle !== "portrait") return undefined;
+    portraitVariantUrls.forEach((url) => {
+      const image = new Image();
+      image.decoding = "async";
+      image.src = url;
+    });
+    return undefined;
+  }, [effectiveStyle, portraitVariantUrls]);
+
+  useEffect(() => {
+    if (!portraitTargetUrl) {
+      setDisplayPortraitUrl(null);
+      setPortraitSwapPending(false);
+      return undefined;
+    }
+    if (displayPortraitUrl === portraitTargetUrl) {
+      setPortraitSwapPending(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setPortraitSwapPending(true);
+    const image = new Image();
+    image.decoding = "async";
+    image.onload = () => {
+      if (cancelled) return;
+      setDisplayPortraitUrl(portraitTargetUrl);
+      setPortraitSwapPending(false);
+    };
+    image.onerror = () => {
+      if (cancelled) return;
+      setDisplayPortraitUrl(portraitTargetUrl);
+      setPortraitSwapPending(false);
+    };
+    image.src = portraitTargetUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [displayPortraitUrl, portraitTargetUrl]);
 
   const resolvedPortraitExpression = useMemo(() => {
     if (effectiveStyle !== "portrait") return null;
@@ -560,10 +614,11 @@ export const LillyStage = memo(function LillyStage({
             ) : portraitDisplayAsset ? (
               <div className={`relative flex h-full justify-center ${stageFraming === "full" ? "items-end" : "items-center"}`}>
                 <img
-                  key={`${portraitDisplayAsset.id}:${portraitDisplayAsset.local_url}`}
-                  src={portraitDisplayAsset.local_url}
+                  src={displayPortraitUrl ?? portraitDisplayAsset.local_url}
                   alt={characterName}
-                  className="max-h-[94%] max-w-[94%] select-none object-contain drop-shadow-[0_30px_60px_rgba(0,0,0,0.6)] transition-transform duration-700"
+                  className={`max-h-[94%] max-w-[94%] select-none object-contain drop-shadow-[0_30px_60px_rgba(0,0,0,0.6)] transition-[opacity,transform,filter] duration-500 ${
+                    portraitSwapPending ? "opacity-[0.92] saturate-95" : "opacity-100 saturate-100"
+                  }`}
                   style={{
                     transform: `scale(${assetScale}) scaleY(${1 + portraitAudioState.mouthOpen * 0.025})`,
                     transformOrigin: stageFraming === "full" ? "bottom center" : "center",
