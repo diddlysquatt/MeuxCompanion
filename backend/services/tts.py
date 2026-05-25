@@ -227,6 +227,35 @@ ELEVENLABS_VOICES = {
     "pNInz6obpgDQGcFmaJgB": "Adam",
 }
 
+
+def _configured_elevenlabs_voices() -> list[dict]:
+    """Merge built-in voices with locally curated ElevenLabs shared-library voices."""
+    voices: "OrderedDict[str, str]" = OrderedDict(
+        (voice_id, name) for voice_id, name in ELEVENLABS_VOICES.items()
+    )
+    try:
+        config = load_config()
+    except Exception:
+        config = {}
+
+    configured = config.get("elevenlabs_voices", [])
+    if isinstance(configured, dict):
+        configured = [
+            {"id": voice_id, "name": name}
+            for voice_id, name in configured.items()
+        ]
+
+    if isinstance(configured, list):
+        for item in configured:
+            if not isinstance(item, dict):
+                continue
+            voice_id = str(item.get("id") or item.get("voice_id") or "").strip()
+            name = str(item.get("name") or item.get("label") or voice_id).strip()
+            if voice_id:
+                voices[voice_id] = name or voice_id
+
+    return [{"id": voice_id, "name": name} for voice_id, name in voices.items()]
+
 OPENAI_TTS_VOICES = {
     "alloy": "Alloy - balanced",
     "echo": "Echo - crisp",
@@ -251,7 +280,7 @@ def _generate_elevenlabs(text: str, voice: str, api_key: str) -> Optional[str]:
         resp = _session.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
             headers={"xi-api-key": api_key, "Content-Type": "application/json"},
-            json={"text": text, "model_id": "eleven_monolingual_v1"},
+            json={"text": text, "model_id": "eleven_multilingual_v2"},
             timeout=15,
         )
         if resp.status_code == 200:
@@ -366,7 +395,7 @@ def generate_tts_with_overrides(
 def list_voices_for_provider(provider: str) -> list[dict]:
     """Return voice list for a given TTS provider."""
     if provider == "elevenlabs":
-        return [{"id": k, "name": v} for k, v in ELEVENLABS_VOICES.items()]
+        return _configured_elevenlabs_voices()
     elif provider == "openai_tts":
         return [{"id": k, "name": v} for k, v in OPENAI_TTS_VOICES.items()]
     elif provider == "xai_tts":

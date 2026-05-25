@@ -1,0 +1,96 @@
+{
+  "volume_root": "/runpod-volume",
+  "model_root": "/runpod-volume/models",
+  "downloads": [
+    {
+      "id": "realvisxl_v5_fp16",
+      "repo": "SG161222/RealVisXL_V5.0",
+      "filename": "RealVisXL_V5.0_fp16.safetensors",
+      "target": "/runpod-volume/models/checkpoints/realvisxl_v5_fp16.safetensors",
+      "kind": "hf_file",
+      "reason": "SDXL realism fallback with broad LoRA compatibility.",
+      "status": "ready",
+      "bytes": 6938065488
+    },
+    {
+      "id": "illustrious_xl_v11",
+      "repo": "OnomaAIResearch/Illustrious-XL-v1.1",
+      "filename": "Illustrious-XL-v1.1.safetensors",
+      "target": "/runpod-volume/models/checkpoints/illustrious_xl_v11.safetensors",
+      "kind": "hf_file",
+      "reason": "Primary anime/stylized SDXL lane.",
+      "status": "ready",
+      "bytes": 6938040728
+    },
+    {
+      "id": "qwen_image_edit",
+      "repo": "Qwen/Qwen-Image-Edit",
+      "target": "/runpod-volume/models/qwen-image-edit",
+      "kind": "hf_snapshot",
+      "allow_patterns": [
+        "model_index.json",
+        "README.md",
+        "scheduler/*",
+        "processor/*",
+        "tokenizer/*",
+        "text_encoder/*",
+        "transformer/*",
+        "vae/*"
+      ],
+      "reason": "Apache-2.0 identity/edit lane for source-preserving image edits.",
+      "status": "ready",
+      "bytes": 57720470414
+    },
+    {
+      "id": "seedvr2_3b_fp8",
+      "repo": "numz/SeedVR2_comfyUI",
+      "filename": "seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+      "target": "/runpod-volume/models/seedvr2/seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+      "kind": "hf_file",
+      "reason": "Modern fast conservative image/video restoration upscaler.",
+      "status": "ready",
+      "bytes": 3391544696
+    },
+    {
+      "id": "seedvr2_vae_fp16",
+      "repo": "numz/SeedVR2_comfyUI",
+      "filename": "ema_vae_fp16.safetensors",
+      "target": "/runpod-volume/models/seedvr2/ema_vae_fp16.safetensors",
+      "kind": "hf_file",
+      "reason": "VAE companion file for SeedVR2 workflows.",
+      "status": "ready",
+      "bytes": 501324814
+    },
+    {
+      "id": "ultrasharp_4x",
+      "url": "https://huggingface.co/Afizi/4x-UltraSharp.pth/resolve/main/4x-UltraSharp.pth",
+      "target": "/runpod-volume/models/upscale_models/4x-UltraSharp.pth",
+      "kind": "url_file",
+      "reason": "Fast general upscale fallback for realistic and semi-real output.",
+      "status": "ready",
+      "bytes": 66961958
+    },
+    {
+      "id": "realesrgan_anime_6b",
+      "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
+      "target": "/runpod-volume/models/upscale_models/RealESRGAN_x4plus_anime_6B.pth",
+      "kind": "url_file",
+      "reason": "Fast conservative anime/line-art upscale fallback.",
+      "status": "ready",
+      "bytes": 17938799
+    }
+  ],
+  "gated_downloads": [],
+  "skipped": [
+    {
+      "id": "flux1_kontext_dev",
+      "repo": "black-forest-labs/FLUX.1-Kontext-dev",
+      "reason": "Gated on Hugging Face. Add HF_TOKEN after accepting model terms, then run a gated bootstrap."
+    },
+    {
+      "id": "civitai_loras",
+      "repo": "CivitAI",
+      "reason": "Requires a CivitAI API token and explicit model/version download URLs."
+    }
+  ]
+}

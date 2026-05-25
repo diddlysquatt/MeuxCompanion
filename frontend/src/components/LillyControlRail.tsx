@@ -8,7 +8,6 @@ import type {
   ShadowMemoryProfile,
   ShadowMemoryNote,
 } from "../types";
-import { StateMeters } from "./StateMeters";
 import { CharacterSwitcher } from "./rail/CharacterSwitcher";
 import { VoiceSessionPanel } from "./voice/VoiceSessionPanel";
 
@@ -38,6 +37,7 @@ interface Props {
   onCharacterSwitch: (characterId: string) => Promise<void>;
   onFreshStart: () => Promise<void>;
   onApplyStagePreset: (preset: string) => Promise<void>;
+  onLive2DModelChange: (modelId: string) => Promise<void> | void;
   onOpenLookStudio: () => void;
   lookStudioSummary?: { ready: number; outfits: number; faces: number; total: number };
 }
@@ -84,6 +84,26 @@ const STAGE_PRESETS = [
   { id: "close", label: "Closeup" },
   { id: "soft_portrait", label: "Soft" },
   { id: "playful", label: "Playful" },
+];
+
+const UI_THEMES = [
+  { id: "rose", label: "Rose", swatch: "linear-gradient(135deg,#ff5e8f,#ffb04c)" },
+  { id: "cyan", label: "Cyan", swatch: "linear-gradient(135deg,#22d3ee,#f59e0b)" },
+  { id: "violet", label: "Violet", swatch: "linear-gradient(135deg,#9b7cff,#5be1f2)" },
+  { id: "ember", label: "Ember", swatch: "linear-gradient(135deg,#ef4444,#f59e0b)" },
+  { id: "mono", label: "Mono", swatch: "linear-gradient(135deg,#64748b,#3b82f6)" },
+];
+
+const UI_BACKDROPS = [
+  { id: "ambient", label: "Ambient" },
+  { id: "quiet", label: "Quiet" },
+  { id: "studio", label: "Studio" },
+  { id: "midnight", label: "Midnight" },
+];
+
+const UI_DENSITIES = [
+  { id: "comfortable", label: "Roomy" },
+  { id: "compact", label: "Compact" },
 ];
 
 interface LlmProvider {
@@ -282,6 +302,7 @@ export const LillyControlRail = memo(function LillyControlRail({
   onCharacterSwitch,
   onFreshStart,
   onApplyStagePreset,
+  onLive2DModelChange,
   onOpenLookStudio,
   lookStudioSummary,
 }: Props) {
@@ -290,6 +311,9 @@ export const LillyControlRail = memo(function LillyControlRail({
   const idleMode = settings?.experience.idle_mode ?? "light";
   const replyMode = settings?.experience.reply_mode ?? "text";
   const stagePreset = settings?.experience.stage_preset ?? "default";
+  const uiTheme = settings?.experience.ui_theme ?? "rose";
+  const uiBackdrop = settings?.experience.ui_backdrop ?? "ambient";
+  const uiDensity = settings?.experience.ui_density ?? "comfortable";
   const ttsProvider = settings?.tts.provider ?? "tiktok";
   const ttsVoice = settings?.tts.voice ?? "en_us_001";
 
@@ -858,15 +882,18 @@ export const LillyControlRail = memo(function LillyControlRail({
               characterId={characterId}
               assets={assets}
               models={models}
+              memoryProfile={memoryProfile}
               nsfwOn={nsfwOn}
               stageStyle={settings?.experience.stage_style}
               onCharacterSwitch={onCharacterSwitch}
               onRefreshData={onRefreshData}
               onToggleNsfw={onToggleNsfw}
               onUseLive2D={() => onSaveExperience({ stage_style: "live2d" })}
+              onLive2DModelChange={onLive2DModelChange}
+              onOpenLookStudio={onOpenLookStudio}
             />
 
-            <section className="lilly-card space-y-4">
+            <section className="lilly-card space-y-3 !p-3.5">
               <div className="flex items-center justify-between">
                 <div className="section-label">Presence</div>
                 <button
@@ -878,12 +905,16 @@ export const LillyControlRail = memo(function LillyControlRail({
                   Fresh Start
                 </button>
               </div>
-              {state && (
-                <StateMeters trust={state.trust} affection={state.affection} energy={state.energy} mood={state.mood} />
-              )}
               <div>
-                <div className="section-label mb-2">Tone</div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <div className="section-label">Tone</div>
+                  {state?.mood && (
+                    <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-white/45">
+                      {state.mood}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
                   {TONE_MODES.map((option) => {
                     const active = toneMode === option.id;
                     return (
@@ -891,22 +922,23 @@ export const LillyControlRail = memo(function LillyControlRail({
                         key={option.id}
                         type="button"
                         onClick={() => void onSaveExperience({ tone_mode: option.id })}
-                        className={`rounded-2xl border p-2.5 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                        title={option.blurb}
+                        className={`rounded-xl border px-2.5 py-2 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                           active
                             ? "border-rose-400/50 bg-rose-500/15 text-white shadow-[0_8px_24px_-10px_rgba(255,94,143,0.6)]"
                             : "border-white/10 bg-white/[0.02] text-white/70 hover:border-white/20 hover:text-white"
                         }`}
                       >
-                        <div className="text-[11px] font-semibold uppercase tracking-[0.22em]">{option.label}</div>
-                        <div className="mt-0.5 text-[10px] text-white/50">{option.blurb}</div>
+                        <div className="truncate text-[10px] font-semibold uppercase tracking-[0.18em]">{option.label}</div>
                       </button>
                     );
                   })}
                 </div>
               </div>
-              <div>
-                <div className="section-label mb-2">Idle Chatter</div>
-                <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid gap-2">
+                <div>
+                  <div className="mb-1.5 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/40">Idle Chatter</div>
+                  <div className="grid grid-cols-4 gap-1">
                   {IDLE_MODES.map((option) => {
                     const active = idleMode === option.id;
                     return (
@@ -914,7 +946,7 @@ export const LillyControlRail = memo(function LillyControlRail({
                         key={option.id}
                         type="button"
                         onClick={() => void onSaveExperience({ idle_mode: option.id })}
-                        className={`rounded-xl border px-2 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                        className={`rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold uppercase tracking-[0.14em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                           active
                             ? "border-amber-300/50 bg-amber-400/15 text-amber-100"
                             : "border-white/10 bg-white/[0.02] text-white/65 hover:text-white"
@@ -925,11 +957,11 @@ export const LillyControlRail = memo(function LillyControlRail({
                       </button>
                     );
                   })}
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div className="section-label mb-2">Stage Mood</div>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <div className="mb-1.5 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/40">Stage Mood</div>
+                  <div className="grid grid-cols-4 gap-1">
                   {STAGE_PRESETS.map((preset) => {
                     const active = stagePreset === preset.id;
                     return (
@@ -937,7 +969,7 @@ export const LillyControlRail = memo(function LillyControlRail({
                         key={preset.id}
                         type="button"
                         onClick={() => void onApplyStagePreset(preset.id)}
-                        className={`rounded-xl border px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                        className={`rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold uppercase tracking-[0.14em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
                           active
                             ? "border-lilac-300/40 text-white"
                             : "border-white/10 bg-white/[0.02] text-white/65 hover:text-white"
@@ -948,6 +980,94 @@ export const LillyControlRail = memo(function LillyControlRail({
                       </button>
                     );
                   })}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="lilly-card space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="section-label">Appearance</div>
+                  <div className="mt-1 text-[11px] text-white/45">
+                    {UI_THEMES.find((item) => item.id === uiTheme)?.label ?? uiTheme} ·{" "}
+                    {UI_BACKDROPS.find((item) => item.id === uiBackdrop)?.label ?? uiBackdrop}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void onSaveExperience({ ui_theme: "rose", ui_backdrop: "ambient", ui_density: "comfortable" })}
+                  className="lilly-btn lilly-btn-ghost !px-2.5 !py-1.5 !text-[9px] !tracking-[0.16em]"
+                  title="Restore the default LillyCompanion appearance."
+                >
+                  Reset
+                </button>
+              </div>
+              <div>
+                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/40">Theme</div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {UI_THEMES.map((theme) => {
+                    const active = uiTheme === theme.id;
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        onClick={() => void onSaveExperience({ ui_theme: theme.id })}
+                        className={`group grid min-h-12 place-items-center rounded-xl border p-1 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                          active ? "border-white/45 bg-white/[0.08]" : "border-white/10 bg-white/[0.02] hover:border-white/20"
+                        }`}
+                        title={`Use ${theme.label} theme`}
+                        aria-label={`Use ${theme.label} theme`}
+                      >
+                        <span className="h-5 w-5 rounded-full border border-white/25 shadow" style={{ background: theme.swatch }} />
+                        <span className="mt-1 text-[8px] font-semibold uppercase tracking-[0.1em] text-white/60 group-hover:text-white">
+                          {theme.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_96px]">
+                <div>
+                  <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/40">Backdrop</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {UI_BACKDROPS.map((backdrop) => {
+                      const active = uiBackdrop === backdrop.id;
+                      return (
+                        <button
+                          key={backdrop.id}
+                          type="button"
+                          onClick={() => void onSaveExperience({ ui_backdrop: backdrop.id })}
+                          className={`rounded-xl border px-2 py-2 text-[9px] font-semibold uppercase tracking-[0.14em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                            active ? "border-cyan-300/45 bg-cyan-400/12 text-cyan-100" : "border-white/10 bg-white/[0.02] text-white/60 hover:text-white"
+                          }`}
+                        >
+                          {backdrop.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/40">Density</div>
+                  <div className="grid gap-1.5">
+                    {UI_DENSITIES.map((density) => {
+                      const active = uiDensity === density.id;
+                      return (
+                        <button
+                          key={density.id}
+                          type="button"
+                          onClick={() => void onSaveExperience({ ui_density: density.id })}
+                          className={`rounded-xl border px-2 py-2 text-[9px] font-semibold uppercase tracking-[0.14em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                            active ? "border-amber-300/45 bg-amber-400/12 text-amber-100" : "border-white/10 bg-white/[0.02] text-white/60 hover:text-white"
+                          }`}
+                        >
+                          {density.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </section>

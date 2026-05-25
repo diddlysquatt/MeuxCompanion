@@ -14,7 +14,7 @@ function parseArgs(argv) {
   const args = {
     baseUrl: process.env.LILLY_BROWSER_BASE_URL || "http://127.0.0.1:8012",
     headed: process.env.LILLY_BROWSER_HEADED === "1",
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || "",
+    executablePath: defaultChromiumExecutable(),
     skipRendererToggle: process.env.LILLY_BROWSER_SKIP_RENDERER === "1",
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -35,19 +35,20 @@ function parseArgs(argv) {
 }
 
 function loadPlaywright() {
+  const bundledNodeModules = path.join(
+    os.homedir(),
+    ".cache",
+    "codex-runtimes",
+    "codex-primary-runtime",
+    "dependencies",
+    "node",
+    "node_modules",
+  );
   const candidates = [
     process.env.PLAYWRIGHT_MODULE,
     "playwright",
-    path.join(
-      os.homedir(),
-      ".cache",
-      "codex-runtimes",
-      "codex-primary-runtime",
-      "dependencies",
-      "node",
-      "node_modules",
-      "playwright",
-    ),
+    path.join(bundledNodeModules, "playwright"),
+    path.join(bundledNodeModules, ".pnpm", "playwright@1.60.0", "node_modules", "playwright"),
   ].filter(Boolean);
 
   const errors = [];
@@ -68,6 +69,26 @@ function loadPlaywright() {
   );
 }
 
+function defaultChromiumExecutable() {
+  const candidates = [
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+  ].filter(Boolean);
+  return candidates.find((candidate) => {
+    try {
+      return fsSyncExists(candidate);
+    } catch {
+      return false;
+    }
+  }) || "";
+}
+
+function fsSyncExists(candidate) {
+  return require("node:fs").existsSync(candidate);
+}
+
 function assert(condition, message) {
   if (!condition) {
     throw new Error(message);
@@ -83,6 +104,21 @@ async function waitForBodyText(page, needle, timeoutMs = 30000) {
     );
   } catch (error) {
     throw new Error(`Timed out waiting for body text: ${needle}`);
+  }
+}
+
+async function waitForBodyTextPattern(page, patternSource, timeoutMs = 30000) {
+  try {
+    await page.waitForFunction(
+      (source) => {
+        const pattern = new RegExp(source, "i");
+        return pattern.test(document.body?.innerText || "");
+      },
+      patternSource,
+      { timeout: timeoutMs },
+    );
+  } catch (error) {
+    throw new Error(`Timed out waiting for body text pattern: ${patternSource}`);
   }
 }
 
@@ -110,13 +146,18 @@ function isExpectedBrowserWarning(message) {
   return (
     message.includes("WebGL") ||
     message.includes("GL Driver") ||
-    message.includes("GPU stall due to ReadPixels")
+    message.includes("GPU stall due to ReadPixels") ||
+    message.includes("fonts.googleapis.com")
   );
 }
 
 function isExpectedRequestFailure(request) {
   const failureText = request.failure()?.errorText || "";
-  return request.url().includes("/api/voices/") && failureText.includes("ERR_ABORTED");
+  return (
+    (request.url().includes("/api/voices/") && failureText.includes("ERR_ABORTED")) ||
+    (request.url().includes("/api/avatar/route-summary") && failureText.includes("ERR_ABORTED")) ||
+    request.url().startsWith("https://fonts.googleapis.com/")
+  );
 }
 
 const HEAVY_RENDERER_CHUNK_PATTERNS = [
@@ -365,25 +406,45 @@ async function openLookStudio(page) {
   return "rail";
 }
 
+async function closeLookStudio(page) {
+  const closeButton = page.locator('button[aria-label^="Close Look Studio"]').last();
+  if (await closeButton.count()) {
+    await closeButton.evaluate((button) => button.click());
+  }
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.waitForFunction(() => !/LOOK STUDIO/i.test(document.body?.innerText || ""), { timeout: 10000 });
+}
+
 async function runWardrobeSmoke(page, mockCalls) {
   const openedFrom = await openLookStudio(page);
   await waitForBodyText(page, "HERO PORTRAIT");
+  await waitForBodyTextPattern(page, "Task:");
+  await waitForBodyTextPattern(page, "Provider:");
+  await waitForBodyTextPattern(page, "Health:");
+  await waitForBodyTextPattern(page, "Expression Board");
+  await waitForBodyTextPattern(page, "Pack state");
+  await waitForBodyTextPattern(page, "Next Job Will Send");
+  await waitForBodyTextPattern(page, "Drafts");
+  await waitForBodyTextPattern(page, "Owned by|Owner unknown|Compatible|Review owner");
+  const ownershipChipCount = await page.getByText(/Owned by|Owner unknown|Copied from|Compatible|Review owner/i).count();
+  assert(ownershipChipCount > 0, "Look Studio should render asset ownership chips.");
   const bodyText = await visibleBodyText(page);
-  if (bodyText.toLowerCase().includes("wardrobe")) {
+  assert(
+    !bodyText.includes("Lilly's canonical portrait") || /Character:\s*Lilly/i.test(bodyText),
+    "Look Studio should not show Lilly's canonical prompt while another character is active.",
+  );
+  if (bodyText.toLowerCase().includes("look library") || bodyText.toLowerCase().includes("look packs")) {
     await page.getByText("Look Packs", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
     await page.getByText("Generation Setup", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
     const useButtons = page.getByRole("button", { name: "Use" });
     const useCount = await useButtons.count();
-    const closeButtons = page.getByRole("button", { name: /close/i });
-    if (await closeButtons.count()) {
-      await closeButtons.last().click();
-    }
     return {
       generatedLookCalls: mockCalls.generateBase,
       savedOutfitUseButtons: useCount,
       clickedUse: false,
       workspace: "look-studio",
       openedFrom,
+      ownershipChipCount,
     };
   }
   await page.getByText("Image Provider", { exact: true }).scrollIntoViewIfNeeded();
@@ -411,8 +472,7 @@ async function runWardrobeSmoke(page, mockCalls) {
 
   await page.getByText("Build Expression Pack", { exact: true }).scrollIntoViewIfNeeded();
   await page.getByText("Avatar Health", { exact: true }).scrollIntoViewIfNeeded();
-
-  return { generatedLookCalls: mockCalls.generateBase, savedOutfitUseButtons: useCount, clickedUse, openedFrom };
+  return { generatedLookCalls: mockCalls.generateBase, savedOutfitUseButtons: useCount, clickedUse, openedFrom, ownershipChipCount };
 }
 
 async function runProviderSmoke(page, mockCalls) {
@@ -450,6 +510,48 @@ async function runProviderSmoke(page, mockCalls) {
   const text = await visibleBodyText(page);
   assert(text.toLowerCase().includes("provider"), "Provider controls should remain visible after provider staging.");
   return { voicePreviewCalls: mockCalls.tts, stagedLlmProvider };
+}
+
+async function runCharacterLibrarySmoke(page) {
+  const railToggle = page.getByRole("button", { name: /^Rail$/i }).first();
+  if (await railToggle.isVisible().catch(() => false)) {
+    await railToggle.click();
+  }
+  const openLibraryButton = page.getByRole("button", { name: /Open Library/i }).first();
+  await openLibraryButton.waitFor({ state: "visible", timeout: 10000 });
+  await openLibraryButton.click();
+  await waitForBodyText(page, "Character Library", 10000);
+  await waitForBodyText(page, "CHARACTERS", 10000);
+  await page.getByRole("button", { name: /Edit Dossier/i }).waitFor({ state: "visible", timeout: 10000 });
+  await page.getByRole("button", { name: /Edit Dossier/i }).click();
+  await waitForBodyText(page, "CHARACTER DOSSIER", 10000);
+  await waitForBodyText(page, "IDENTITY", 10000);
+  await page.locator("button").filter({ hasText: /^Personality$/i }).last().click();
+  await waitForBodyTextPattern(page, "Speech style");
+  await waitForBodyTextPattern(page, "Relationship style");
+  await page.locator("button").filter({ hasText: /^Memory$/i }).last().click();
+  await waitForBodyTextPattern(page, "Memory owned by");
+  await waitForBodyTextPattern(page, "Supermemory live");
+  await waitForBodyTextPattern(page, "MemPalace archive");
+  await page.locator("button").filter({ hasText: /^Prompt Preview$/i }).last().click();
+  await waitForBodyTextPattern(page, "Character identity");
+  await waitForBodyTextPattern(page, "Private notes injected");
+  await page.locator("button").filter({ hasText: /^Identity$/i }).last().click();
+  await page.getByRole("button", { name: /Open Base Picker/i }).click();
+  await waitForBodyText(page, "BASE IMAGE PICKER", 10000);
+  await page.getByRole("button", { name: /^Close$/i }).last().click();
+  await page.getByRole("button", { name: /^Close$/i }).first().click();
+  await page.getByRole("button", { name: /Return to Chat/i }).click();
+  await waitForBodyText(page, "CONVERSATION", 10000);
+  return {
+    openedLibrary: true,
+    openedDossier: true,
+    openedDossierFields: true,
+    openedMemoryOwnership: true,
+    openedPromptPreview: true,
+    openedBasePicker: true,
+    returnedToChat: true,
+  };
 }
 
 async function runRendererSmoke(page, skipRendererToggle) {
@@ -526,9 +628,10 @@ async function main() {
     );
 
     summary.chat = await runChatComposerSmoke(page);
-    summary.wardrobe = await runWardrobeSmoke(page, mockCalls);
+    summary.characterLibrary = await runCharacterLibrarySmoke(page);
     summary.providers = await runProviderSmoke(page, mockCalls);
     summary.renderer = await runRendererSmoke(page, args.skipRendererToggle);
+    summary.wardrobe = await runWardrobeSmoke(page, mockCalls);
 
     await page.screenshot({ path: screenshotPath, fullPage: true });
 

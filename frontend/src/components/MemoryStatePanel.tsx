@@ -15,12 +15,6 @@ type MemoryResponse = {
   memories: MemoryRecord[];
 };
 
-function meterGradient(value: number) {
-  if (value >= 0.7) return "from-emerald-400 to-cyan-400";
-  if (value >= 0.35) return "from-amber-400 to-rose-400";
-  return "from-white/20 to-white/30";
-}
-
 function resolveDisplayState(
   liveState?: CharacterState | null,
   fetchedState?: CharacterState | null,
@@ -44,21 +38,6 @@ function resolveDisplayState(
 function formatVisualValue(value?: string | null) {
   const normalized = String(value || "").replace(/[_-]+/g, " ").trim();
   return normalized || "none";
-}
-
-function StateMeter({ label, value }: { label: string; value: number }) {
-  const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.22em] text-white/55">
-        <span>{label}</span>
-        <span className="text-white/80 tabular-nums">{pct}%</span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
-        <div className={`h-full rounded-full bg-gradient-to-r ${meterGradient(value)}`} style={{ width: `${pct}%` }} />
-      </div>
-    </div>
-  );
 }
 
 export function MemoryStatePanel({
@@ -218,9 +197,14 @@ export function MemoryStatePanel({
 
       <div className="lilly-card space-y-3">
         <div className="section-label">Relational State</div>
-        <StateMeter label="Trust" value={displayState?.trust ?? 0} />
-        <StateMeter label="Affection" value={displayState?.affection ?? 0} />
-        <StateMeter label="Energy" value={displayState?.energy ?? 0.5} />
+        <div className="flex flex-wrap gap-1.5">
+          <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/55">
+            {displayState?.mood || "forming"}
+          </span>
+          <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/55">
+            relationship note
+          </span>
+        </div>
         <div className="rounded-xl bg-white/[0.02] px-3 py-2.5 text-xs leading-relaxed text-white/70">
           {displayState?.relationship_summary || "The relationship is still forming."}
         </div>

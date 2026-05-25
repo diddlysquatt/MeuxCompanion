@@ -71,6 +71,87 @@
   --r-card-xl: 36px;
 }
 
+html[data-ui-theme="violet"] {
+  --rose-100: #eadcff;
+  --rose-200: #d6c0ff;
+  --rose-300: #bfa1ff;
+  --rose-400: #9b7cff;
+  --rose-500: #7f5af0;
+  --rose-600: #6b44d6;
+  --crimson-500: #7b2cff;
+  --crimson-700: #33155f;
+  --amber-300: #89f2ff;
+  --amber-400: #5be1f2;
+  --amber-500: #28c2d6;
+  --cyan-300: #bff7ff;
+  --cyan-400: #67e8f9;
+  --lilac-300: #e1c9ff;
+  --lilac-400: #b794f4;
+  --shadow-glow-rose: 0 0 42px -8px rgba(127, 90, 240, 0.5);
+}
+
+html[data-ui-theme="cyan"] {
+  --rose-100: #d9fbff;
+  --rose-200: #a7f3ff;
+  --rose-300: #67e8f9;
+  --rose-400: #22d3ee;
+  --rose-500: #06b6d4;
+  --rose-600: #0891b2;
+  --crimson-500: #0e7490;
+  --crimson-700: #164e63;
+  --amber-300: #f8d66d;
+  --amber-400: #f59e0b;
+  --amber-500: #d97706;
+  --cyan-300: #9df6ff;
+  --cyan-400: #22d3ee;
+  --lilac-300: #c4b5fd;
+  --lilac-400: #8b5cf6;
+  --shadow-glow-rose: 0 0 42px -8px rgba(34, 211, 238, 0.48);
+}
+
+html[data-ui-theme="ember"] {
+  --rose-100: #ffe4d6;
+  --rose-200: #fec9a7;
+  --rose-300: #fb9b71;
+  --rose-400: #f9735b;
+  --rose-500: #ef4444;
+  --rose-600: #dc2626;
+  --crimson-500: #b91c1c;
+  --crimson-700: #7f1d1d;
+  --amber-300: #fde68a;
+  --amber-400: #f59e0b;
+  --amber-500: #ea580c;
+  --cyan-300: #a7f3d0;
+  --cyan-400: #34d399;
+  --lilac-300: #ddd6fe;
+  --lilac-400: #a78bfa;
+  --shadow-glow-rose: 0 0 44px -8px rgba(239, 68, 68, 0.5);
+}
+
+html[data-ui-theme="mono"] {
+  --ink-900: #07090d;
+  --ink-850: #0d1118;
+  --ink-800: #131821;
+  --ink-700: #1b2230;
+  --ink-600: #2b3444;
+  --rose-100: #f3f4f6;
+  --rose-200: #d1d5db;
+  --rose-300: #a7b0c0;
+  --rose-400: #8b95a8;
+  --rose-500: #64748b;
+  --rose-600: #475569;
+  --crimson-500: #475569;
+  --crimson-700: #1f2937;
+  --amber-300: #93c5fd;
+  --amber-400: #60a5fa;
+  --amber-500: #3b82f6;
+  --cyan-300: #bae6fd;
+  --cyan-400: #7dd3fc;
+  --lilac-300: #e5e7eb;
+  --lilac-400: #cbd5e1;
+  --shadow-glow-rose: 0 0 36px -10px rgba(148, 163, 184, 0.36);
+}
+
 /* ─── Base & Typography ─── */
 html,
 body {
@@ -115,6 +196,65 @@ html.nsfw-on {
   --shadow-glow-rose: 0 0 52px -6px rgba(255, 10, 100, 0.6);
 }
 
+html.nsfw-on[data-ui-theme="violet"] {
+  --rose-300: #bfa1ff;
+  --rose-400: #9b7cff;
+  --rose-500: #7f5af0;
+  --shadow-glow-rose: 0 0 42px -8px rgba(127, 90, 240, 0.5);
+}
+
+html.nsfw-on[data-ui-theme="cyan"] {
+  --rose-300: #67e8f9;
+  --rose-400: #22d3ee;
+  --rose-500: #06b6d4;
+  --shadow-glow-rose: 0 0 42px -8px rgba(34, 211, 238, 0.48);
+}
+
+html.nsfw-on[data-ui-theme="ember"] {
+  --rose-300: #fb9b71;
+  --rose-400: #f9735b;
+  --rose-500: #ef4444;
+  --shadow-glow-rose: 0 0 44px -8px rgba(239, 68, 68, 0.5);
+}
+
+html.nsfw-on[data-ui-theme="mono"] {
+  --rose-300: #a7b0c0;
+  --rose-400: #8b95a8;
+  --rose-500: #64748b;
+  --shadow-glow-rose: 0 0 36px -10px rgba(148, 163, 184, 0.36);
+}
+
+html[data-ui-backdrop="ambient"] body {
+  background:
+    linear-gradient(135deg, rgba(255, 53, 114, 0.18), transparent 34%),
+    linear-gradient(230deg, rgba(56, 212, 239, 0.10), transparent 42%),
+    linear-gradient(180deg, var(--ink-900) 0%, #060710 58%, var(--ink-900) 100%);
+  background-attachment: fixed;
+}
+
+html[data-ui-backdrop="quiet"] body {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.035), transparent 26%),
+    linear-gradient(180deg, var(--ink-900) 0%, #05070c 54%, #090d16 100%);
+  background-attachment: fixed;
+}
+
+html[data-ui-backdrop="studio"] body {
+  background:
+    linear-gradient(120deg, rgba(126, 234, 255, 0.10), transparent 32%),
+    linear-gradient(240deg, rgba(245, 179, 66, 0.11), transparent 36%),
+    linear-gradient(180deg, #080b12 0%, var(--ink-850) 52%, #090a10 100%);
+  background-attachment: fixed;
+}
+
+html[data-ui-backdrop="midnight"] body {
+  background:
+    linear-gradient(145deg, rgba(178, 139, 255, 0.10), transparent 30%),
+    linear-gradient(225deg, rgba(34, 211, 238, 0.08), transparent 38%),
+    linear-gradient(180deg, #03050a 0%, #080b14 52%, #020306 100%);
+  background-attachment: fixed;
+}
+
 ::selection {
   background: rgba(255, 94, 143, 0.35);
   color: #fff;
@@ -136,6 +276,18 @@ html.nsfw-on {
   .lilly-shell {
     gap: 16px;
     padding: 16px;
+  }
+}
+
+html[data-ui-density="compact"] .lilly-shell {
+  gap: 10px;
+  padding: 10px;
+}
+
+@media (min-width: 1280px) {
+  html[data-ui-density="compact"] .lilly-shell {
+    gap: 12px;
+    padding: 14px;
   }
 }
 
@@ -274,13 +426,13 @@ select {
 }
 
 .lilly-btn-primary {
-  background: linear-gradient(135deg, #ff4981 0%, #ff6b45 100%);
+  background: linear-gradient(135deg, var(--rose-400) 0%, var(--amber-500) 100%);
   border-color: rgba(255, 94, 143, 0.5);
   color: #fff;
   box-shadow: 0 10px 30px -10px rgba(255, 73, 129, 0.7);
 }
 .lilly-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #ff5688 0%, #ff7a58 100%);
+  background: linear-gradient(135deg, var(--rose-300) 0%, var(--amber-400) 100%);
   box-shadow: 0 14px 34px -8px rgba(255, 73, 129, 0.8);
 }
 
@@ -316,6 +468,20 @@ select {
 }
 .lilly-card:hover {
   border-color: rgba(255, 255, 255, 0.12);
+}
+
+html[data-ui-density="compact"] .lilly-card {
+  border-radius: 18px;
+  padding: 14px;
+}
+
+html[data-ui-density="compact"] .lilly-pill {
+  padding: 5px 9px;
+  font-size: 9px;
+}
+
+html[data-ui-density="compact"] .lilly-btn {
+  padding: 8px 12px;
 }
 
 /* ─── Animations ─── */

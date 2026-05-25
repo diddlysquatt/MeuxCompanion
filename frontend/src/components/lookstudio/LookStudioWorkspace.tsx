@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AvatarAsset, AvatarOutfit, LillySettings } from "../../types";
+import type { AvatarAsset, AvatarOutfit, LillySettings, ResolvedGenerationRoute, RunPodEndpointHealth, RunPodJobImportPayload, RunPodJobNotice } from "../../types";
 import {
   EXPRESSION_PACKS,
   EXPRESSION_PACK_BY_ID,
@@ -8,7 +8,14 @@ import {
   expressionsForPack,
   type ExpressionPackId,
 } from "../../data/expressionPalette";
-import { IMAGE_PROVIDER_PRESETS, loadLoraSelection, saveLoraSelection, type SelectedLora } from "../../data/imageProviders";
+import {
+  IMAGE_PROVIDER_PRESETS,
+  isRunPodEndpoint,
+  runPodWorkflowIdFromEndpoint,
+  loadLoraSelection,
+  saveLoraSelection,
+  type SelectedLora,
+} from "../../data/imageProviders";
 import {
   HeroPreviewColumn,
   type ExpressionGenerationJob,
@@ -32,6 +39,8 @@ interface LookStudioWorkspaceProps {
   activeAssetId: string | null;
   generating: boolean;
   editing: boolean;
+  runPodJobs: RunPodJobNotice[];
+  runPodHealth: RunPodEndpointHealth | null;
   previewExpression: string | null;
   previewTalkingVariant: boolean;
   onClose: () => void;
@@ -50,15 +59,17 @@ interface LookStudioWorkspaceProps {
     prompt: string,
     tags: string[],
     slot?: string | null,
-    options?: { loras?: SelectedLora[]; baseModel?: string }
+    options?: { loras?: SelectedLora[]; baseModel?: string; runpodImport?: Partial<RunPodJobImportPayload> }
   ) => Promise<void>;
   onEditAsset: (
     assetId: string,
     prompt: string,
     tags: string[],
     slot?: string | null,
-    options?: { loras?: SelectedLora[]; baseModel?: string }
+    options?: { loras?: SelectedLora[]; baseModel?: string; runpodImport?: Partial<RunPodJobImportPayload> }
   ) => Promise<void>;
+  onRefreshRunPodJob: (jobId: string) => Promise<void>;
+  onImportRunPodJob: (job: RunPodJobNotice) => Promise<void>;
   onSaveAvatarSettings: (patch: Partial<LillySettings["avatar"]>) => Promise<void>;
   onPreviewStageExpression: (expression: string | null, options?: { talkVariant?: boolean }) => void;
   onRefreshData: () => Promise<void>;
@@ -104,6 +115,8 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   activeAssetId,
   generating,
   editing,
+  runPodJobs,
+  runPodHealth,
   previewExpression,
   previewTalkingVariant,
   onClose,
@@ -113,6 +126,8 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   onSaveOutfit,
   onGenerateBase,
   onEditAsset,
+  onRefreshRunPodJob,
+  onImportRunPodJob,
   onSaveAvatarSettings,
   onPreviewStageExpression,
   onRefreshData,
@@ -141,6 +156,9 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   const [settingsInitialSection, setSettingsInitialSection] = useState<"provider" | "repair">("provider");
   const [workshopMode, setWorkshopMode] = useState<WorkshopMode>("new_base");
   const [narrowTab, setNarrowTab] = useState<NarrowTab>("library");
+  const [resolvedRoute, setResolvedRoute] = useState<ResolvedGenerationRoute | null>(null);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -170,6 +188,10 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     },
     [activeAssetId, assets, renderableAssets]
   );
+  const activeOutfit = useMemo(
+    () => outfits.find((outfit) => outfit.id === activeOutfitId) ?? null,
+    [activeOutfitId, outfits]
+  );
   const expressionRootAsset = useMemo<AvatarAsset | null>(() => {
     if (!activeAsset) return null;
     if (activeAsset.expression_variant_of) {
@@ -179,12 +201,13 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   }, [activeAsset, resolveAssetById]);
 
   const avatarHealthAssets = useMemo(
-    () => assets.filter((asset) => asset.hidden || asset.image_usable === false),
+    () => assets.filter((asset) => !asset.repair_dismissed && (asset.hidden || asset.image_usable === false)),
     [assets]
   );
   const avatarHealthSummary = useMemo(() => {
-    const hidden = assets.filter((asset) => asset.hidden).length;
-    const broken = assets.filter((asset) => asset.image_usable === false && !asset.hidden).length;
+    const activeRepairAssets = assets.filter((asset) => !asset.repair_dismissed);
+    const hidden = activeRepairAssets.filter((asset) => asset.hidden).length;
+    const broken = activeRepairAssets.filter((asset) => asset.image_usable === false && !asset.hidden).length;
     return { hidden, broken, total: hidden + broken };
   }, [assets]);
   const expressionEditModel = nsfwOn ? settings?.avatar?.nsfw_edit_model : settings?.avatar?.edit_model;
@@ -211,11 +234,50 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     workshopMode,
   ]);
   const activeProviderPreset = useMemo(
-    () => IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === activeProviderEndpoint) ?? null,
-    [activeProviderEndpoint]
+    () => {
+      const runpodWorkflowId = runPodWorkflowIdFromEndpoint(activeProviderEndpoint);
+      const runpodWorkflow = runpodWorkflowId ? settings?.runpod?.workflows?.[runpodWorkflowId] : null;
+      if (runpodWorkflow) {
+        return {
+          id: `runpod_${runpodWorkflowId}`,
+          label: `RunPod · ${runpodWorkflow.label}`,
+          endpoint: activeProviderEndpoint,
+          tone: runpodWorkflow.adult_private_capable ? "nsfw" : "either",
+          acceptsLoras: Boolean(runpodWorkflow.supports_loras),
+          blurb: runpodWorkflow.purpose || runpodWorkflow.identity_strategy || "RunPod ComfyUI workflow.",
+          recommendedFor: [workshopMode === "new_base" ? "base" : "edit"],
+        };
+      }
+      return IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === activeProviderEndpoint) ?? null;
+    },
+    [activeProviderEndpoint, settings?.runpod?.workflows, workshopMode]
   );
   const activeProviderAcceptsLoras = Boolean(
-    activeProviderPreset?.acceptsLoras || activeProviderEndpoint.toLowerCase().includes("lora")
+    activeProviderPreset?.acceptsLoras || activeProviderEndpoint.toLowerCase().includes("lora") || isRunPodEndpoint(activeProviderEndpoint)
+  );
+  const routeInputAssetId = useMemo(() => {
+    if (workshopMode === "new_base") return null;
+    if (workshopMode === "edit_selected") return activeAsset?.id ?? null;
+    return expressionRootAsset?.id ?? null;
+  }, [activeAsset?.id, expressionRootAsset?.id, workshopMode]);
+  const routeLoraPayload = useMemo(
+    () =>
+      expressionLoras
+        .filter((entry) => entry.path)
+        .map((entry) => ({
+          id: entry.id,
+          label: entry.label,
+          path: entry.path,
+          scale: entry.scale,
+          category: entry.category,
+          modelFamily: entry.modelFamily,
+          triggerWords: entry.triggerWords,
+        })),
+    [expressionLoras]
+  );
+  const routeLoraKey = useMemo(
+    () => routeLoraPayload.map((entry) => `${entry.id}:${entry.path}:${entry.scale}`).join("|"),
+    [routeLoraPayload]
   );
 
   // ---- Focus + body scroll lock ----
@@ -277,6 +339,41 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   }, [open]);
 
   useEffect(() => {
+    if (!open) return undefined;
+    const controller = new AbortController();
+    setRouteLoading(true);
+    setRouteError(null);
+    (async () => {
+      try {
+        const response = await fetch("/api/avatar/route-summary", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            job_type: workshopMode,
+            character_id: characterId,
+            nsfw: nsfwOn,
+            base_model: activeProviderEndpoint,
+            input_asset_id: routeInputAssetId,
+            loras: routeLoraPayload,
+            destination: "Drafts",
+          }),
+        });
+        const data = (await response.json().catch(() => ({}))) as { route?: ResolvedGenerationRoute; detail?: string };
+        if (!response.ok || !data.route) throw new Error(data.detail || "Route resolver unavailable");
+        setResolvedRoute(data.route);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setResolvedRoute(null);
+        setRouteError(error instanceof Error ? error.message : "Route resolver unavailable");
+      } finally {
+        if (!controller.signal.aborted) setRouteLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [activeProviderEndpoint, characterId, nsfwOn, open, routeInputAssetId, routeLoraKey, routeLoraPayload, workshopMode]);
+
+  useEffect(() => {
     setSelectedExpressionKey("neutral");
     setSelectedExpressionPackId(nsfwOn ? "after_dark" : "foundation");
     setExpressionPromptSuffix("");
@@ -313,6 +410,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
         expression_key?: string;
         expression_variant_of?: string;
         talk_variant?: boolean;
+        repair_dismissed?: boolean;
       }
     ) => {
       setSavingAssetMetaId(assetId);
@@ -385,6 +483,30 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       setExpressionProgress(null);
       try {
         const effectivePromptSuffix = expressionPromptSuffix.trim() || options.packPromptSuffix || "";
+        const queueRunPodExpressionJob = async (expressionKey: string, jobTalkVariant: boolean) => {
+          if (!expressionEditModel || !isRunPodEndpoint(expressionEditModel)) return false;
+          const definition = EXPRESSION_PALETTE.find((expression) => expression.id === expressionKey);
+          const readable = definition?.label ?? expressionKey.replace(/_/g, " ");
+          const prompt = [
+            `${characterName}'s ${jobTalkVariant ? "talking " : ""}${readable} expression variant.`,
+            "Use the selected base portrait as the identity reference and preserve the exact same person, gender, face shape, hair, body type, outfit, lighting, and background.",
+            "Frame as a half-body or three-quarter portrait unless the source is full-body; avoid face-only closeups.",
+            "Only change facial performance and mouth shape. Keep expression natural, readable, and not exaggerated.",
+            jobTalkVariant ? "Lips slightly parted mid-sentence, natural speaking shape, no distorted mouth." : "Mouth relaxed for the requested expression.",
+            effectivePromptSuffix,
+          ].filter(Boolean).join(" ");
+          await onEditAsset(baseAssetId, prompt, ["expression", expressionKey, jobTalkVariant ? "talking" : "face", "runpod"], "fullbody", {
+            baseModel: expressionEditModel,
+            loras: expressionLorasForModel,
+            runpodImport: {
+              parent_asset_id: baseAssetId,
+              expression_key: expressionKey,
+              talk_variant: jobTalkVariant,
+              kind: "edit",
+            },
+          });
+          return true;
+        };
         if (pack) {
           const includeTalking = options.includeTalking !== false;
           const jobs: ExpressionGenerationJob[] =
@@ -413,6 +535,10 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
               job.expressionKey.replace(/_/g, " ");
             const current = `${job.talkVariant ? "Talking" : "Expression"} · ${readable}`;
             setExpressionProgress({ label: progressLabel, completed: index, total: jobs.length, current, failed });
+            if (await queueRunPodExpressionJob(job.expressionKey, job.talkVariant)) {
+              setExpressionProgress({ label: progressLabel, completed: index + 1, total: jobs.length, current, failed });
+              continue;
+            }
             const response = await fetch("/api/avatar/expression-variant", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -454,8 +580,18 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
           }
           await onRefreshData();
           if (failed === 0) {
-            setOutfitNotice(`Built ${options.packLabel ?? "expression"} set from current look.`);
+            setOutfitNotice(
+              expressionEditModel && isRunPodEndpoint(expressionEditModel)
+                ? `Queued ${jobs.length} RunPod expression job${jobs.length === 1 ? "" : "s"} from current look. Use the RunPod Jobs card to refresh and import results.`
+                : `Built ${options.packLabel ?? "expression"} set from current look.`
+            );
           }
+          return;
+        }
+        if (await queueRunPodExpressionJob(selectedExpressionKey, talkVariant)) {
+          setOutfitNotice(
+            `Queued RunPod ${talkVariant ? "talking " : ""}${selectedExpressionKey.replace(/_/g, " ")} expression job. Refresh it in the RunPod Jobs card, then import it into the pack.`
+          );
           return;
         }
         const response = await fetch("/api/avatar/expression-variant", {
@@ -490,7 +626,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
         setGeneratingExpression("idle");
       }
     },
-    [characterId, expressionEditModel, expressionLorasForModel, expressionPromptSuffix, expressionRootAsset?.id, nsfwOn, onRefreshData, selectedExpressionKey]
+    [characterId, characterName, expressionEditModel, expressionLorasForModel, expressionPromptSuffix, expressionRootAsset?.id, nsfwOn, onEditAsset, onRefreshData, selectedExpressionKey]
   );
 
   const buildPack = useCallback(
@@ -646,6 +782,32 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     [activeOutfitId, onDeleteOutfit]
   );
 
+  const handleDuplicateOutfit = useCallback(
+    async (outfit: AvatarOutfit) => {
+      setSavingOutfit(true);
+      try {
+        const duplicate = await onSaveOutfit({
+          name: `${outfit.name} Copy`,
+          tags: [...(outfit.tags ?? []), "duplicate"],
+          slots: { ...outfit.slots },
+          expression_base_asset_id: outfit.expression_base_asset_id ?? null,
+          expression_variants: { ...(outfit.expression_variants ?? {}) },
+          talk_variants: { ...(outfit.talk_variants ?? {}) },
+        });
+        if (duplicate) {
+          setActiveOutfitId(duplicate.id);
+          setOutfitNotice(`Duplicated ${outfit.name}.`);
+        }
+      } catch (error) {
+        console.warn("duplicate outfit failed", error);
+        setOutfitNotice("Could not duplicate that Look Pack.");
+      } finally {
+        setSavingOutfit(false);
+      }
+    },
+    [onSaveOutfit]
+  );
+
   const handleSaveAvatarProvider = useCallback(
     async (patch: Partial<LillySettings["avatar"]>) => {
       setSavingAvatarSettings("saving");
@@ -703,6 +865,49 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     [updateAssetMeta]
   );
 
+  const handleAssignExpressionAsset = useCallback(
+    (assetId: string, expressionKey: string, options?: { talkVariant?: boolean }) => {
+      if (!expressionRootAsset) {
+        setAvatarNotice({ kind: "error", message: "Pick a root portrait before assigning expression slots." });
+        return;
+      }
+      const source = resolveAssetById(assetId);
+      const label = source?.category || source?.id || assetId;
+      const slotType = options?.talkVariant ? "talking" : "face";
+      const confirmed = window.confirm(`Assign ${label} to ${expressionKey} as a ${slotType} slot for ${expressionRootAsset.id}?`);
+      if (!confirmed) return;
+      setSavingAssetMetaId(assetId);
+      void (async () => {
+        try {
+          const response = await fetch("/api/avatar/expression-slot/assign", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              asset_id: assetId,
+              character_id: characterId,
+              expression_base_asset_id: expressionRootAsset.id,
+              expression_key: expressionKey,
+              talk_variant: Boolean(options?.talkVariant),
+            }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.detail || "Expression assignment failed");
+          await onRefreshData();
+          setAvatarNotice({ kind: "success", message: `Assigned ${expressionKey.replace(/_/g, " ")} ${slotType} slot.` });
+        } catch (error) {
+          setAvatarNotice({
+            kind: "error",
+            message: error instanceof Error ? error.message : "Expression assignment failed.",
+          });
+        } finally {
+          setSavingAssetMetaId(null);
+        }
+      })();
+      setSelectedExpressionKey(expressionKey);
+    },
+    [characterId, expressionRootAsset, onRefreshData, resolveAssetById]
+  );
+
   const handleDeleteAsset = useCallback(
     async (assetId: string) => {
       const asset = resolveAssetById(assetId);
@@ -729,6 +934,38 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     [characterId, onRefreshData, resolveAssetById]
   );
 
+  const handleDeleteAssets = useCallback(
+    async (assetIds: string[]) => {
+      const uniqueIds = Array.from(new Set(assetIds.filter(Boolean)));
+      if (uniqueIds.length === 0) return;
+      const confirmed = window.confirm(
+        `Delete ${uniqueIds.length} image${uniqueIds.length === 1 ? "" : "s"} from the local Library? This removes the image files and metadata.`
+      );
+      if (!confirmed) return;
+      setSavingAssetMetaId(uniqueIds[0] ?? null);
+      try {
+        const response = await fetch("/api/avatar/assets/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ character_id: characterId, asset_ids: uniqueIds }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || "Bulk delete failed");
+        const deleted = Number(data.deleted ?? uniqueIds.length);
+        setAvatarNotice({
+          kind: "success",
+          message: `Deleted ${deleted} image${deleted === 1 ? "" : "s"} from the local Library.`,
+        });
+        await onRefreshData();
+      } catch (error) {
+        setAvatarNotice({ kind: "error", message: error instanceof Error ? error.message : "Bulk delete failed." });
+      } finally {
+        setSavingAssetMetaId(null);
+      }
+    },
+    [characterId, onRefreshData]
+  );
+
   const handleOpenWorkshopFor = useCallback(
     (mode: WorkshopMode, expressionKey?: string) => {
       setWorkshopMode(mode);
@@ -742,7 +979,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     (kind: "base" | "edit", endpoint: string) => {
       const trimmed = endpoint.trim();
       if (!trimmed) return;
-      const patch: Partial<LillySettings["avatar"]> = { provider: "fal" };
+      const patch: Partial<LillySettings["avatar"]> = { provider: isRunPodEndpoint(trimmed) ? "runpod" : "fal" };
       if (kind === "base") {
         if (nsfwOn) patch.nsfw_default_model = trimmed;
         else patch.default_model = trimmed;
@@ -779,18 +1016,43 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     parts.push(`${outfits.length} pack${outfits.length === 1 ? "" : "s"}`);
     return parts.join(" · ");
   }, [outfits.length, renderableAssets.length]);
+  const currentTaskLabel = useMemo(() => {
+    if (workshopMode === "new_base") return "New Look";
+    if (workshopMode === "edit_selected") return "Remix";
+    return "Expression Pack";
+  }, [workshopMode]);
+  const activeLookLabel = activeOutfit?.name || activeAsset?.category || activeAsset?.id || "No active look";
+  const visualHealthLabel = avatarHealthSummary.total > 0 ? `${avatarHealthSummary.total} need review` : "Visuals clean";
   const activeGenerationBanner = useMemo(() => {
+    const activeRunPodJob = runPodJobs.find((job) =>
+      ["IN_QUEUE", "IN_PROGRESS", "RUNNING", "PROCESSING", "SUBMITTED"].includes(String(job.status || "").toUpperCase())
+    );
+    if (activeRunPodJob) {
+      const status = String(activeRunPodJob.status || "IN_QUEUE").toUpperCase();
+      const ready = runPodHealth?.workers?.ready ?? 0;
+      const initializing = runPodHealth?.workers?.initializing ?? 0;
+      const running = runPodHealth?.workers?.running ?? 0;
+      const queued = runPodHealth?.jobs?.inQueue ?? 0;
+      const workerDetail = runPodHealth?.error
+        ? `RunPod health check failed: ${runPodHealth.error}`
+        : `Workers: ${ready} ready, ${running} running, ${initializing} initializing. Queue: ${queued}.`;
+      return {
+        title: `RunPod job ${status}`,
+        detail: `Job ${activeRunPodJob.id} is tracked in RunPod Jobs. ${workerDetail} If it stays queued, the endpoint needs an available worker or attached volume.`,
+        tone: "amber" as const,
+      };
+    }
     if (generating) {
       return {
         title: "Generating a new look from scratch",
-        detail: "Image request is running. The new image will appear at the top of Look Library and become the hero portrait when it returns.",
+        detail: "Image request is running. The new image lands in Drafts/Look Library; it will not replace the hero portrait until you use it as base.",
         tone: "rose" as const,
       };
     }
     if (editing) {
       return {
         title: "Creating an edited variant",
-        detail: "The selected look is being used as the source. The original image will be preserved.",
+        detail: "The selected look is being used as the source. The original image stays active; the output lands as a draft variant.",
         tone: "fuchsia" as const,
       };
     }
@@ -808,7 +1070,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       };
     }
     return null;
-  }, [editing, expressionProgress, generating, generatingExpression]);
+  }, [editing, expressionProgress, generating, generatingExpression, runPodHealth, runPodJobs]);
 
   if (!open) return null;
 
@@ -818,6 +1080,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       outfits={outfits}
       activeAssetId={activeAssetId}
       activeOutfitId={activeOutfitId}
+      characterId={characterId}
       characterName={characterName}
       nsfwOn={nsfwOn}
       outfitName={outfitName}
@@ -832,6 +1095,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       onSelectAsset={onSelectAsset}
       onApplyOutfit={handleApplyOutfit}
       onCompleteOutfit={completeLookPack}
+      onDuplicateOutfit={handleDuplicateOutfit}
       onDeleteOutfit={handleDeleteOutfit}
       onSaveCurrentLook={saveCurrentLook}
       onOutfitNameChange={setOutfitName}
@@ -842,6 +1106,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       onSetAssetPrimary={handleSetAssetPrimary}
       onToggleAssetHidden={handleToggleAssetHidden}
       onDeleteAsset={handleDeleteAsset}
+      onDeleteAssets={handleDeleteAssets}
     />
   );
 
@@ -858,17 +1123,24 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       onSelectPack={setSelectedExpressionPackId}
       onPreviewStage={onPreviewStageExpression}
       onOpenWorkshopFor={handleOpenWorkshopFor}
+      onAssignExpressionAsset={handleAssignExpressionAsset}
       resolveAssetById={resolveAssetById}
     />
   );
 
   const workshopColumn = (
     <WorkshopColumn
+      characterName={characterName}
       nsfwOn={nsfwOn}
       generating={generating}
       editing={editing}
       loraSelection={expressionLoras}
       settings={settings}
+      resolvedRoute={resolvedRoute}
+      routeLoading={routeLoading}
+      routeError={routeError}
+      runPodJobs={runPodJobs}
+      runPodHealth={runPodHealth}
       selectedAsset={activeAsset}
       expressionRootAsset={expressionRootAsset}
       selectedExpressionKey={selectedExpressionKey}
@@ -888,6 +1160,8 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       onQuickRemoveLora={handleQuickRemoveLora}
       onGenerateBase={(prompt, tags, slot, options) => onGenerateBase(prompt, tags, slot, options)}
       onEditAsset={(assetId, prompt, tags, slot, options) => onEditAsset(assetId, prompt, tags, slot, options)}
+      onRefreshRunPodJob={onRefreshRunPodJob}
+      onImportRunPodJob={onImportRunPodJob}
       onUpdateAssetMeta={updateAssetMeta}
       onSelectExpressionPack={setSelectedExpressionPackId}
       onChangeExpressionPromptSuffix={setExpressionPromptSuffix}
@@ -902,13 +1176,29 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   return (
     <div className="fixed inset-0 z-[90] flex flex-col bg-[var(--ink-900)]">
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-3 md:px-7 md:py-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-2 md:px-6">
         <div className="min-w-0">
           <div className="text-[10px] font-semibold uppercase tracking-[0.32em] text-rose-200/85">Look Studio</div>
           <h2 className="mt-1 text-lg font-semibold text-white" style={{ fontFamily: "Fraunces, serif" }}>
-            {characterName}'s wardrobe
+            {characterName} &gt; Look Studio &gt; {activeLookLabel}
           </h2>
-          <p className="mt-0.5 text-[11px] text-white/55">{headerSummary}</p>
+          <p className="mt-0.5 text-[10px] text-white/50">{headerSummary}</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <LookStudioHeaderChip label="Character" value={characterName} />
+            <LookStudioHeaderChip label="Active look" value={activeLookLabel} />
+            <LookStudioHeaderChip label="Task" value={currentTaskLabel} />
+            <LookStudioHeaderChip label="Provider" value={activeProviderPreset?.label ?? "Custom image endpoint"} />
+            <LookStudioHeaderChip label="Adult" value={nsfwOn ? "On" : "Off"} tone={nsfwOn ? "rose" : "neutral"} />
+            <LookStudioHeaderChip
+              label="Health"
+              value={visualHealthLabel}
+              tone={avatarHealthSummary.total > 0 ? "amber" : "green"}
+              onClick={avatarHealthSummary.total > 0 ? () => {
+                setSettingsInitialSection("repair");
+                setSettingsOpen(true);
+              } : undefined}
+            />
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -916,7 +1206,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
             onClick={onToggleNsfw}
             aria-pressed={nsfwOn}
             title={nsfwOn ? "Adult image mode is on" : "Adult image mode is off"}
-            className={`inline-flex min-w-[144px] items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+            className={`inline-flex min-w-[132px] items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
               nsfwOn
                 ? "border-rose-400/60 bg-gradient-to-br from-rose-500/30 to-rose-700/20 text-rose-100 shadow-[0_0_24px_-6px_rgba(255,10,100,0.6)]"
                 : "border-white/15 bg-white/[0.02] text-white/65 hover:text-white"
@@ -931,7 +1221,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
               setSettingsInitialSection("provider");
               setSettingsOpen(true);
             }}
-            className="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[0.03] text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+            className="grid h-9 w-9 place-items-center rounded-full border border-white/10 bg-white/[0.03] text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
             aria-label="Open Look Studio settings"
             title="Settings"
           >
@@ -944,7 +1234,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
             ref={closeButtonRef}
             type="button"
             onClick={onClose}
-            className="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[0.03] text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+            className="grid h-9 w-9 place-items-center rounded-full border border-white/10 bg-white/[0.03] text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
             aria-label="Close Look Studio (Esc)"
             title="Close (Esc)"
           >
@@ -970,7 +1260,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       />
 
       {activeGenerationBanner && (
-        <div className="border-b border-white/8 px-4 py-2 md:px-6">
+        <div className="border-b border-white/8 px-4 py-1 md:px-6">
           <LookStudioActivityBanner
             title={activeGenerationBanner.title}
             detail={activeGenerationBanner.detail}
@@ -1011,35 +1301,8 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
         </div>
       </div>
 
-      {avatarHealthSummary.total > 0 && (
-        <div className="border-b border-amber-300/15 px-4 py-2 md:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/25 bg-amber-400/10 px-4 py-3">
-            <div className="min-w-0">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.26em] text-amber-100">
-                Repair Queue
-              </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-amber-50/75">
-                {avatarHealthSummary.total} visual asset{avatarHealthSummary.total === 1 ? "" : "s"} need review:
-                {" "}{avatarHealthSummary.broken} broken, {avatarHealthSummary.hidden} hidden.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsInitialSection("repair");
-                setSettingsOpen(true);
-              }}
-              title="Open the repair list in Look Studio settings."
-              className="rounded-full border border-amber-200/35 bg-amber-300/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-amber-50 transition hover:bg-amber-300/20"
-            >
-              Open Repair
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Body — three columns at lg+, single tabbed column below */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden px-4 py-4 md:px-6 md:py-5 lg:grid-cols-[minmax(430px,560px)_minmax(420px,0.9fr)_minmax(340px,400px)] xl:grid-cols-[minmax(480px,620px)_minmax(460px,0.86fr)_minmax(360px,420px)]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden px-4 py-3 md:px-6 lg:grid-cols-[minmax(520px,0.98fr)_minmax(390px,0.78fr)_minmax(340px,390px)] xl:grid-cols-[minmax(570px,0.98fr)_minmax(440px,0.78fr)_minmax(360px,410px)]">
         <div className={`min-h-0 overflow-hidden ${narrowTab === "library" ? "" : "hidden"} lg:block`}>
           <div className="h-full overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">{libraryColumn}</div>
         </div>
@@ -1054,6 +1317,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       <SettingsModal
         open={settingsOpen}
         initialSection={settingsInitialSection}
+        characterId={characterId}
         nsfwOn={nsfwOn}
         settings={settings}
         editing={editing}
@@ -1066,6 +1330,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
         onSaveAvatarSettings={handleSaveAvatarProvider}
         onUpdateAssetMeta={updateAssetMeta}
         onRetryAsset={retryAvatarAsset}
+        onRepairQueueChanged={onRefreshData}
       />
 
       <LookStudioToast outfitNotice={outfitNotice} avatarNotice={avatarNotice} />
@@ -1085,6 +1350,40 @@ interface LookStudioWorkflowMapProps {
   readyLooks: number;
   packCount: number;
   repairCount: number;
+}
+
+function LookStudioHeaderChip({
+  label,
+  value,
+  tone = "neutral",
+  onClick,
+}: {
+  label: string;
+  value: string;
+  tone?: "neutral" | "rose" | "amber" | "green";
+  onClick?: () => void;
+}) {
+  const toneClass =
+    tone === "rose"
+      ? "border-rose-300/30 bg-rose-500/10 text-rose-50"
+      : tone === "amber"
+        ? "border-amber-300/30 bg-amber-400/10 text-amber-50"
+        : tone === "green"
+          ? "border-emerald-300/25 bg-emerald-400/10 text-emerald-50"
+          : "border-white/10 bg-white/[0.035] text-white/70";
+  const className = `max-w-[220px] truncate rounded-full border px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] ${toneClass}`;
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} className={`${className} transition hover:bg-white/10`} title={`${label}: ${value}. Open details.`}>
+        {label}: {value}
+      </button>
+    );
+  }
+  return (
+    <span className={className} title={`${label}: ${value}`}>
+      {label}: {value}
+    </span>
+  );
 }
 
 function LookStudioWorkflowMap({
@@ -1148,9 +1447,14 @@ function LookStudioWorkflowMap({
       ? "ready"
       : "limited";
   const providerDetail = `${providerAcceptsLoras ? `${loraCount} LoRA${loraCount === 1 ? "" : "s"} available` : "LoRA stack ignored"} · ${providerEndpoint}`;
+  const healthDetail = nsfwOn
+    ? isRunPodEndpoint(providerEndpoint)
+      ? "Adult mode on · RunPod private lane"
+      : "Adult mode on · FAL can still refuse"
+    : "SFW mode";
   return (
-    <div className="border-b border-white/8 bg-white/[0.012] px-4 py-2 md:px-6">
-      <div className="grid gap-2 lg:grid-cols-[1fr_1fr_1fr_1.25fr]">
+    <div className="border-b border-white/8 bg-white/[0.01] px-4 py-1 md:px-6">
+      <div className="flex flex-wrap gap-1.5">
         <WorkflowMapCard label="Input" value={sourceValue} detail={sourceDetail} tone={sourceTone} />
         <WorkflowMapCard label="Current job" value={operation} detail={output} tone={mode === "new_base" ? "rose" : mode === "edit_selected" ? "fuchsia" : "amber"} />
         <WorkflowMapCard
@@ -1162,7 +1466,7 @@ function LookStudioWorkflowMap({
         <WorkflowMapCard
           label="Health"
           value={repairCount > 0 ? `${repairCount} need review` : "Visuals clean"}
-          detail={nsfwOn ? "Adult mode on · FAL can still refuse" : "SFW mode"}
+          detail={healthDetail}
           tone={repairCount > 0 ? "warning" : "ready"}
         />
       </div>
@@ -1180,9 +1484,9 @@ interface WorkflowMapCardProps {
 function WorkflowMapCard({ label, value, detail, tone }: WorkflowMapCardProps) {
   const toneClass =
     tone === "rose"
-      ? "border-rose-300/25 bg-rose-500/[0.07]"
+      ? "border-rose-300/25 bg-rose-500/[0.08]"
       : tone === "fuchsia"
-        ? "border-fuchsia-300/25 bg-fuchsia-500/[0.07]"
+        ? "border-fuchsia-300/25 bg-fuchsia-500/[0.08]"
         : tone === "amber" || tone === "warning"
           ? "border-amber-300/25 bg-amber-400/[0.08]"
           : tone === "ready"
@@ -1191,13 +1495,14 @@ function WorkflowMapCard({ label, value, detail, tone }: WorkflowMapCardProps) {
               ? "border-white/10 bg-white/[0.025]"
               : "border-white/8 bg-white/[0.018]";
   return (
-    <div className={`min-w-0 rounded-2xl border px-3 py-2 ${toneClass}`}>
-      <div className="text-[9px] font-semibold uppercase tracking-[0.22em] text-white/42">{label}</div>
-      <div className="mt-1 truncate text-[12px] font-semibold text-white/85">{value}</div>
-      <div className="mt-0.5 truncate text-[10px] leading-relaxed text-white/50" title={detail}>
-        {detail}
-      </div>
-    </div>
+    <span
+      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[9px] uppercase tracking-[0.14em] text-white/72 ${toneClass}`}
+      title={`${label}: ${value}. ${detail}`}
+    >
+      <span className="font-semibold text-white/40">{label}</span>
+      <span className="max-w-[190px] truncate font-semibold text-white/85">{value}</span>
+      <span className="hidden max-w-[260px] truncate text-white/45 xl:inline">{detail}</span>
+    </span>
   );
 }
 
@@ -1220,22 +1525,18 @@ function LookStudioActivityBanner({ title, detail, tone, completed, total }: Loo
     ? Math.max(0, Math.min(100, Math.round((completed / total) * 100)))
     : null;
   return (
-    <div className={`rounded-2xl border px-4 py-3 ${toneClass}`}>
-      <div className="flex items-center gap-3">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-current/25 bg-white/5">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-current/20 border-t-current" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.24em] opacity-75">Image generation active</div>
-          <div className="mt-0.5 truncate text-sm font-semibold text-white">{title}</div>
-          <div className="mt-0.5 truncate text-[11px] opacity-75">{detail}</div>
-        </div>
+    <div className={`rounded-full border px-3 py-1 ${toneClass}`}>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="h-2 w-2 shrink-0 animate-pulse rounded-full border border-current bg-current/20" />
+        <span className="shrink-0 text-[9px] font-semibold uppercase tracking-[0.2em] opacity-75">Running</span>
+        <span className="min-w-0 truncate text-[11px] font-semibold text-white">{title}</span>
+        <span className="hidden min-w-0 truncate text-[10px] opacity-65 md:inline">{detail}</span>
+        {progress !== null && (
+          <span className="ml-auto h-1 w-40 overflow-hidden rounded-full bg-white/10">
+            <span className="block h-full rounded-full bg-current transition-all duration-300" style={{ width: `${progress}%` }} />
+          </span>
+        )}
       </div>
-      {progress !== null && (
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
-          <div className="h-full rounded-full bg-current transition-all duration-300" style={{ width: `${progress}%` }} />
-        </div>
-      )}
     </div>
   );
 }

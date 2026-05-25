@@ -13,11 +13,14 @@ import type {
   ChatMessage,
   LillySettings,
   ModelInfo,
+  RunPodEndpointHealth,
+  RunPodJobImportPayload,
+  RunPodJobNotice,
   ShadowMemoryProfile,
   WardrobeAction,
 } from "./types";
 import { LOOK_PACK_REQUIRED_EXPRESSIONS } from "./data/expressionPalette";
-import type { SelectedLora } from "./data/imageProviders";
+import { isRunPodEndpoint, runPodWorkflowIdFromEndpoint, type SelectedLora } from "./data/imageProviders";
 
 const LookStudioWorkspace = lazy(() =>
   import("./components/lookstudio/LookStudioWorkspace").then((m) => ({ default: m.LookStudioWorkspace }))
@@ -202,6 +205,42 @@ function buildFallbackCharacterState(
   };
 }
 
+function normalizeRunPodJob(
+  data: Record<string, unknown>,
+  fallback: {
+    kind: RunPodJobNotice["kind"];
+    workflowId?: string | null;
+    prompt?: string;
+    importPayload?: RunPodJobImportPayload;
+  },
+): RunPodJobNotice {
+  const request = typeof data.request === "object" && data.request !== null
+    ? data.request as RunPodJobNotice["request"]
+    : undefined;
+  const localRecord = typeof data.local_record === "object" && data.local_record !== null
+    ? data.local_record as RunPodJobNotice["local_record"]
+    : undefined;
+  const id = String(data.id || data.job_id || (data.runpod_response as Record<string, unknown> | undefined)?.id || "").trim();
+  return {
+    id: id || "queued",
+    status: String(data.status || (data.runpod_response as Record<string, unknown> | undefined)?.status || "SUBMITTED"),
+    kind: fallback.kind,
+    endpoint_id: typeof data.endpoint_id === "string" ? data.endpoint_id : null,
+    workflow_id: String(data.workflow_id || request?.workflow_id || fallback.workflowId || "").trim() || fallback.workflowId || null,
+    prompt: String(data.prompt || request?.prompt || fallback.prompt || "").trim(),
+    created_at: typeof data.created_at === "string" ? data.created_at : new Date().toISOString(),
+    updated_at: typeof data.updated_at === "string" ? data.updated_at : new Date().toISOString(),
+    error: typeof data.error === "string" ? data.error : null,
+    imported_asset_id: typeof data.imported_asset_id === "string" ? data.imported_asset_id : null,
+    import_payload: fallback.importPayload,
+    local_record: localRecord,
+    request,
+    runpod_response: typeof data.runpod_response === "object" && data.runpod_response !== null
+      ? data.runpod_response as Record<string, unknown>
+      : undefined,
+  };
+}
+
 function App() {
   const [characters, setCharacters] = useState<Character[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
@@ -221,6 +260,8 @@ function App() {
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [generatingAsset, setGeneratingAsset] = useState(false);
   const [editingAsset, setEditingAsset] = useState(false);
+  const [runPodJobs, setRunPodJobs] = useState<RunPodJobNotice[]>([]);
+  const [runPodHealth, setRunPodHealth] = useState<RunPodEndpointHealth | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ kind: "success" | "error" | "info"; message: string } | null>(null);
   const [visualNotice, setVisualNotice] = useState<string | null>(null);
   const [rightColumnOpen, setRightColumnOpen] = useState<boolean>(() => {
@@ -234,6 +275,84 @@ function App() {
   // Do not overwrite backend settings until local state is initialized.
   const [nsfwOn, setNsfwOn] = useState<boolean>(() => readStoredNsfwPreference() === "1");
   const [nsfwConfigReady, setNsfwConfigReady] = useState<boolean>(() => readStoredNsfwPreference() !== null);
+  const refreshRunPodJobs = useCallback(async () => {
+    try {
+      const response = await fetch("/api/image/runpod/jobs?limit=12");
+      const data = await response.json().catch(() => ({}));
+      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+      setRunPodJobs((prev) => {
+        const previousById = new Map(prev.map((job) => [job.id, job]));
+        return jobs.map((job: Record<string, unknown>) => {
+          const id = String(job.id || job.job_id || "").trim();
+          const previous = previousById.get(id);
+          const request = job.request as Record<string, unknown> | undefined;
+          const metadata = request?.metadata as Record<string, unknown> | undefined;
+          const client = metadata?.client as Record<string, unknown> | undefined;
+          const prompt = previous?.prompt ?? String(request?.prompt || "");
+          const tags = Array.isArray(client?.tags) ? client.tags.map((tag) => String(tag)).filter(Boolean) : ["runpod", "draft"];
+          const importPayload = previous?.import_payload ?? {
+            character_id: String(client?.character_id || selectedCharId || "lilly"),
+            prompt,
+            tags,
+            slot: typeof client?.slot === "string" ? client.slot : "fullbody",
+            kind: typeof client?.kind === "string" ? client.kind : "base",
+            parent_asset_id: typeof client?.parent_asset_id === "string" ? client.parent_asset_id : null,
+            expression_key: typeof client?.expression_key === "string" ? client.expression_key : null,
+            talk_variant: Boolean(client?.talk_variant),
+          };
+          const normalized = normalizeRunPodJob(job, {
+            kind: previous?.kind ?? String(client?.job_kind || (client?.expression_key ? "expression" : client?.parent_asset_id ? "edit" : "base")),
+            workflowId: previous?.workflow_id ?? String(request?.workflow_id || ""),
+            prompt,
+            importPayload,
+          });
+          return {
+            ...normalized,
+            import_payload: previous?.import_payload ?? normalized.import_payload ?? importPayload,
+            imported_asset_id: previous?.imported_asset_id ?? normalized.imported_asset_id ?? null,
+          };
+        });
+      });
+    } catch {
+      // The main app still works if RunPod history is unavailable.
+    }
+  }, [selectedCharId]);
+
+  const refreshRunPodHealth = useCallback(async () => {
+    try {
+      const response = await fetch("/api/image/runpod/health");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.detail || `RunPod health failed: ${response.status}`);
+      }
+      setRunPodHealth({ ...(data as RunPodEndpointHealth), checked_at: new Date().toISOString(), error: null });
+    } catch (error) {
+      setRunPodHealth({
+        error: error instanceof Error ? error.message : "RunPod health unavailable.",
+        checked_at: new Date().toISOString(),
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!lookStudioOpen) return;
+    void refreshRunPodJobs();
+    void refreshRunPodHealth();
+  }, [lookStudioOpen, refreshRunPodHealth, refreshRunPodJobs]);
+
+  useEffect(() => {
+    if (!lookStudioOpen || runPodJobs.length === 0) return;
+    const hasActiveJobs = runPodJobs.some((job) =>
+      ["IN_QUEUE", "IN_PROGRESS", "RUNNING", "PROCESSING", "SUBMITTED"].includes(String(job.status || "").toUpperCase())
+    );
+    if (!hasActiveJobs) return;
+    const timer = window.setInterval(() => {
+      void refreshRunPodJobs();
+      void refreshRunPodHealth();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [lookStudioOpen, refreshRunPodHealth, refreshRunPodJobs, runPodJobs]);
+
   useEffect(() => {
     document.documentElement.classList.toggle("nsfw-on", nsfwOn);
     if (!nsfwConfigReady) return;
@@ -248,6 +367,13 @@ function App() {
       body: JSON.stringify({ experience: { nsfw_on: nsfwOn } }),
     }).catch(() => { /* offline / not yet implemented is fine */ });
   }, [nsfwConfigReady, nsfwOn]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.uiTheme = settings?.experience?.ui_theme || "rose";
+    root.dataset.uiBackdrop = settings?.experience?.ui_backdrop || "ambient";
+    root.dataset.uiDensity = settings?.experience?.ui_density || "comfortable";
+  }, [settings?.experience?.ui_backdrop, settings?.experience?.ui_density, settings?.experience?.ui_theme]);
 
   const acceptAdultGate = useCallback(() => {
     try {
@@ -340,7 +466,7 @@ function App() {
 
   const selectedModel = useMemo(() => {
     if (!selectedChar?.live2d_model) return null;
-    return models.find((m) => m.id === selectedChar.live2d_model) ?? null;
+    return models.find((m) => m.id === selectedChar.live2d_model && m.capabilities?.load_ready !== false) ?? null;
   }, [selectedChar, models]);
 
   const live2dModels = useMemo(() => {
@@ -356,6 +482,7 @@ function App() {
     };
     return models
       .filter((model) => model.type === "live2d")
+      .filter((model) => model.capabilities?.load_ready !== false)
       .sort((a, b) => {
         if (a.id === selectedChar?.live2d_model) return -1;
         if (b.id === selectedChar?.live2d_model) return 1;
@@ -901,6 +1028,11 @@ function App() {
     },
     [avatarAssets, activeAssetId]
   );
+  const currentRunPodJobs = useMemo(() => {
+    const endpointId = settings?.runpod?.endpoint_id;
+    if (!endpointId) return runPodJobs;
+    return runPodJobs.filter((job) => !job.endpoint_id || job.endpoint_id === endpointId);
+  }, [runPodJobs, settings?.runpod?.endpoint_id]);
   const currentVisualSummary = useMemo(() => {
     const persistedVisual = characterState?.visual_state;
     const activeOutfit =
@@ -1148,7 +1280,7 @@ function App() {
       prompt: string,
       tags: string[],
       slot?: string | null,
-      options?: { loras?: SelectedLora[]; baseModel?: string }
+      options?: { loras?: SelectedLora[]; baseModel?: string; runpodImport?: Partial<RunPodJobImportPayload> }
     ) => {
       setGeneratingAsset(true);
       try {
@@ -1162,6 +1294,57 @@ function App() {
         if (options?.baseModel) body.base_model = options.baseModel;
         if (options?.loras && options.loras.length > 0) {
           body.loras = options.loras.map(({ path, scale }) => ({ path, scale }));
+        }
+        if (options?.baseModel && isRunPodEndpoint(options.baseModel)) {
+          const workflowId = runPodWorkflowIdFromEndpoint(options.baseModel);
+          const response = await fetch("/api/image/runpod/jobs", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt,
+              workflow_id: workflowId,
+              negative_prompt: nsfwOn
+                ? "different person, wrong gender, face-only closeup, heavy blush, low quality, bad anatomy, deformed hands, censored, watermark"
+                : "different person, wrong gender, face-only closeup, heavy blush, low quality, bad anatomy, deformed hands, watermark",
+              loras: options.loras?.map(({ id, label, path, scale, modelFamily, category }) => ({
+                id,
+                label,
+                path,
+                scale,
+                modelFamily,
+                category,
+              })) ?? [],
+              client_metadata: {
+                job_kind: options.runpodImport?.expression_key ? "expression" : "base",
+                character_id: selectedCharId,
+                tags,
+                slot: slot ?? "fullbody",
+                kind: "base",
+                ...(options.runpodImport ?? {}),
+              },
+            }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.detail || `RunPod job failed: ${response.status}`);
+          const jobId = data.id || data.job_id || data?.runpod_response?.id || "queued";
+          setRunPodJobs((prev) => [
+            normalizeRunPodJob(data as Record<string, unknown>, {
+              kind: "base",
+              workflowId,
+              prompt,
+              importPayload: {
+                character_id: selectedCharId,
+                prompt,
+                tags,
+                slot: slot ?? "fullbody",
+                kind: "base",
+                ...(options.runpodImport ?? {}),
+              },
+            }),
+            ...prev.filter((job) => job.id !== jobId),
+          ]);
+          showStatus("success", `RunPod ComfyUI job queued (${jobId}). Outputs save to the RunPod results folder first, then can be accepted into the Look Library.`);
+          return;
         }
         const response = await fetch("/api/avatar/generate-base", {
           method: "POST",
@@ -1178,28 +1361,15 @@ function App() {
           );
         }
         if (!data.asset) throw new Error("Avatar generation did not return an image.");
-        const newAssetId = data.asset?.id ?? null;
-        // Order matters: claim the active id and persist it to the server BEFORE
-        // refreshing, so refreshDesktopData reads the new visual_state.asset_id
-        // from the API instead of resurrecting the previous portrait.
-        if (newAssetId) setActiveAssetId(newAssetId);
-        await persistVisualState({
-          asset_id: newAssetId,
-          outfit_id: null,
-          outfit_name: "",
-          category: data.asset?.category ?? null,
-          source: "generated_base",
-        });
         await refreshDesktopData(selectedCharId);
-        if (newAssetId) setActiveAssetId(newAssetId);
-        showStatus("success", "Generated a new primary portrait.");
+        showStatus("success", "Generated draft saved to Look Library. Use as base to activate it.");
       } catch (error) {
         showStatus("error", error instanceof Error ? error.message : "Portrait generation failed. Check the FAL key or try again.");
       } finally {
         setGeneratingAsset(false);
       }
     },
-    [persistVisualState, refreshDesktopData, selectedCharId, nsfwOn, showStatus]
+    [refreshDesktopData, selectedCharId, nsfwOn, showStatus]
   );
 
   const handleEditAsset = useCallback(
@@ -1208,7 +1378,7 @@ function App() {
       prompt: string,
       tags: string[],
       slot?: string | null,
-      options?: { loras?: SelectedLora[]; baseModel?: string }
+      options?: { loras?: SelectedLora[]; baseModel?: string; runpodImport?: Partial<RunPodJobImportPayload> }
     ) => {
       setEditingAsset(true);
       try {
@@ -1223,6 +1393,70 @@ function App() {
         if (options?.baseModel) body.base_model = options.baseModel;
         if (options?.loras && options.loras.length > 0) {
           body.loras = options.loras.map(({ path, scale }) => ({ path, scale }));
+        }
+        if (options?.baseModel && isRunPodEndpoint(options.baseModel)) {
+          const sourceAsset = avatarAssets.find((asset) => asset.id === assetId);
+          const workflowId = runPodWorkflowIdFromEndpoint(options.baseModel);
+          const sourceUrl = typeof sourceAsset?.source_url === "string" && sourceAsset.source_url.startsWith("http")
+            ? sourceAsset.source_url
+            : "";
+          const response = await fetch("/api/image/runpod/jobs", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt,
+              workflow_id: workflowId,
+              negative_prompt: nsfwOn
+                ? "different person, wrong gender, face-only closeup, heavy blush, low quality, bad anatomy, deformed hands, censored, watermark"
+                : "different person, wrong gender, face-only closeup, heavy blush, low quality, bad anatomy, deformed hands, watermark",
+              reference_image_urls: sourceUrl ? [sourceUrl] : [],
+              loras: options.loras?.map(({ id, label, path, scale, modelFamily, category }) => ({
+                id,
+                label,
+                path,
+                scale,
+                modelFamily,
+                category,
+              })) ?? [],
+              client_metadata: {
+                job_kind: options.runpodImport?.expression_key ? "expression" : "edit",
+                character_id: selectedCharId,
+                tags,
+                slot: slot ?? sourceAsset?.slot ?? "fullbody",
+                kind: "edit",
+                parent_asset_id: assetId,
+                ...(options.runpodImport ?? {}),
+              },
+            }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.detail || `RunPod job failed: ${response.status}`);
+          const jobId = data.id || data.job_id || data?.runpod_response?.id || "queued";
+          const expressionKey = options.runpodImport?.expression_key ?? null;
+          setRunPodJobs((prev) => [
+            normalizeRunPodJob(data as Record<string, unknown>, {
+              kind: expressionKey ? "expression" : "edit",
+              workflowId,
+              prompt,
+              importPayload: {
+                character_id: selectedCharId,
+                prompt,
+                tags,
+                slot: slot ?? sourceAsset?.slot ?? "fullbody",
+                kind: "edit",
+                parent_asset_id: assetId,
+                ...(options.runpodImport ?? {}),
+              },
+            }),
+            ...prev.filter((job) => job.id !== jobId),
+          ]);
+          showStatus(
+            "success",
+            sourceUrl
+              ? `RunPod ComfyUI edit queued (${jobId}) with the selected source reference.`
+              : `RunPod ComfyUI edit queued (${jobId}). This source has no remote reference URL, so the workflow will rely on prompt/LoRA context.`
+          );
+          return;
         }
         const response = await fetch("/api/avatar/edit", {
           method: "POST",
@@ -1239,28 +1473,79 @@ function App() {
           );
         }
         if (!data.asset) throw new Error("Avatar edit did not return an image.");
-        const newAssetId = data.asset?.id ?? assetId;
-        // Same ordering fix as handleGenerateBase: claim + persist before refresh
-        // so the post-refresh chooseDisplayAssetId() doesn't snap us back to the
-        // server's stale visual_state.
-        setActiveAssetId(newAssetId);
-        await persistVisualState({
-          asset_id: newAssetId,
-          outfit_id: null,
-          outfit_name: "",
-          category: data.asset?.category ?? avatarAssets.find((asset) => asset.id === assetId)?.category ?? null,
-          source: "generated_variant",
-        });
         await refreshDesktopData(selectedCharId);
-        setActiveAssetId(newAssetId);
-        showStatus("success", "Created a new look variant.");
+        showStatus("success", "Created draft look variant. Use as base to activate it.");
       } catch (error) {
         showStatus("error", error instanceof Error ? error.message : "Variant generation failed. Try a simpler prompt.");
       } finally {
         setEditingAsset(false);
       }
     },
-    [avatarAssets, persistVisualState, refreshDesktopData, selectedCharId, nsfwOn, showStatus]
+    [avatarAssets, refreshDesktopData, selectedCharId, nsfwOn, showStatus]
+  );
+
+  const handleRefreshRunPodJob = useCallback(
+    async (jobId: string) => {
+      if (!jobId || jobId === "queued") return;
+      try {
+        const response = await fetch(`/api/image/runpod/jobs/${encodeURIComponent(jobId)}`);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `RunPod status failed: ${response.status}`);
+        setRunPodJobs((prev) =>
+          prev.map((job) =>
+            job.id === jobId
+              ? {
+                  ...job,
+                  ...normalizeRunPodJob(data as Record<string, unknown>, {
+                    kind: job.kind,
+                    workflowId: job.workflow_id,
+                    prompt: job.prompt,
+                    importPayload: job.import_payload,
+                  }),
+                  import_payload: job.import_payload,
+                  imported_asset_id: job.imported_asset_id ?? null,
+                }
+              : job
+          )
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "RunPod status refresh failed.";
+        setRunPodJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, error: message } : job)));
+        showStatus("error", message);
+      }
+    },
+    [showStatus]
+  );
+
+  const handleImportRunPodJob = useCallback(
+    async (job: RunPodJobNotice) => {
+      if (!job.id || !job.import_payload) return;
+      setRunPodJobs((prev) => prev.map((entry) => (entry.id === job.id ? { ...entry, importing: true, error: null } : entry)));
+      try {
+        const response = await fetch(`/api/image/runpod/jobs/${encodeURIComponent(job.id)}/import`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(job.import_payload),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.asset) throw new Error(data.detail || `RunPod import failed: ${response.status}`);
+        const asset = data.asset as AvatarAsset;
+        setRunPodJobs((prev) =>
+          prev.map((entry) =>
+            entry.id === job.id
+              ? { ...entry, importing: false, imported_asset_id: asset.id, status: entry.status || "IMPORTED" }
+              : entry
+          )
+        );
+        await refreshDesktopData(selectedCharId);
+        showStatus("success", job.kind === "expression" ? "RunPod expression imported into the expression pack." : "RunPod result imported into the Look Library.");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "RunPod result import failed.";
+        setRunPodJobs((prev) => prev.map((entry) => (entry.id === job.id ? { ...entry, importing: false, error: message } : entry)));
+        showStatus("error", message);
+      }
+    },
+    [refreshDesktopData, selectedCharId, showStatus]
   );
 
   const handleApplyOutfit = useCallback(
@@ -1427,11 +1712,15 @@ function App() {
       if (!response.ok) {
         throw new Error(data.detail || `Live2D update failed: ${response.status}`);
       }
+      setCharacters((prev) =>
+        prev.map((character) =>
+          character.id === selectedCharId ? { ...character, live2d_model: modelId } : character
+        )
+      );
       await saveStageExperience({ stage_style: "live2d", stage_framing: "full", stage_zoom: 1 });
-      await refreshDesktopData(selectedCharId);
       showStatus("success", `Live2D rig loaded: ${modelId}`);
     },
-    [refreshDesktopData, saveStageExperience, selectedCharId, showStatus]
+    [saveStageExperience, selectedCharId, showStatus]
   );
 
   const openLookStudio = useCallback(() => setLookStudioOpen(true), []);
@@ -1626,7 +1915,6 @@ function App() {
         mood={stateMoodLabel}
         visualSummary={currentVisualSummary}
         voiceSupported={voiceSupported}
-        state={characterState}
         speaking={speaking}
         pendingSpeech={pendingSpeech}
         loading={loading}
@@ -1753,6 +2041,7 @@ function App() {
                 onCharacterSwitch={handleCharacterSwitchWithNotice}
                 onFreshStart={handleFreshStart}
                 onApplyStagePreset={applyStagePreset}
+                onLive2DModelChange={handleLive2DModelChange}
                 onOpenLookStudio={openLookStudio}
                 lookStudioSummary={lookStudioSummary}
               />
@@ -1792,6 +2081,8 @@ function App() {
             activeAssetId={activeAssetId}
             generating={generatingAsset}
             editing={editingAsset}
+            runPodJobs={currentRunPodJobs}
+            runPodHealth={runPodHealth}
             previewExpression={stageExpressionPreview}
             previewTalkingVariant={stageTalkingPreview}
             onClose={closeLookStudio}
@@ -1801,6 +2092,8 @@ function App() {
             onSaveOutfit={handleSaveOutfit}
             onGenerateBase={handleGenerateBase}
             onEditAsset={handleEditAsset}
+            onRefreshRunPodJob={handleRefreshRunPodJob}
+            onImportRunPodJob={handleImportRunPodJob}
             onSaveAvatarSettings={saveAvatarSettings}
             onPreviewStageExpression={handleStageExpressionPreview}
             onRefreshData={refreshDesktopData}
@@ -1817,7 +2110,6 @@ interface TopStripProps {
   mood: string;
   visualSummary: string;
   voiceSupported: boolean;
-  state: CharacterState | null;
   speaking: boolean;
   pendingSpeech: boolean;
   loading: boolean;
@@ -1828,9 +2120,7 @@ interface TopStripProps {
   railOpen: boolean;
 }
 
-function TopStrip({ characterName, modelName, mood, visualSummary, voiceSupported, state, speaking, pendingSpeech, loading, listening, userTyping, openLookStudio, toggleRail, railOpen }: TopStripProps) {
-  const affection = Math.round((state?.affection ?? 0) * 100);
-  const trust = Math.round((state?.trust ?? 0) * 100);
+function TopStrip({ characterName, modelName, mood, visualSummary, voiceSupported, speaking, pendingSpeech, loading, listening, userTyping, openLookStudio, toggleRail, railOpen }: TopStripProps) {
   const shortModel = useMemo(() => {
     const pieces = modelName.split("/");
     const tail = pieces[pieces.length - 1] ?? modelName;
@@ -1878,7 +2168,7 @@ function TopStrip({ characterName, modelName, mood, visualSummary, voiceSupporte
             title={voiceSupported ? "Voice ready" : "Voice limited"}
           />
           <span className="truncate tabular-nums">
-            ♥ {affection} · △ {trust} · {shortModel}
+            {voiceSupported ? "voice ready" : "voice limited"} · {shortModel}
           </span>
         </div>
         <div className="mt-1 truncate text-[10px] uppercase tracking-[0.18em] text-rose-100/75">

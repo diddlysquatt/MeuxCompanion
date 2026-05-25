@@ -35,6 +35,9 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(config["experience"]["stage_zoom"], 1.05)
         self.assertEqual(config["experience"]["stage_framing"], "half")
         self.assertEqual(config["experience"]["stage_background"], "transparent")
+        self.assertEqual(config["experience"]["ui_theme"], "rose")
+        self.assertEqual(config["experience"]["ui_backdrop"], "ambient")
+        self.assertEqual(config["experience"]["ui_density"], "comfortable")
         self.assertIn("characters", config)
         self.assertEqual(config["characters"], [])
         self.assertFalse(config["openclaw"]["shadow_activity_in_prompt"])
@@ -87,6 +90,9 @@ class LillySettingsTests(unittest.TestCase):
                         "stage_zoom": 1.18,
                         "stage_framing": "full",
                         "stage_background": "linear-gradient(#fff,#f8fafc)",
+                        "ui_theme": "cyan",
+                        "ui_backdrop": "studio",
+                        "ui_density": "compact",
                     },
                     "openclaw": {"enabled": True, "agent_id": "main", "shadow_activity_in_prompt": True},
                     "supermemory": {"enabled": True, "container_tag": "lilly_companion"},
@@ -109,6 +115,9 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(body["experience"]["stage_zoom"], 1.18)
         self.assertEqual(body["experience"]["stage_framing"], "full")
         self.assertEqual(body["experience"]["stage_background"], "linear-gradient(#fff,#f8fafc)")
+        self.assertEqual(body["experience"]["ui_theme"], "cyan")
+        self.assertEqual(body["experience"]["ui_backdrop"], "studio")
+        self.assertEqual(body["experience"]["ui_density"], "compact")
         self.assertTrue(body["openclaw"]["shadow_activity_in_prompt"])
         self.assertTrue(body["supermemory"]["enabled"])
         self.assertEqual(body["supermemory"]["container_tag"], "lilly_companion")

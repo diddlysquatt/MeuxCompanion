@@ -5,7 +5,21 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from backend.services.runpod_image import cancel_job, get_job_status, list_endpoints, runpod_status, submit_comfy_job, validate_comfy_job
+from backend.services.avatar_assets import import_runpod_result_asset
+from backend.services.runpod_image import (
+    cancel_job,
+    get_endpoint_health,
+    get_job_status,
+    purge_queue,
+    refresh_local_jobs,
+    list_local_jobs,
+    list_endpoints,
+    list_network_volumes,
+    runpod_status,
+    runpod_setup_summary,
+    submit_comfy_job,
+    validate_comfy_job,
+)
 
 
 router = APIRouter()
@@ -21,6 +35,8 @@ class RunPodJobRequest(BaseModel):
     steps: Optional[int] = None
     cfg: Optional[float] = None
     loras: list[dict[str, Any]] = Field(default_factory=list)
+    reference_image_urls: list[str] = Field(default_factory=list)
+    client_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class RunPodValidationRequest(BaseModel):
@@ -30,11 +46,45 @@ class RunPodValidationRequest(BaseModel):
     steps: Optional[int] = None
     cfg: Optional[float] = None
     loras: list[dict[str, Any]] = Field(default_factory=list)
+    reference_image_urls: list[str] = Field(default_factory=list)
+    client_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class RunPodImportRequest(BaseModel):
+    character_id: str = "lilly"
+    prompt: str = ""
+    tags: list[str] = Field(default_factory=list)
+    slot: Optional[str] = None
+    kind: str = "base"
+    parent_asset_id: Optional[str] = None
+    expression_key: Optional[str] = None
+    talk_variant: bool = False
+    asset_index: int = 0
 
 
 @router.get("/api/image/runpod/status")
 def get_runpod_status():
     return runpod_status()
+
+
+@router.get("/api/image/runpod/setup-summary")
+def get_runpod_setup_summary():
+    return runpod_setup_summary()
+
+
+@router.get("/api/image/runpod/health")
+def get_runpod_endpoint_health():
+    try:
+        return get_endpoint_health()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"RunPod health check failed: {exc}") from exc
+
+
+@router.get("/api/image/runpod/jobs")
+def list_runpod_jobs(limit: int = 12, refresh: bool = True):
+    return {"jobs": refresh_local_jobs(limit=limit) if refresh else list_local_jobs(limit=limit)}
 
 
 @router.post("/api/image/runpod/validate")
@@ -47,6 +97,8 @@ def validate_runpod_job(body: RunPodValidationRequest):
             steps=body.steps,
             cfg=body.cfg,
             loras=body.loras,
+            reference_image_urls=body.reference_image_urls,
+            client_metadata=body.client_metadata,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -64,6 +116,16 @@ def list_runpod_endpoints():
         raise HTTPException(status_code=502, detail=f"RunPod endpoint list failed: {exc}") from exc
 
 
+@router.get("/api/image/runpod/network-volumes")
+def list_runpod_network_volumes():
+    try:
+        return {"volumes": list_network_volumes()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"RunPod volume list failed: {exc}") from exc
+
+
 @router.post("/api/image/runpod/jobs")
 def create_runpod_job(body: RunPodJobRequest):
     try:
@@ -77,6 +139,8 @@ def create_runpod_job(body: RunPodJobRequest):
             steps=body.steps,
             cfg=body.cfg,
             loras=body.loras,
+            reference_image_urls=body.reference_image_urls,
+            client_metadata=body.client_metadata,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -96,6 +160,39 @@ def read_runpod_job(job_id: str):
         raise HTTPException(status_code=502, detail=f"RunPod status failed: {exc}") from exc
 
 
+@router.post("/api/image/runpod/jobs/{job_id}/import")
+def import_runpod_job_asset(job_id: str, body: RunPodImportRequest):
+    try:
+        status = get_job_status(job_id)
+        local_record = status.get("local_record") if isinstance(status, dict) else {}
+        assets = local_record.get("assets") if isinstance(local_record, dict) else []
+        usable_assets = [asset for asset in assets if isinstance(asset, dict) and asset.get("path") and not asset.get("error")]
+        if not usable_assets:
+            raise HTTPException(status_code=409, detail="RunPod job has no completed local image output yet. Refresh again after it finishes.")
+        selected = usable_assets[min(max(body.asset_index, 0), len(usable_assets) - 1)]
+        request = status.get("request") if isinstance(status.get("request"), dict) else {}
+        asset = import_runpod_result_asset(
+            source_path=str(selected["path"]),
+            job_id=job_id,
+            workflow_id=str(request.get("workflow_id") or ""),
+            prompt=body.prompt or str(request.get("prompt") or ""),
+            tags=body.tags,
+            character_id=body.character_id,
+            slot=body.slot,
+            kind=body.kind,
+            parent_asset_id=body.parent_asset_id,
+            expression_key=body.expression_key,
+            talk_variant=body.talk_variant,
+        )
+        return {"asset": asset, "job_id": job_id}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"RunPod import failed: {exc}") from exc
+
+
 @router.post("/api/image/runpod/jobs/{job_id}/cancel")
 def cancel_runpod_job(job_id: str):
     try:
@@ -104,3 +201,13 @@ def cancel_runpod_job(job_id: str):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"RunPod cancel failed: {exc}") from exc
+
+
+@router.post("/api/image/runpod/purge-queue")
+def purge_runpod_queue():
+    try:
+        return purge_queue()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"RunPod queue purge failed: {exc}") from exc

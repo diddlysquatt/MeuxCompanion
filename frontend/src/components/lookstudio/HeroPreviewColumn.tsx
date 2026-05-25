@@ -40,6 +40,7 @@ interface HeroPreviewColumnProps {
   onSelectPack: (pack: ExpressionPackId) => void;
   onPreviewStage: (key: string | null, options?: { talkVariant?: boolean }) => void;
   onOpenWorkshopFor: (mode: "new_base" | "edit_selected" | "expression_pack", expressionKey?: string) => void;
+  onAssignExpressionAsset: (assetId: string, expressionKey: string, options?: { talkVariant?: boolean }) => void;
   resolveAssetById: (id: string | null | undefined) => AvatarAsset | null;
 }
 
@@ -88,6 +89,7 @@ export function HeroPreviewColumn({
   onSelectPack,
   onPreviewStage,
   onOpenWorkshopFor,
+  onAssignExpressionAsset,
   resolveAssetById,
 }: HeroPreviewColumnProps) {
   const activePack = EXPRESSION_PACK_BY_ID.get(selectedExpressionPackId) ?? EXPRESSION_PACKS[0];
@@ -117,8 +119,6 @@ export function HeroPreviewColumn({
     };
   }, [expressionRootAsset, resolveAssetById, visibleExpressions]);
 
-  const selectedHasFace = isUsableAsset(resolveAssetById(expressionRootAsset?.expression_variants?.[selectedExpressionKey]));
-  const selectedHasTalk = isUsableAsset(resolveAssetById(expressionRootAsset?.talk_variants?.[selectedExpressionKey]));
   const rootLabel = expressionRootAsset?.category ?? "No root";
   const showingLabel =
     heroAsset && expressionRootAsset && heroAsset.id !== expressionRootAsset.id
@@ -128,21 +128,14 @@ export function HeroPreviewColumn({
         : activeAsset
           ? "Active look"
           : "No image";
+  const selectedHasFace = isUsableAsset(resolveAssetById(expressionRootAsset?.expression_variants?.[selectedExpressionKey]));
+  const selectedHasTalk = isUsableAsset(resolveAssetById(expressionRootAsset?.talk_variants?.[selectedExpressionKey]));
   const selectedReadiness = `${selectedHasFace ? "face ready" : "face missing"} / ${
     selectedHasTalk ? "talk ready" : "talk missing"
   }`;
   const stagePreviewState = previewExpression
     ? `${expressionLabel(previewExpression)} ${previewTalkingVariant ? "talking" : "still"}`
     : "No stage preview";
-  const previewStageTitle = expressionRootAsset
-    ? "Preview this expression on the stage."
-    : "Pick a ready base portrait before previewing expressions.";
-  const previewTalkingTitle = expressionRootAsset
-    ? "Preview this expression's talking variant on the stage."
-    : "Pick a ready base portrait before previewing talking variants.";
-  const clearPreviewTitle = previewExpression
-    ? "Clear the current stage expression preview."
-    : "No stage expression preview is active.";
 
   return (
     <div className="flex flex-col gap-3 lg:h-full lg:min-h-0">
@@ -180,10 +173,25 @@ export function HeroPreviewColumn({
           </div>
         </div>
 
-        {/* Split coverage: face vs talk */}
+        {/* Expression Board: split coverage plus per-slot actions */}
         <div className="space-y-1.5 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
-          <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.22em] text-white/45">
-            <span>Coverage · {activePack.label}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] uppercase tracking-[0.22em] text-white/45">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span>Expression Board</span>
+              <select
+                value={selectedExpressionPackId}
+                onChange={(event) => onSelectPack(event.target.value as ExpressionPackId)}
+                className="lilly-input !w-auto !rounded-lg !px-2 !py-1 !text-[10px]"
+                title="Choose the expression pack shown in this board."
+                aria-label="Expression pack"
+              >
+                {EXPRESSION_PACKS.map((pack) => (
+                  <option key={pack.id} value={pack.id} className="bg-[var(--ink-800)]">
+                    {pack.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <button
               type="button"
               onClick={() => onOpenWorkshopFor("expression_pack")}
@@ -194,6 +202,7 @@ export function HeroPreviewColumn({
               Build pack →
             </button>
           </div>
+          <p className="text-[11px] leading-relaxed text-white/50">{activePack.blurb}</p>
           <CoverageBar label="Faces" done={expressionCoverage.faces} total={expressionCoverage.total} tone="rose" />
           <CoverageBar label="Talk" done={expressionCoverage.talking} total={expressionCoverage.total} tone="fuchsia" />
           <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -201,116 +210,66 @@ export function HeroPreviewColumn({
               const hasFace = isUsableAsset(resolveAssetById(expressionRootAsset?.expression_variants?.[expression.id]));
               const hasTalk = isUsableAsset(resolveAssetById(expressionRootAsset?.talk_variants?.[expression.id]));
               return (
-                <button
+                <div
                   key={`coverage-${expression.id}`}
-                  type="button"
-                  onClick={() => {
-                    onSelectExpression(expression.id);
-                    onPreviewStage(expression.id);
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "copy";
                   }}
-                  className="flex min-h-10 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-left transition hover:border-white/20 hover:bg-white/[0.04] focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
-                  title={`${expression.label}: face ${hasFace ? "ready" : "missing"}, talking ${hasTalk ? "ready" : "missing"}`}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const assetId = event.dataTransfer.getData("application/x-lilly-avatar-asset") || event.dataTransfer.getData("text/plain");
+                    if (assetId) onAssignExpressionAsset(assetId, expression.id, { talkVariant: event.shiftKey });
+                  }}
+                  className="min-h-10 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2"
+                  title={`${expression.label}: face ${hasFace ? "ready" : "missing"}, talking ${hasTalk ? "ready" : "missing"}. Drop an image here to assign it as a face slot; hold Shift while dropping for talk.`}
                 >
-                  <span className="min-w-0 truncate text-[11px] font-semibold text-white/75">
-                    {expression.label}
-                  </span>
-                  <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-[9px] font-semibold uppercase tracking-[0.16em] leading-tight">
-                    <span className={hasFace ? "text-emerald-200" : "text-amber-200"}>Face {hasFace ? "Ready" : "Missing"}</span>
-                    <span className="text-white/25">·</span>
-                    <span className={hasTalk ? "text-emerald-200" : "text-amber-200"}>Talk {hasTalk ? "Ready" : "Missing"}</span>
-                  </span>
-                </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectExpression(expression.id);
+                        onPreviewStage(expression.id);
+                      }}
+                      className="min-w-0 truncate text-left text-[11px] font-semibold text-white/75 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                      title={`Preview ${expression.label}.`}
+                    >
+                      {expression.label}
+                    </button>
+                    <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-[9px] font-semibold uppercase tracking-[0.16em] leading-tight">
+                      <span className={hasFace ? "text-emerald-200" : "text-amber-200"}>Face {hasFace ? "Ready" : "Missing"}</span>
+                      <span className="text-white/25">·</span>
+                      <span className={hasTalk ? "text-emerald-200" : "text-amber-200"}>Talk {hasTalk ? "Ready" : "Missing"}</span>
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenWorkshopFor("expression_pack", expression.id)}
+                      className="rounded-full border border-rose-300/25 bg-rose-500/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-rose-100 transition hover:bg-rose-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                    >
+                      {hasFace && hasTalk ? "Repair" : "Generate"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (expressionRootAsset) onAssignExpressionAsset(expressionRootAsset.id, expression.id, { talkVariant: true });
+                      }}
+                      disabled={!expressionRootAsset}
+                      title="Assign the current root portrait as a talking placeholder for this slot."
+                      className="rounded-full border border-fuchsia-300/25 bg-fuchsia-500/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-fuchsia-100 transition hover:bg-fuchsia-500/20 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300/60"
+                    >
+                      Mark Talk
+                    </button>
+                  </div>
+                </div>
               );
             })}
           </div>
-        </div>
-
-        {/* Stage controls */}
-        <div className="grid grid-cols-3 gap-1.5">
-          <button
-            type="button"
-            disabled={!expressionRootAsset}
-            onClick={() => onPreviewStage(selectedExpressionKey)}
-            title={previewStageTitle}
-            className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/70 transition hover:text-white disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
-          >
-            Preview Stage
-          </button>
-          <button
-            type="button"
-            disabled={!expressionRootAsset}
-            onClick={() => onPreviewStage(selectedExpressionKey, { talkVariant: true })}
-            title={previewTalkingTitle}
-            className="rounded-xl border border-fuchsia-400/30 bg-fuchsia-500/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-fuchsia-100 transition hover:bg-fuchsia-500/20 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300/60"
-          >
-            Preview Talking
-          </button>
-          <button
-            type="button"
-            disabled={!previewExpression}
-            onClick={() => onPreviewStage(null)}
-            title={clearPreviewTitle}
-            className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60 transition hover:text-white disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
-          >
-            Clear
-          </button>
-        </div>
-        {previewExpression && (
-          <div className="rounded-xl border border-rose-300/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-50/90">
-            Stage locked to <span className="font-semibold">{expressionLabel(previewExpression)}</span>
-            {previewTalkingVariant ? " · talking" : " · still"}.
+          <div className="rounded-xl border border-white/8 bg-white/[0.015] px-3 py-2 text-[11px] text-white/58">
+            Pack state: {expressionCoverage.faces > 0 || expressionCoverage.talking > 0 ? "draft / active candidates found" : "empty draft"}.
+            Existing face and talking assets are shown as ready slots; missing slots stay attached to this board until generated or repaired.
           </div>
-        )}
-      </section>
-
-      {/* Expression chip strip — pure picker, no generators (those live in Workshop) */}
-      <section className="lilly-card flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="section-label">Pick Expression</div>
-          <label className="flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-white/45">
-            <span>Pack</span>
-            <select
-              value={selectedExpressionPackId}
-              onChange={(event) => onSelectPack(event.target.value as ExpressionPackId)}
-              className="lilly-input !w-auto !rounded-xl !py-1.5 !text-xs"
-              title="Filter the expression strip by pack"
-            >
-              {EXPRESSION_PACKS.map((pack) => (
-                <option key={pack.id} value={pack.id} className="bg-[var(--ink-800)]">
-                  {pack.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <p className="text-[11px] leading-relaxed text-white/55">{activePack.blurb}</p>
-        <div className="flex flex-wrap gap-1.5">
-          {visibleExpressions.map((expression) => {
-            const hasFace = isUsableAsset(resolveAssetById(expressionRootAsset?.expression_variants?.[expression.id]));
-            const hasTalk = isUsableAsset(resolveAssetById(expressionRootAsset?.talk_variants?.[expression.id]));
-            const active = selectedExpressionKey === expression.id;
-            return (
-              <button
-                key={expression.id}
-                type="button"
-                onClick={() => {
-                  onSelectExpression(expression.id);
-                  onPreviewStage(expression.id);
-                }}
-                className={`rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
-                  active
-                    ? "border-rose-300/55 bg-rose-500/15 text-rose-100"
-                    : "border-white/10 bg-white/[0.02] text-white/65 hover:text-white"
-                }`}
-                title={expression.blurb}
-              >
-                {expression.label}
-                <span className="ml-1 text-[9px] text-white/45">
-                  {hasFace ? "●" : "○"}{hasTalk ? "+" : ""}
-                </span>
-              </button>
-            );
-          })}
         </div>
         <div className="rounded-xl border border-white/8 bg-white/[0.015] px-3 py-2 text-[11px] text-white/65">
           {selectedHasFace

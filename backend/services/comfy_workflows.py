@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.services.config import ROOT_DIR, load_config
+from backend.services.runpod_model_catalog import runpod_model_catalog_by_id
 
 
 WORKFLOW_ROOT = ROOT_DIR / "workflows" / "comfyui"
@@ -53,11 +54,20 @@ def workflow_profile_summary(workflow_id: str | None = None) -> dict[str, Any]:
     defaults = profile.get("generation_defaults", {})
     if not isinstance(defaults, dict):
         defaults = {}
+    model_key = str(profile.get("model_key") or "").strip()
+    catalog_item = runpod_model_catalog_by_id().get(model_key, {}) if model_key else {}
     return {
         "id": resolved_id,
         "label": profile.get("label") or resolved_id,
         "engine": profile.get("engine") or "comfyui",
         "model_family": str(profile.get("model_family") or "unknown").lower(),
+        "model_key": model_key,
+        "base_model": profile.get("base_model") or catalog_item.get("label") or "",
+        "model_repo": profile.get("model_repo") or catalog_item.get("repo") or "",
+        "storage_path": profile.get("storage_path") or catalog_item.get("storage_path") or "",
+        "identity_strategy": profile.get("identity_strategy") or catalog_item.get("identity_strategy") or "",
+        "framing_guidance": profile.get("framing_guidance") or catalog_item.get("framing_guidance") or "",
+        "adult_private_capable": bool(profile.get("adult_private_capable", catalog_item.get("adult_private_capable", False))),
         "purpose": profile.get("purpose") or "",
         "recommended_for": profile.get("recommended_for") or [],
         "quality_tier": profile.get("quality_tier") or "custom",
@@ -134,6 +144,8 @@ def validate_runpod_comfy_request(
     steps: int | None = None,
     cfg: float | None = None,
     loras: list[dict[str, Any]] | None = None,
+    reference_image_urls: list[str] | None = None,
+    client_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     profile = workflow_profile_summary(workflow_id)
     model_family = str(profile.get("model_family") or "unknown").lower()
@@ -143,6 +155,8 @@ def validate_runpod_comfy_request(
 
     if normalized_loras and not profile.get("supports_loras"):
         errors.append(f"{profile['label']} does not support LoRA stacks.")
+    if reference_image_urls and not profile.get("supports_image_reference"):
+        warnings.append(f"{profile['label']} does not have a reference-image node wired yet; references are passed as metadata only.")
 
     for lora in normalized_loras:
         family = str(lora.get("model_family") or "unknown").lower()
@@ -186,6 +200,7 @@ def validate_runpod_comfy_request(
 def _apply_generation_values(
     workflow: dict[str, Any],
     *,
+    checkpoint_name: str | None,
     prompt: str,
     negative_prompt: str,
     seed: int | None,
@@ -194,6 +209,8 @@ def _apply_generation_values(
     steps: int | None,
     cfg: float | None,
 ) -> dict[str, Any]:
+    if checkpoint_name:
+        _set_node_input(workflow, "CheckpointLoaderSimple", "ckpt_name", checkpoint_name)
     _set_node_input(workflow, "CLIPTextEncode", "text", prompt, title_contains="positive")
     _set_node_input(workflow, "CLIPTextEncode", "text", negative_prompt, title_contains="negative")
     if seed is not None:
@@ -209,6 +226,16 @@ def _apply_generation_values(
     return workflow
 
 
+def _checkpoint_name_from_profile(profile: dict[str, Any]) -> str | None:
+    value = str(profile.get("checkpoint_name") or "").strip()
+    if value:
+        return value
+    storage_path = str(profile.get("storage_path") or "").strip()
+    if storage_path.lower().endswith((".safetensors", ".ckpt", ".pt")):
+        return Path(storage_path).name
+    return None
+
+
 def build_runpod_comfy_payload(
     *,
     prompt: str,
@@ -220,6 +247,8 @@ def build_runpod_comfy_payload(
     steps: int | None = None,
     cfg: float | None = None,
     loras: list[dict[str, Any]] | None = None,
+    reference_image_urls: list[str] | None = None,
+    client_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the worker-comfyui payload expected by RunPod Serverless."""
     validation = validate_runpod_comfy_request(
@@ -229,6 +258,7 @@ def build_runpod_comfy_payload(
         steps=steps,
         cfg=cfg,
         loras=loras,
+        reference_image_urls=reference_image_urls,
     )
     if not validation["ok"]:
         raise ValueError("; ".join(validation["errors"]))
@@ -245,6 +275,7 @@ def build_runpod_comfy_payload(
     cfg = controls["cfg"]
     workflow = _apply_generation_values(
         workflow,
+        checkpoint_name=_checkpoint_name_from_profile(profile),
         prompt=prompt,
         negative_prompt=negative_prompt,
         seed=seed,
@@ -256,6 +287,7 @@ def build_runpod_comfy_payload(
     input_payload: dict[str, Any] = {
         "workflow": workflow,
         "comfy_workflow": workflow,
+        "workflow_id": workflow_meta["workflow_id"],
         "prompt": prompt,
         "negative_prompt": negative_prompt,
         "metadata": {
@@ -267,6 +299,8 @@ def build_runpod_comfy_payload(
             "steps": steps,
             "cfg": cfg,
             "loras": normalized_loras,
+            "reference_image_urls": reference_image_urls or [],
+            "client": client_metadata or {},
         },
         "lora_stack": normalized_loras,
         "template_values": {
@@ -294,4 +328,6 @@ def build_runpod_comfy_payload(
         input_payload["cfg"] = cfg
     if normalized_loras:
         input_payload["loras"] = normalized_loras
+    if reference_image_urls:
+        input_payload["reference_image_urls"] = reference_image_urls
     return {"input": input_payload}

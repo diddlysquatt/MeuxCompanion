@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useNowMs } from "../../hooks/useNowMs";
 import type { AvatarAsset, AvatarOutfit } from "../../types";
 import { getLookPackStatusLabel, normalizeLookPackStatus } from "../../lib/lookPackStatus";
@@ -14,7 +14,7 @@ const LOOK_PACK_FILTERS = [
 type LookPackFilter = (typeof LOOK_PACK_FILTERS)[number]["id"];
 
 const ASSET_FILTERS = [
-  { id: "all", label: "All photos", title: "Show every usable base and expression image." },
+  { id: "all", label: "Base sets", title: "Show usable base looks; expression images stay grouped under each base set." },
   { id: "base", label: "Base looks", title: "Show base portraits only." },
   { id: "expressions", label: "Expressions", title: "Show expression and talking-frame images." },
   { id: "folder", label: "Folder images", title: "Show image files found in the folder even when metadata is missing." },
@@ -36,11 +36,16 @@ const NSFW_CATEGORIES = new Set<AssetFilter>(["bedroom", "lingerie", "beach"]);
 // each saved-pack tile so they read like the hero column's coverage bars.
 const REQUIRED_FACE_KEYS = 10;
 
+function isExpressionAsset(asset: AvatarAsset): boolean {
+  return Boolean(asset.expression_variant_of || asset.expression_key || asset.talk_variant);
+}
+
 interface LibraryColumnProps {
   assets: AvatarAsset[];
   outfits: AvatarOutfit[];
   activeAssetId: string | null;
   activeOutfitId: string | null;
+  characterId: string;
   characterName: string;
   nsfwOn: boolean;
   outfitName: string;
@@ -55,6 +60,7 @@ interface LibraryColumnProps {
   onSelectAsset: (assetId: string) => void;
   onApplyOutfit: (outfit: AvatarOutfit) => void | Promise<void>;
   onCompleteOutfit: (outfit: AvatarOutfit) => void | Promise<void>;
+  onDuplicateOutfit: (outfit: AvatarOutfit) => void | Promise<void>;
   onDeleteOutfit: (outfitId: string) => void | Promise<void>;
   onSaveCurrentLook: () => void | Promise<void>;
   onOutfitNameChange: (value: string) => void;
@@ -66,6 +72,7 @@ interface LibraryColumnProps {
   onSetAssetPrimary: (assetId: string) => void;
   onToggleAssetHidden: (asset: AvatarAsset) => void;
   onDeleteAsset?: (assetId: string) => void;
+  onDeleteAssets?: (assetIds: string[]) => void;
 }
 
 export const LibraryColumn = memo(function LibraryColumn({
@@ -73,6 +80,7 @@ export const LibraryColumn = memo(function LibraryColumn({
   outfits,
   activeAssetId,
   activeOutfitId,
+  characterId,
   characterName,
   nsfwOn,
   outfitName,
@@ -87,6 +95,7 @@ export const LibraryColumn = memo(function LibraryColumn({
   onSelectAsset,
   onApplyOutfit,
   onCompleteOutfit,
+  onDuplicateOutfit,
   onDeleteOutfit,
   onSaveCurrentLook,
   onOutfitNameChange,
@@ -97,24 +106,55 @@ export const LibraryColumn = memo(function LibraryColumn({
   onSetAssetPrimary,
   onToggleAssetHidden,
   onDeleteAsset,
+  onDeleteAssets,
 }: LibraryColumnProps) {
+  const [detailOutfitId, setDetailOutfitId] = useState<string | null>(null);
+  const [assetSetRootId, setAssetSetRootId] = useState<string | null>(null);
   const assetById = useMemo(() => new Map(assets.map((asset) => [asset.id, asset])), [assets]);
   const renderableAssets = useMemo(
     () => assets.filter((asset) => asset.image_usable !== false && !asset.hidden),
     [assets]
   );
+  const renderableBaseAssets = useMemo(
+    () => renderableAssets.filter((asset) => !isExpressionAsset(asset)),
+    [renderableAssets]
+  );
+  const renderableVariantCount = renderableAssets.length - renderableBaseAssets.length;
+  const variantGroups = useMemo(() => {
+    const groups = new Map<string, AvatarAsset[]>();
+    for (const asset of assets) {
+      const rootId = asset.expression_variant_of;
+      if (!rootId) continue;
+      const group = groups.get(rootId) ?? [];
+      group.push(asset);
+      groups.set(rootId, group);
+    }
+    for (const [rootId, group] of groups.entries()) {
+      groups.set(
+        rootId,
+        group.slice().sort((a, b) => {
+          const aTalk = a.talk_variant ? 1 : 0;
+          const bTalk = b.talk_variant ? 1 : 0;
+          if (aTalk !== bTalk) return aTalk - bTalk;
+          return (a.expression_key || a.id).localeCompare(b.expression_key || b.id);
+        })
+      );
+    }
+    return groups;
+  }, [assets]);
 
   const filteredAssets = useMemo(() => {
     const list = assets.filter((asset) => {
       const usable = asset.image_usable !== false;
       const visible = usable && !asset.hidden;
-      if (assetFilter === "all") return visible;
-      if (assetFilter === "base") return visible && !asset.expression_variant_of;
-      if (assetFilter === "expressions") return visible && Boolean(asset.expression_variant_of || asset.expression_key || asset.talk_variant);
+      const expressionImage = isExpressionAsset(asset);
+      if (assetFilter === "all") return visible && !expressionImage;
+      if (assetFilter === "base") return visible && !expressionImage;
+      if (assetFilter === "expressions") return visible && expressionImage;
       if (assetFilter === "folder") return visible && Boolean(asset.metadata_missing);
       if (assetFilter === "hidden") return Boolean(asset.hidden);
       if (assetFilter === "broken") return asset.image_usable === false;
-      return visible && !asset.expression_variant_of && asset.category === assetFilter;
+      return visible && !expressionImage && asset.category === assetFilter;
     });
     // Newest first so a freshly generated portrait lands at the top-left and is
     // immediately visible. Falls back to id ordering for assets without a
@@ -126,6 +166,8 @@ export const LibraryColumn = memo(function LibraryColumn({
       return (b.id || "").localeCompare(a.id || "");
     });
   }, [assets, assetFilter]);
+  const selectedSetRoot = assetSetRootId ? assetById.get(assetSetRootId) ?? null : null;
+  const selectedSetVariants = selectedSetRoot ? variantGroups.get(selectedSetRoot.id) ?? [] : [];
 
   // Treat anything created in the last 3 minutes as "new" so the user can spot
   // the fresh generation at a glance. Time tick keeps the badge from going stale
@@ -165,6 +207,7 @@ export const LibraryColumn = memo(function LibraryColumn({
         )?.local_url ?? null
       : null);
   const appliedName = appliedOutfit?.name ?? appliedAsset?.category ?? "Custom look";
+  const detailOutfit = detailOutfitId ? outfits.find((outfit) => outfit.id === detailOutfitId) ?? null : null;
   const expressionRootForSave = expressionRootAsset ?? null;
   const expressionRootFaceCount = Object.keys(expressionRootForSave?.expression_variants ?? {}).length;
   const expressionRootTalkCount = Object.keys(expressionRootForSave?.talk_variants ?? {}).length;
@@ -189,10 +232,10 @@ export const LibraryColumn = memo(function LibraryColumn({
   const savePackDisabled = savingOutfit || Boolean(savePackDisabledReason);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-2.5">
       {/* 1. CURRENTLY APPLIED BANNER */}
-      <section className="lilly-card order-1 flex items-center gap-3 !p-3">
-        <div className="grid h-14 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-[rgba(6,8,14,0.55)]">
+      <section className="lilly-card order-2 flex items-center gap-2.5 !p-2.5">
+        <div className="grid h-11 w-10 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-[rgba(6,8,14,0.55)]">
           {appliedPreview ? (
             <img src={appliedPreview} alt={appliedName} className="h-full w-full object-cover object-top" decoding="async" />
           ) : (
@@ -217,7 +260,7 @@ export const LibraryColumn = memo(function LibraryColumn({
               Edit this look →
             </button>
           )}
-          <div className="mt-2 flex flex-wrap gap-1.5">
+          <div className="mt-1.5 flex flex-wrap gap-1">
             <AppliedStatePill label="Root" value={expressionRootState} />
             <AppliedStatePill label="Faces" value={formatCoverageValue(expressionRootFaceCount)} />
             <AppliedStatePill label="Talk" value={formatCoverageValue(expressionRootTalkCount)} />
@@ -226,17 +269,17 @@ export const LibraryColumn = memo(function LibraryColumn({
       </section>
 
       {/* 2. LOOK PACKS */}
-      <section className="lilly-card order-3 flex max-h-[220px] min-h-[170px] flex-none flex-col gap-2.5">
-        <div className="flex items-center justify-between">
-          <div className="section-label">Look Packs</div>
+      <details className="lilly-card order-3 flex-none !p-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+          <span className="section-label">Saved Look Packs</span>
           <span className="text-[10px] uppercase tracking-[0.18em] text-white/40">
             {filteredOutfits.length}/{outfits.length}
           </span>
-        </div>
-        <p className="hidden text-[11px] leading-relaxed text-white/50 xl:block">
+        </summary>
+        <p className="hidden text-[11px] leading-relaxed text-white/50">
           Reusable saved outfits. Status shows whether each pack already has the required faces and talking frames.
         </p>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="mt-3 flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-thin scrollbar-rose">
           {LOOK_PACK_FILTERS.map((filter) => {
             const active = lookPackFilter === filter.id;
             return (
@@ -256,7 +299,7 @@ export const LibraryColumn = memo(function LibraryColumn({
             );
           })}
         </div>
-        <div className="min-h-0 space-y-2 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
+        <div className="mt-2 max-h-[260px] min-h-0 space-y-2 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
           {filteredOutfits.map((outfit) => {
             const previewAsset =
               (outfit.preview_asset_id ? assetById.get(outfit.preview_asset_id) : null) ??
@@ -326,7 +369,9 @@ export const LibraryColumn = memo(function LibraryColumn({
                     status={status}
                     generatingPack={generatingPack}
                     deletingOutfitId={deletingOutfitId}
+                    onDetails={() => setDetailOutfitId(outfit.id)}
                     onComplete={() => onCompleteOutfit(outfit)}
+                    onDuplicate={() => onDuplicateOutfit(outfit)}
                     onDelete={() => onDeleteOutfit(outfit.id)}
                   />
                 </div>
@@ -344,23 +389,17 @@ export const LibraryColumn = memo(function LibraryColumn({
             </div>
           )}
         </div>
-      </section>
+      </details>
 
       {/* 3. LOOK LIBRARY */}
-      <section className="lilly-card order-2 flex min-h-[360px] flex-[2.8] flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <div className="section-label">Look Library</div>
-          <span className="lilly-pill">
-            {renderableAssets.length} ready{renderableAssets.length !== assets.length ? ` · ${assets.length} total` : ""}
-          </span>
-        </div>
-        <p className="hidden text-[11px] leading-relaxed text-white/50 xl:block">
-          Pick any generated photo for {characterName}. Base looks and expression images share one photobook; the tile menu handles base, edit, pack, hide, and delete.
-        </p>
-        <label className="grid gap-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/40">
-            Photobook filter
-          </span>
+      <section className="lilly-card order-1 flex min-h-[520px] flex-[1_1_auto] flex-col gap-2.5 !p-3">
+        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_210px]">
+          <div className="min-w-0">
+            <div className="section-label">Look Library</div>
+            <div className="mt-1 truncate text-[11px] text-white/45">
+              {renderableBaseAssets.length} base sets · {renderableVariantCount} expression/talk images grouped
+            </div>
+          </div>
           <select
             value={assetFilter}
             onChange={(event) => onAssetFilterChange(event.target.value as AssetFilter)}
@@ -374,16 +413,14 @@ export const LibraryColumn = memo(function LibraryColumn({
               </option>
             ))}
           </select>
-          <span className="text-[10px] leading-relaxed text-white/42" title={ASSET_FILTERS.find((filter) => filter.id === assetFilter)?.title}>
-            {ASSET_FILTERS.find((filter) => filter.id === assetFilter)?.title}
-          </span>
-        </label>
-        <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-3 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
+        </div>
+        <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2.5 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
           {filteredAssets.map((asset) => {
             const active = activeAssetId === asset.id;
             const caption = (asset.prompt || "").trim().split(/\s+/).slice(0, 6).join(" ");
             const createdMs = asset.created_at ? new Date(asset.created_at).getTime() : 0;
             const isNew = createdMs > newSinceMs;
+            const variantCount = variantGroups.get(asset.id)?.length ?? 0;
             return (
               <AssetTile
                 key={asset.id}
@@ -391,7 +428,11 @@ export const LibraryColumn = memo(function LibraryColumn({
                 active={active}
                 caption={caption}
                 isNew={isNew}
+                variantCount={variantCount}
+                currentCharacterId={characterId}
+                characterName={characterName}
                 onSelect={() => onSelectAsset(asset.id)}
+                onOpenSet={() => setAssetSetRootId(asset.id)}
                 onEdit={() => {
                   onSelectAsset(asset.id);
                   onEditAssetInWorkshop(asset.id);
@@ -409,20 +450,41 @@ export const LibraryColumn = memo(function LibraryColumn({
             </div>
           )}
         </div>
+        {selectedSetRoot && (
+          <AssetSetDialog
+            root={selectedSetRoot}
+            variants={selectedSetVariants}
+            currentCharacterId={characterId}
+            characterName={characterName}
+            onClose={() => setAssetSetRootId(null)}
+            onSelect={(assetId) => {
+              onSelectAsset(assetId);
+              setAssetSetRootId(null);
+            }}
+            onEdit={(assetId) => {
+              onSelectAsset(assetId);
+              onEditAssetInWorkshop(assetId);
+            }}
+            onToggleHidden={(asset) => onToggleAssetHidden(asset)}
+            onDeleteAsset={onDeleteAsset}
+            onDeleteAssets={onDeleteAssets}
+          />
+        )}
       </section>
 
       {/* 4. SAVE CURRENT LOOK FOOTER */}
-      <section className="lilly-card order-4 space-y-2 !p-3">
-        <div className="flex items-center justify-between">
-          <div className="section-label">Save Active Look as a Pack</div>
+      <details className="lilly-card order-4 group space-y-2 !p-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+          <span className="section-label">Save Active Look as a Pack</span>
           <span className="lilly-pill">{outfits.length}</span>
-        </div>
-        {!expressionRootForSave ? (
-          <p className="text-[11px] leading-relaxed text-white/45">
-            Pick a look from the library above first, then name it to save.
-          </p>
-        ) : (
-          <>
+        </summary>
+        <div className="pt-2">
+          {!expressionRootForSave ? (
+            <p className="text-[11px] leading-relaxed text-white/45">
+              Pick a look from the library above first, then name it to save.
+            </p>
+          ) : (
+            <div className="space-y-2">
             <input
               value={outfitName}
               onChange={(event) => onOutfitNameChange(event.target.value)}
@@ -447,9 +509,24 @@ export const LibraryColumn = memo(function LibraryColumn({
             {savePackDisabledReason && (
               <p className="text-[10px] leading-relaxed text-white/45">{savePackDisabledReason}</p>
             )}
-          </>
-        )}
-      </section>
+            </div>
+          )}
+        </div>
+      </details>
+      {detailOutfit && (
+        <LookPackDetailDialog
+          outfit={detailOutfit}
+          assetById={assetById}
+          active={detailOutfit.id === activeOutfitId}
+          generatingPack={generatingPack}
+          deleting={deletingOutfitId === detailOutfit.id}
+          onClose={() => setDetailOutfitId(null)}
+          onApply={() => onApplyOutfit(detailOutfit)}
+          onComplete={() => onCompleteOutfit(detailOutfit)}
+          onDuplicate={() => onDuplicateOutfit(detailOutfit)}
+          onArchive={() => onDeleteOutfit(detailOutfit.id)}
+        />
+      )}
     </div>
   );
 });
@@ -516,12 +593,175 @@ function getLookPackStatusTitle(
   return `Missing look pack: ${coverage}. Complete missing builds the required face and talking variants.`;
 }
 
+interface LookPackDetailDialogProps {
+  outfit: AvatarOutfit;
+  assetById: Map<string, AvatarAsset>;
+  active: boolean;
+  generatingPack: boolean;
+  deleting: boolean;
+  onClose: () => void;
+  onApply: () => void | Promise<void>;
+  onComplete: () => void | Promise<void>;
+  onDuplicate: () => void | Promise<void>;
+  onArchive: () => void | Promise<void>;
+}
+
+function LookPackDetailDialog({
+  outfit,
+  assetById,
+  active,
+  generatingPack,
+  deleting,
+  onClose,
+  onApply,
+  onComplete,
+  onDuplicate,
+  onArchive,
+}: LookPackDetailDialogProps) {
+  const baseAsset =
+    (outfit.expression_base_asset_id ? assetById.get(outfit.expression_base_asset_id) : null) ??
+    (outfit.preview_asset_id ? assetById.get(outfit.preview_asset_id) : null) ??
+    (outfit.slots.fullbody ? assetById.get(outfit.slots.fullbody) : null) ??
+    null;
+  const coverAsset =
+    (outfit.preview_asset_id ? assetById.get(outfit.preview_asset_id) : null) ??
+    baseAsset ??
+    (outfit.slots.top ? assetById.get(outfit.slots.top) : null) ??
+    null;
+  const faceCount = Object.keys(outfit.expression_variants ?? {}).length;
+  const talkCount = Object.keys(outfit.talk_variants ?? {}).length;
+  const status = normalizeLookPackStatus(outfit);
+  const missing = outfit.look_pack_missing ?? [];
+  const archivedTitle = "Archive removes the saved pack reference only; image assets remain in the local library.";
+
+  const handleArchive = () => {
+    const confirmed = window.confirm(`Archive ${outfit.name}? ${archivedTitle}`);
+    if (!confirmed) return;
+    void onArchive();
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-[rgba(6,8,14,0.72)] px-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${outfit.name} Look Pack detail`}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section className="max-h-[86vh] w-full max-w-[760px] overflow-hidden rounded-2xl border border-white/10 bg-[var(--ink-900)] shadow-2xl">
+        <header className="flex items-start justify-between gap-3 border-b border-white/10 px-5 py-4">
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.28em] text-rose-200/75">Look Pack Detail</div>
+            <h3 className="mt-1 truncate text-lg font-semibold text-white">{outfit.name}</h3>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white/60">
+                {getLookPackStatusLabel(status)}
+              </span>
+              {active && (
+                <span className="rounded-full border border-rose-300/35 bg-rose-500/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-rose-100">
+                  Active
+                </span>
+              )}
+              {outfit.tags.map((tag) => (
+                <span key={tag} className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] text-white/45">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[0.03] text-white/70 transition hover:bg-white/10 hover:text-white"
+            aria-label="Close Look Pack detail"
+            title="Close"
+          >
+            ×
+          </button>
+        </header>
+        <div className="grid max-h-[calc(86vh-92px)] gap-4 overflow-y-auto p-5 scrollbar-thin scrollbar-rose md:grid-cols-[220px_minmax(0,1fr)]">
+          <div className="space-y-3">
+            <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02]">
+              <div className="px-3 py-2 text-[9px] font-semibold uppercase tracking-[0.22em] text-white/45">Cover</div>
+              {coverAsset?.local_url ? (
+                <img src={coverAsset.local_url} alt={`${outfit.name} cover`} className="aspect-[4/5] w-full object-cover object-top" />
+              ) : (
+                <div className="grid aspect-[4/5] place-items-center px-4 text-center text-[11px] text-white/45">No cover image</div>
+              )}
+            </div>
+            <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02]">
+              <div className="px-3 py-2 text-[9px] font-semibold uppercase tracking-[0.22em] text-white/45">Base</div>
+              {baseAsset?.local_url ? (
+                <img src={baseAsset.local_url} alt={`${outfit.name} base`} className="aspect-[4/5] w-full object-cover object-top" />
+              ) : (
+                <div className="grid aspect-[4/5] place-items-center px-4 text-center text-[11px] text-white/45">No base image</div>
+              )}
+            </div>
+          </div>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2">
+              <CoverageSummaryCard label="Expression coverage" value={`${faceCount}/${REQUIRED_FACE_KEYS}`} />
+              <CoverageSummaryCard label="Talk coverage" value={`${talkCount}/${REQUIRED_FACE_KEYS}`} />
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Generation History</div>
+              <div className="mt-2 grid gap-1.5 text-[11px] leading-relaxed text-white/55">
+                <div>Base asset: <span className="text-white/75">{baseAsset?.id ?? "none"}</span></div>
+                <div>Cover asset: <span className="text-white/75">{coverAsset?.id ?? "none"}</span></div>
+                <div>Updated: <span className="text-white/75">{outfit.updated_at ?? "unknown"}</span></div>
+                <div>Missing: <span className="text-white/75">{missing.length ? summarizeMissingExpressions(missing) : "none"}</span></div>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Actions</div>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => void onApply()} className="lilly-btn lilly-btn-primary !text-[10px]">
+                  Activate
+                </button>
+                <button type="button" disabled={generatingPack || status === "ready"} onClick={() => void onComplete()} className="lilly-btn lilly-btn-ghost !text-[10px] disabled:opacity-45">
+                  Edit / Complete
+                </button>
+                <button type="button" onClick={() => void onDuplicate()} className="lilly-btn lilly-btn-ghost !text-[10px]">
+                  Duplicate
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={handleArchive}
+                  title={archivedTitle}
+                  className="lilly-btn lilly-btn-ghost !border-rose-300/30 !text-[10px] !text-rose-100 disabled:opacity-45"
+                >
+                  {deleting ? "Archiving..." : "Archive"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function CoverageSummaryCard({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-white/[0.02] px-3 py-2">
+      <div className="text-[9px] font-semibold uppercase tracking-[0.2em] text-white/45">{label}</div>
+      <div className="mt-1 text-lg font-semibold text-white">{value}</div>
+    </div>
+  );
+}
+
 interface OutfitOverflowMenuProps {
   outfit: AvatarOutfit;
   status: ReturnType<typeof normalizeLookPackStatus>;
   generatingPack: boolean;
   deletingOutfitId: string | null;
+  onDetails: () => void;
   onComplete: () => void;
+  onDuplicate: () => void;
   onDelete: () => void;
 }
 
@@ -530,13 +770,15 @@ function OutfitOverflowMenu({
   status,
   generatingPack,
   deletingOutfitId,
+  onDetails,
   onComplete,
+  onDuplicate,
   onDelete,
 }: OutfitOverflowMenuProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const menuItemCount = status !== "ready" ? 2 : 1;
+  const menuItemCount = status !== "ready" ? 4 : 3;
   const [menuPosition, setMenuPosition] = useState<{ left: number; top: number; width: number } | null>(null);
 
   useEffect(() => {
@@ -596,6 +838,19 @@ function OutfitOverflowMenu({
           className="fixed z-[120] overflow-hidden rounded-xl border border-white/10 bg-[var(--ink-800)]/95 shadow-xl backdrop-blur"
           style={{ left: menuPosition.left, top: menuPosition.top, width: menuPosition.width }}
         >
+          <button
+            type="button"
+            role="menuitem"
+            aria-label={`Open detail view for ${outfit.name}`}
+            title={`Open ${outfit.name} detail view.`}
+            onClick={() => {
+              setOpen(false);
+              onDetails();
+            }}
+            className="block w-full px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-white/75 transition hover:bg-white/5 hover:text-white"
+          >
+            Details
+          </button>
           {status !== "ready" && (
             <button
               type="button"
@@ -612,6 +867,19 @@ function OutfitOverflowMenu({
               Complete missing
             </button>
           )}
+          <button
+            type="button"
+            role="menuitem"
+            aria-label={`Duplicate ${outfit.name}`}
+            title={`Duplicate ${outfit.name} as a new Look Pack.`}
+            onClick={() => {
+              setOpen(false);
+              onDuplicate();
+            }}
+            className="block w-full px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-cyan-100 transition hover:bg-cyan-400/10"
+          >
+            Duplicate
+          </button>
           <button
             type="button"
             role="menuitem"
@@ -636,7 +904,11 @@ interface AssetTileProps {
   active: boolean;
   caption: string;
   isNew?: boolean;
+  variantCount: number;
+  currentCharacterId: string;
+  characterName: string;
   onSelect: () => void;
+  onOpenSet: () => void;
   onEdit: () => void;
   onSaveAsPack: () => void;
   onSetPrimary: () => void;
@@ -649,7 +921,11 @@ function AssetTile({
   active,
   caption,
   isNew,
+  variantCount,
+  currentCharacterId,
+  characterName,
   onSelect,
+  onOpenSet,
   onEdit,
   onSaveAsPack,
   onSetPrimary,
@@ -659,7 +935,8 @@ function AssetTile({
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const assetLabel = `${asset.category || "look"}${caption ? `: ${caption}` : ""}`;
-  const isExpressionImage = Boolean(asset.expression_variant_of || asset.expression_key || asset.talk_variant);
+  const isExpressionImage = isExpressionAsset(asset);
+  const ownershipChips = buildAssetOwnershipChips(asset, currentCharacterId, characterName);
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -681,6 +958,12 @@ function AssetTile({
     >
       <button
         type="button"
+        draggable
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = "copy";
+          event.dataTransfer.setData("application/x-lilly-avatar-asset", asset.id);
+          event.dataTransfer.setData("text/plain", asset.id);
+        }}
         onClick={onSelect}
         aria-label={`Select ${assetLabel}`}
         title={`Select ${asset.category || "look"}${asset.is_primary ? " base" : ""}${isExpressionImage ? " expression image" : ""}. ${caption || "Generated portrait."}`}
@@ -709,6 +992,11 @@ function AssetTile({
             {asset.is_primary && (
               <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white">Base</span>
             )}
+            {asset.asset_role === "draft_generation" && !asset.is_primary && (
+              <span className="rounded-full bg-cyan-400/90 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-cyan-950">
+                Draft
+              </span>
+            )}
             {isExpressionImage && (
               <span className="rounded-full bg-fuchsia-500/90 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-white">
                 {asset.talk_variant ? "Talk" : "Expr"}
@@ -730,8 +1018,32 @@ function AssetTile({
               {caption}
             </div>
           )}
+          <div className="mt-1 flex flex-wrap gap-1">
+            {ownershipChips.map((chip) => (
+              <span
+                key={`${chip.kind}:${chip.label}`}
+                title={chip.title}
+                className={`max-w-full truncate rounded-full border px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.14em] ${chip.className}`}
+              >
+                {chip.label}
+              </span>
+            ))}
+          </div>
         </div>
       </button>
+      {!isExpressionImage && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenSet();
+          }}
+          className="absolute left-1.5 top-1.5 rounded-full border border-cyan-200/25 bg-[rgba(6,18,24,0.74)] px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-cyan-50 shadow backdrop-blur transition hover:bg-cyan-400/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/60"
+          title={`Open this base set with ${variantCount} expression/talking variant${variantCount === 1 ? "" : "s"}.`}
+        >
+          Set {variantCount}
+        </button>
+      )}
       <button
         type="button"
         onClick={(event) => {
@@ -801,12 +1113,308 @@ function AssetTile({
   );
 }
 
+interface AssetSetDialogProps {
+  root: AvatarAsset;
+  variants: AvatarAsset[];
+  currentCharacterId: string;
+  characterName: string;
+  onClose: () => void;
+  onSelect: (assetId: string) => void;
+  onEdit: (assetId: string) => void;
+  onToggleHidden: (asset: AvatarAsset) => void;
+  onDeleteAsset?: (assetId: string) => void;
+  onDeleteAssets?: (assetIds: string[]) => void;
+}
+
+function AssetSetDialog({
+  root,
+  variants,
+  currentCharacterId,
+  characterName,
+  onClose,
+  onSelect,
+  onEdit,
+  onToggleHidden,
+  onDeleteAsset,
+  onDeleteAssets,
+}: AssetSetDialogProps) {
+  const allSetAssets = [root, ...variants];
+  const visibleVariants = variants.filter((asset) => asset.image_usable !== false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const selectedCount = selectedIds.size;
+  const bulkDeleteDisabled = selectedCount === 0 || !onDeleteAssets;
+
+  const toggleSelection = (assetId: string, extend: boolean) => {
+    setSelectedIds((current) => {
+      const next = extend ? new Set(current) : new Set<string>();
+      if (next.has(assetId)) next.delete(assetId);
+      else next.add(assetId);
+      return next;
+    });
+  };
+
+  const deleteSelected = () => {
+    if (!onDeleteAssets || selectedIds.size === 0) return;
+    onDeleteAssets(Array.from(selectedIds));
+    setSelectedIds(new Set());
+  };
+
+  return (
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/72 px-4 py-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`${root.category || "Base"} image set`}>
+      <div className="flex max-h-[90vh] w-full max-w-6xl min-h-0 flex-col overflow-hidden rounded-2xl border border-white/12 bg-[var(--ink-900)] shadow-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+          <div className="min-w-0">
+            <div className="section-label">Base Image Set</div>
+            <div className="mt-1 truncate text-sm font-semibold text-white">
+              {root.category || "look"} · {visibleVariants.length} variant{visibleVariants.length === 1 ? "" : "s"}
+            </div>
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/55">
+              {selectedCount} selected
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              disabled={selectedCount === 0}
+              className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/65 transition hover:text-white disabled:opacity-35"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={deleteSelected}
+              disabled={bulkDeleteDisabled}
+              className="rounded-full border border-rose-300/35 bg-rose-500/12 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-35"
+              title={onDeleteAssets ? "Delete selected images in one request." : "Bulk delete is not available."}
+            >
+              Delete selected
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-9 w-9 place-items-center rounded-full border border-white/10 bg-white/[0.03] text-white/70 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+            aria-label="Close base image set"
+            title="Close"
+          >
+            ×
+          </button>
+        </div>
+        <div className="grid min-h-0 flex-1 gap-4 overflow-hidden p-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+          <div className="min-h-0 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
+            <AssetSetCard
+              asset={root}
+              currentCharacterId={currentCharacterId}
+              characterName={characterName}
+              isRoot
+              selected={selectedIds.has(root.id)}
+              onSelect={() => onSelect(root.id)}
+              onToggleSelect={(event) => toggleSelection(root.id, event.ctrlKey || event.metaKey || event.shiftKey)}
+              onEdit={() => onEdit(root.id)}
+              onToggleHidden={() => onToggleHidden(root)}
+              onDelete={onDeleteAsset ? () => onDeleteAsset(root.id) : undefined}
+            />
+          </div>
+          <div className="min-h-0 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
+            {variants.length > 0 ? (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-3">
+                {allSetAssets.slice(1).map((asset) => (
+                  <AssetSetCard
+                    key={asset.id}
+                    asset={asset}
+                    currentCharacterId={currentCharacterId}
+                    characterName={characterName}
+                    selected={selectedIds.has(asset.id)}
+                    onSelect={() => onSelect(asset.id)}
+                    onToggleSelect={(event) => toggleSelection(asset.id, event.ctrlKey || event.metaKey || event.shiftKey)}
+                    onEdit={() => onEdit(asset.id)}
+                    onToggleHidden={() => onToggleHidden(asset)}
+                    onDelete={onDeleteAsset ? () => onDeleteAsset(asset.id) : undefined}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-white/12 px-4 py-10 text-center text-xs text-white/50">
+                No expression or talking frames are attached to this base image yet.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface AssetSetCardProps {
+  asset: AvatarAsset;
+  currentCharacterId: string;
+  characterName: string;
+  isRoot?: boolean;
+  selected?: boolean;
+  onSelect: () => void;
+  onToggleSelect: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+  onEdit: () => void;
+  onToggleHidden: () => void;
+  onDelete?: () => void;
+}
+
+function AssetSetCard({
+  asset,
+  currentCharacterId,
+  characterName,
+  isRoot,
+  selected,
+  onSelect,
+  onToggleSelect,
+  onEdit,
+  onToggleHidden,
+  onDelete,
+}: AssetSetCardProps) {
+  const chips = buildAssetOwnershipChips(asset, currentCharacterId, characterName);
+  const label = isRoot
+    ? "Base"
+    : asset.talk_variant
+      ? `Talk · ${asset.expression_key || "frame"}`
+      : `Face · ${asset.expression_key || "expression"}`;
+  return (
+    <div
+      className={`min-w-0 rounded-2xl border p-2 transition ${
+        selected
+          ? "border-rose-300/60 bg-rose-500/12"
+          : isRoot
+            ? "border-cyan-200/25 bg-cyan-400/10"
+            : "border-white/10 bg-white/[0.025]"
+      }`}
+    >
+      {asset.local_url && asset.image_usable !== false ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey) {
+              onToggleSelect(event);
+              return;
+            }
+            onSelect();
+          }}
+          className="block w-full overflow-hidden rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+          title="Select this image. Ctrl-click or Shift-click to select multiple for deletion."
+        >
+          <img src={asset.local_url} alt={asset.prompt} loading="lazy" decoding="async" className="aspect-[4/5] w-full object-cover object-top" />
+        </button>
+      ) : (
+        <div className="flex aspect-[4/5] w-full items-center justify-center rounded-xl border border-dashed border-amber-300/30 bg-amber-400/10 px-2 text-center text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-100">
+          {asset.image_status ?? "unusable"}
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-1">
+        <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-white/75">
+          {label}
+        </span>
+        {asset.hidden && (
+          <span className="rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-amber-100">
+            Hidden
+          </span>
+        )}
+      </div>
+      <p className="mt-1 line-clamp-2 text-[10px] leading-relaxed text-white/50">{asset.prompt}</p>
+      <div className="mt-2 flex flex-wrap gap-1">
+        {chips.map((chip) => (
+          <span key={`${asset.id}:${chip.kind}:${chip.label}`} title={chip.title} className={`max-w-full truncate rounded-full border px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.12em] ${chip.className}`}>
+            {chip.label}
+          </span>
+        ))}
+      </div>
+      <div className="mt-2 grid grid-cols-3 gap-1">
+        <button type="button" onClick={onToggleSelect} className={`rounded-lg border px-1.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] transition ${selected ? "border-rose-300/35 bg-rose-500/15 text-rose-100" : "border-white/10 bg-white/[0.04] text-white/70 hover:text-white"}`}>
+          {selected ? "Selected" : "Select"}
+        </button>
+        <button type="button" onClick={onEdit} className="rounded-lg border border-white/10 bg-white/[0.04] px-1.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-white/70 transition hover:text-white">
+          Edit
+        </button>
+        <button type="button" onClick={onToggleHidden} className="rounded-lg border border-white/10 bg-white/[0.04] px-1.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-white/70 transition hover:text-white">
+          {asset.hidden ? "Restore" : "Hide"}
+        </button>
+      </div>
+      <div className="mt-1 grid grid-cols-1">
+        <button type="button" disabled={!onDelete} onClick={onDelete} className="rounded-lg border border-rose-300/20 bg-rose-500/10 px-1.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-rose-100 transition hover:bg-rose-500/18 disabled:opacity-35">
+          Delete
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface AssetMenuItemProps {
   label: string;
   onClick: () => void;
   title?: string;
   disabled?: boolean;
   destructive?: boolean;
+}
+
+function formatOwnerId(value: string | null | undefined, fallback: string) {
+  const normalized = String(value || "").trim();
+  if (!normalized) return fallback;
+  return normalized
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function buildAssetOwnershipChips(asset: AvatarAsset, currentCharacterId: string, characterName: string) {
+  const ownerId = String(asset.character_id || "").trim();
+  const originId = String(asset.origin_character_id || "").trim();
+  const ownerCurrent = ownerId && ownerId === currentCharacterId;
+  const ownerLabel = ownerCurrent
+    ? `Owned by ${characterName}`
+    : ownerId
+      ? `Owned by ${formatOwnerId(ownerId, "Unknown")}`
+      : "Owner unknown";
+  const chips = [
+    {
+      kind: "owner",
+      label: ownerLabel,
+      title: ownerId
+        ? `Asset owner: ${ownerId}`
+        : "This asset is missing explicit character ownership metadata.",
+      className: ownerCurrent
+        ? "border-emerald-300/25 bg-emerald-400/10 text-emerald-100"
+        : "border-amber-300/25 bg-amber-400/10 text-amber-100",
+    },
+  ];
+  if (originId && originId !== ownerId) {
+    chips.push({
+      kind: "origin",
+      label: `Copied from ${formatOwnerId(originId, "Unknown")}`,
+      title: `Copied from ${originId}${asset.origin_asset_id ? ` / ${asset.origin_asset_id}` : ""}`,
+      className: "border-cyan-300/25 bg-cyan-400/10 text-cyan-100",
+    });
+  }
+  if (!ownerId) {
+    chips.push({
+      kind: "orphan",
+      label: asset.metadata_missing ? "Folder only" : "Orphan check",
+      title: asset.metadata_missing
+        ? "Found from the folder without full metadata."
+        : "This asset should be reviewed for owner metadata.",
+      className: "border-white/12 bg-white/[0.06] text-white/70",
+    });
+  } else if (!ownerCurrent) {
+    chips.push({
+      kind: "compatibility",
+      label: "Review owner",
+      title: `This asset belongs to ${ownerId}, not the current character ${currentCharacterId}.`,
+      className: "border-amber-300/25 bg-amber-400/10 text-amber-100",
+    });
+  } else {
+    chips.push({
+      kind: "compatibility",
+      label: "Compatible",
+      title: `This asset belongs to the current character ${currentCharacterId}.`,
+      className: "border-white/10 bg-white/[0.05] text-white/70",
+    });
+  }
+  return chips;
 }
 
 function AssetMenuItem({ label, onClick, title, disabled, destructive }: AssetMenuItemProps) {

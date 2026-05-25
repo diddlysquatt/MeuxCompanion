@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
-import type { AvatarAsset, LillySettings } from "../../types";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { AvatarAsset, LillySettings, ResolvedGenerationRoute, RunPodEndpointHealth, RunPodJobNotice } from "../../types";
 import { NSFW_VIBE_CHIPS } from "../../data/lookData";
 import {
   EXPRESSION_PACKS,
@@ -9,6 +9,9 @@ import {
 } from "../../data/expressionPalette";
 import {
   IMAGE_PROVIDER_PRESETS,
+  isRunPodEndpoint,
+  runPodEndpointForWorkflow,
+  runPodWorkflowIdFromEndpoint,
   type ImageProviderPreset,
   type SelectedLora,
 } from "../../data/imageProviders";
@@ -32,18 +35,30 @@ const SFW_VIBE_CHIPS = [
 
 const OUTFIT_SLOT_IDS = ["top", "bottom", "shoes", "extras", "fullbody"] as const;
 type OutfitSlotId = (typeof OUTFIT_SLOT_IDS)[number];
+type RunPodWorkflow = NonNullable<LillySettings["runpod"]>["workflows"][string];
 
 const SPICY_CATEGORIES = new Set<string>(["bedroom", "lingerie", "beach"]);
 const ASSET_CATEGORIES = ["canonical", "casual", "office", "teasing", "soft", "bedroom", "lingerie", "beach"] as const;
 
 export type WorkshopMode = "new_base" | "edit_selected" | "expression_pack";
 
+function defaultGeneratePrompt(characterName: string) {
+  const name = characterName.trim() || "This character";
+  return `${name}'s canonical portrait: elegant, warm, confident, soft cinematic light, neutral expression, bust-length framing.`;
+}
+
 interface WorkshopColumnProps {
+  characterName: string;
   nsfwOn: boolean;
   generating: boolean;
   editing: boolean;
   loraSelection: SelectedLora[];
   settings: LillySettings | null;
+  resolvedRoute: ResolvedGenerationRoute | null;
+  routeLoading: boolean;
+  routeError: string | null;
+  runPodJobs: RunPodJobNotice[];
+  runPodHealth: RunPodEndpointHealth | null;
   selectedAsset: AvatarAsset | null;
   expressionRootAsset: AvatarAsset | null;
   selectedExpressionKey: string;
@@ -80,16 +95,24 @@ interface WorkshopColumnProps {
   onGenerateExpression: (options?: { talkVariant?: boolean }) => void;
   onBuildPack: (packId: ExpressionPackId, options?: { includeTalking?: boolean }) => void;
   onBuildFullSet: (options?: { includeTalking?: boolean }) => void;
+  onRefreshRunPodJob: (jobId: string) => Promise<void>;
+  onImportRunPodJob: (job: RunPodJobNotice) => Promise<void>;
   onRetryFailedJob: (job: FailedExpressionJob) => void;
   onDismissFailedJobs: () => void;
 }
 
 export function WorkshopColumn({
+  characterName,
   nsfwOn,
   generating,
   editing,
   loraSelection,
   settings,
+  resolvedRoute,
+  routeLoading,
+  routeError,
+  runPodJobs,
+  runPodHealth,
   selectedAsset,
   expressionRootAsset,
   selectedExpressionKey,
@@ -112,13 +135,14 @@ export function WorkshopColumn({
   onGenerateExpression,
   onBuildPack,
   onBuildFullSet,
+  onRefreshRunPodJob,
+  onImportRunPodJob,
   onRetryFailedJob,
   onDismissFailedJobs,
 }: WorkshopColumnProps) {
   // ---- Local form state per mode (kept here so mode switches don't lose drafts) ----
-  const [generatePrompt, setGeneratePrompt] = useState(
-    "Lilly's canonical portrait: elegant, warm, confident, soft cinematic light, neutral expression, bust-length framing."
-  );
+  const characterDefaultPrompt = useMemo(() => defaultGeneratePrompt(characterName), [characterName]);
+  const [generatePrompt, setGeneratePrompt] = useState(characterDefaultPrompt);
   const [generateTags, setGenerateTags] = useState("default, portrait, canonical");
   const [generateSlot, setGenerateSlot] = useState<OutfitSlotId>("fullbody");
   const [showGenerateAdvanced, setShowGenerateAdvanced] = useState(false);
@@ -129,8 +153,68 @@ export function WorkshopColumn({
   const [includeTalking, setIncludeTalking] = useState(true);
   const [selectedVibeChips, setSelectedVibeChips] = useState<Set<string>>(new Set());
 
+  useEffect(() => {
+    setGeneratePrompt((prev) => {
+      const previousDefaultPattern = /^[^:]+ canonical portrait: elegant, warm, confident, soft cinematic light, neutral expression, bust-length framing\.$/i;
+      if (prev.includes("Lilly's canonical portrait") || previousDefaultPattern.test(prev.trim())) {
+        return characterDefaultPrompt;
+      }
+      return prev;
+    });
+  }, [characterDefaultPrompt]);
+
+  const runpodWorkflows = settings?.runpod?.workflows ?? {};
+  const runpodWorkflowList = useMemo(
+    () =>
+      Object.entries(runpodWorkflows)
+        .map(([workflowId, workflow]) => ({
+          ...workflow,
+          id: workflow.id || workflowId,
+          engine: workflow.engine || "comfyui",
+        }))
+        .filter((workflow) => workflow && workflow.id && workflow.engine === "comfyui"),
+    [runpodWorkflows]
+  );
+
+  const workflowRecommendedForKind = useCallback((workflow: RunPodWorkflow, kind: "base" | "edit") => {
+    const recommended = new Set((workflow.recommended_for ?? []).map((item) => String(item).toLowerCase()));
+    if (kind === "edit") {
+      return (
+        workflow.supports_image_reference ||
+        ["edit", "repair", "cleanup", "expression_pack", "face_variants", "talking_pack", "mouth_frames"].some((tag) =>
+          recommended.has(tag)
+        )
+      );
+    }
+    return (
+      ["portrait", "new_base", "draft", "adult_private", "scene", "wardrobe", "lora_experiment", "anime"].some((tag) =>
+        recommended.has(tag)
+      ) || !recommended.has("edit")
+    );
+  }, []);
+
+  const runpodPresetForEndpoint = useCallback(
+    (endpoint: string | undefined, kind: "base" | "edit"): ImageProviderPreset | null => {
+      const workflowId = runPodWorkflowIdFromEndpoint(endpoint);
+      const workflow = workflowId ? runpodWorkflows[workflowId] : null;
+      if (!workflow || !workflowRecommendedForKind(workflow, kind)) return null;
+      return {
+        id: `runpod_${workflowId}`,
+        label: `RunPod · ${workflow.label}`,
+        endpoint: runPodEndpointForWorkflow(workflowId),
+        tone: workflow.adult_private_capable ? "nsfw" : "either",
+        acceptsLoras: Boolean(workflow.supports_loras),
+        blurb: workflow.purpose || workflow.identity_strategy || "RunPod ComfyUI workflow.",
+        recommendedFor: [kind],
+      };
+    },
+    [runpodWorkflows, workflowRecommendedForKind]
+  );
+
   const findPresetByEndpoint = useCallback(
     (endpoint: string | undefined, kind: "base" | "edit"): ImageProviderPreset => {
+      const runpodPreset = runpodPresetForEndpoint(endpoint, kind);
+      if (runpodPreset) return runpodPreset;
       const match = IMAGE_PROVIDER_PRESETS.find(
         (preset) => preset.endpoint === endpoint && preset.recommendedFor.includes(kind)
       );
@@ -141,7 +225,7 @@ export function WorkshopColumn({
         IMAGE_PROVIDER_PRESETS[0]
       );
     },
-    []
+    [runpodPresetForEndpoint]
   );
 
   const activeBaseEndpoint = nsfwOn
@@ -152,8 +236,10 @@ export function WorkshopColumn({
     : settings?.avatar?.edit_model || "fal-ai/flux-pro/kontext";
   const activeBasePreset = findPresetByEndpoint(activeBaseEndpoint, "base");
   const activeEditPreset = findPresetByEndpoint(activeEditEndpoint, "edit");
-  const baseAcceptsLoras = activeBasePreset.acceptsLoras || activeBaseEndpoint.toLowerCase().includes("lora");
-  const editAcceptsLoras = activeEditPreset.acceptsLoras || activeEditEndpoint.toLowerCase().includes("lora");
+  const baseAcceptsLoras =
+    activeBasePreset.acceptsLoras || activeBaseEndpoint.toLowerCase().includes("lora") || isRunPodEndpoint(activeBaseEndpoint);
+  const editAcceptsLoras =
+    activeEditPreset.acceptsLoras || activeEditEndpoint.toLowerCase().includes("lora") || isRunPodEndpoint(activeEditEndpoint);
   const effectiveBaseLoras = useMemo(
     () => (baseAcceptsLoras ? loraSelection : []),
     [baseAcceptsLoras, loraSelection]
@@ -206,9 +292,17 @@ export function WorkshopColumn({
   const currentModelEndpoint = mode === "new_base" ? activeBaseEndpoint : activeEditEndpoint;
   const currentModelPreset = mode === "new_base" ? activeBasePreset : activeEditPreset;
   const currentAcceptsLoras = mode === "new_base" ? baseAcceptsLoras : editAcceptsLoras;
-  const currentLoraCount = mode === "new_base" ? effectiveBaseLoras.length : effectiveEditLoras.length;
+  const currentLoraCount = resolvedRoute?.loras_sent.length ?? (mode === "new_base" ? effectiveBaseLoras.length : effectiveEditLoras.length);
+  const ignoredLoraCount = resolvedRoute?.loras_ignored.length ?? Math.max(0, loraSelection.length - currentLoraCount);
+  const routeBlockingWarnings = resolvedRoute?.warnings.filter((warning) =>
+    ["missing_provider_key", "unsupported_provider", "missing_reference_image", "reference_image_broken", "reference_image_hidden"].includes(warning)
+  ) ?? [];
   const generateDisabledReason = generating
     ? "Generation is already running."
+    : routeLoading
+      ? "Waiting for route summary."
+      : resolvedRoute && routeBlockingWarnings.length > 0
+        ? "Resolve the route warning before generating."
     : generatePrompt.trim().length < 3
       ? "Write a prompt before generating."
       : "";
@@ -216,14 +310,22 @@ export function WorkshopColumn({
     ? "Pick a source look from the Library first."
     : editing
       ? "Edit is already running."
+      : routeLoading
+        ? "Waiting for route summary."
+        : resolvedRoute && routeBlockingWarnings.length > 0
+          ? "Resolve the route warning before editing."
       : "";
   const expressionDisabledReason = !expressionRootAsset
     ? "Pick a base portrait from the Library first."
     : busy
       ? "Expression generation is already running."
       : "";
-  const activeProviderName = currentModelEndpoint.startsWith("fal-ai/")
+  const activeProviderName = isRunPodEndpoint(currentModelEndpoint)
+      ? "RunPod"
+      : currentModelEndpoint.startsWith("fal-ai/")
       ? "FAL"
+      : currentModelEndpoint.startsWith("openai/")
+        ? "FAL/OpenAI"
       : "Custom";
   const inputSourceLabel =
     mode === "new_base"
@@ -322,9 +424,15 @@ export function WorkshopColumn({
         />
       )}
 
-      {nsfwOn && (
+      {nsfwOn && !isRunPodEndpoint(currentModelEndpoint) && (
         <section className="rounded-2xl border border-amber-300/30 bg-amber-400/10 p-3 text-[11px] leading-relaxed text-amber-50/78">
-          {activeProviderName} is selected for this job. FAL and upstream models may still refuse NSFW prompts even when Adult Mode is on; RunPod is the intended controlled lane once funded.
+          {activeProviderName} is selected for this job. FAL and upstream models may still refuse NSFW prompts even when Adult Mode is on; switch this job to RunPod for the controlled private lane.
+        </section>
+      )}
+
+      {isRunPodEndpoint(currentModelEndpoint) && (
+        <section className="rounded-2xl border border-cyan-300/25 bg-cyan-400/10 p-3 text-[11px] leading-relaxed text-cyan-50/78">
+          RunPod ComfyUI is selected for this job. Outputs are queued to RunPod Results first; the route summary below shows the workflow, endpoint, LoRA handling, and volume-backed setup state.
         </section>
       )}
 
@@ -348,6 +456,22 @@ export function WorkshopColumn({
           <div className="mt-0.5 text-[12px] font-semibold text-white">{inputSourceLabel}</div>
           <div className="mt-0.5 text-[10px] leading-relaxed opacity-75">{inputSourceDetail}</div>
         </div>
+        <NextJobWillSendCard
+          route={resolvedRoute}
+          loading={routeLoading}
+          error={routeError}
+          runPodHealth={runPodHealth}
+          fallbackProviderLabel={activeProviderName}
+          fallbackEndpoint={currentModelEndpoint}
+          fallbackInputSource={inputSourceLabel}
+          fallbackAdult={nsfwOn}
+        />
+        <RunPodJobsCard
+          jobs={runPodJobs}
+          health={runPodHealth}
+          onRefresh={onRefreshRunPodJob}
+          onImport={onImportRunPodJob}
+        />
         {mode === "new_base" ? (
           <InlineModelRow
             label="Model"
@@ -356,6 +480,9 @@ export function WorkshopColumn({
             kind="base"
             tones={nsfwOn ? ["nsfw", "either"] : ["sfw", "either"]}
             acceptsLoras={baseAcceptsLoras}
+            runpodWorkflows={runpodWorkflowList}
+            runpodConfigured={Boolean(settings?.runpod?.configured || (settings?.runpod?.has_api_key && settings?.runpod?.endpoint_id))}
+            workflowRecommendedForKind={workflowRecommendedForKind}
             onChange={(endpoint) => onQuickSwitchModel("base", endpoint)}
           />
         ) : (
@@ -366,6 +493,9 @@ export function WorkshopColumn({
             kind="edit"
             tones={nsfwOn ? ["nsfw", "either"] : ["sfw", "either"]}
             acceptsLoras={editAcceptsLoras}
+            runpodWorkflows={runpodWorkflowList}
+            runpodConfigured={Boolean(settings?.runpod?.configured || (settings?.runpod?.has_api_key && settings?.runpod?.endpoint_id))}
+            workflowRecommendedForKind={workflowRecommendedForKind}
             onChange={(endpoint) => onQuickSwitchModel("edit", endpoint)}
           />
         )}
@@ -374,6 +504,7 @@ export function WorkshopColumn({
           <span className={currentAcceptsLoras ? "text-rose-100" : "text-white/45"}>
             {currentAcceptsLoras ? `${currentLoraCount} LoRA${currentLoraCount === 1 ? "" : "s"} sent` : "LoRA stack ignored"}
           </span>
+          {ignoredLoraCount > 0 && <span className="text-amber-100"> · {ignoredLoraCount} ignored</span>}
           <div className="mt-0.5 text-white/40">{currentModelEndpoint}</div>
         </div>
         {nsfwOn && currentModelPreset.tone === "sfw" && (
@@ -850,6 +981,208 @@ export function WorkshopColumn({
   );
 }
 
+interface NextJobWillSendCardProps {
+  route: ResolvedGenerationRoute | null;
+  loading: boolean;
+  error: string | null;
+  runPodHealth: RunPodEndpointHealth | null;
+  fallbackProviderLabel: string;
+  fallbackEndpoint: string;
+  fallbackInputSource: string;
+  fallbackAdult: boolean;
+}
+
+function formatRouteWarning(warning: string) {
+  return warning
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function NextJobWillSendCard({
+  route,
+  loading,
+  error,
+  runPodHealth,
+  fallbackProviderLabel,
+  fallbackEndpoint,
+  fallbackInputSource,
+  fallbackAdult,
+}: NextJobWillSendCardProps) {
+  const providerLabel = route?.provider?.toLowerCase() === "fal" ? "FAL" : fallbackProviderLabel;
+  const endpoint = route?.endpoint ?? fallbackEndpoint;
+  const destination = route?.destination ?? "Drafts";
+  const sentCount = route?.loras_sent.length ?? 0;
+  const ignoredCount = route?.loras_ignored.length ?? 0;
+  const warnings = route?.warnings ?? [];
+  const isRunPodRoute = route?.provider?.toLowerCase() === "runpod" || fallbackEndpoint.startsWith("runpod:");
+  const readyWorkers = runPodHealth?.workers?.ready ?? 0;
+  const runningWorkers = runPodHealth?.workers?.running ?? 0;
+  const initializingWorkers = runPodHealth?.workers?.initializing ?? 0;
+  const queuedJobs = runPodHealth?.jobs?.inQueue ?? 0;
+  const tone = error || warnings.some((warning) => ["missing_provider_key", "unsupported_provider", "missing_reference_image"].includes(warning))
+    || (isRunPodRoute && (runPodHealth?.error || (readyWorkers === 0 && queuedJobs > 0)))
+    ? "border-amber-300/35 bg-amber-400/10 text-amber-50"
+    : "border-cyan-300/25 bg-cyan-400/8 text-cyan-50";
+
+  return (
+    <div className={`rounded-xl border px-2.5 py-2 ${tone}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[9px] font-semibold uppercase tracking-[0.22em] opacity-70">Next Job Will Send</div>
+        <span className="rounded-full border border-current/20 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em]">
+          {loading ? "resolving" : route?.route_ready ? "ready" : "review"}
+        </span>
+      </div>
+      <div className="mt-1 grid grid-cols-2 gap-1.5 text-[10px] leading-relaxed sm:grid-cols-3">
+        <RouteFact label="Provider" value={providerLabel} />
+        <RouteFact label="Endpoint" value={endpoint} title={endpoint} />
+        <RouteFact label="Input" value={route?.input_source ?? fallbackInputSource} />
+        <RouteFact label="Reference" value={route?.reference_image?.asset_id ?? "none"} />
+        <RouteFact label="Adult" value={(route?.requested_adult_state ?? fallbackAdult) ? "on" : "off"} />
+        <RouteFact label="Destination" value={destination} />
+        <RouteFact label="LoRA sent" value={`${sentCount}`} />
+        <RouteFact label="LoRA ignored" value={`${ignoredCount}`} />
+        <RouteFact label="Risk" value={route?.refusal_risk ?? "unknown"} />
+        {isRunPodRoute && <RouteFact label="Workers" value={runPodHealth?.error ? "error" : `${readyWorkers} ready`} />}
+        {isRunPodRoute && <RouteFact label="Queue" value={`${queuedJobs}`} />}
+      </div>
+      {isRunPodRoute && (
+        <div className="mt-1.5 text-[10px] leading-relaxed opacity-80">
+          {runPodHealth?.error
+            ? `RunPod health: ${runPodHealth.error}`
+            : `RunPod health: ${readyWorkers} ready, ${runningWorkers} running, ${initializingWorkers} initializing, ${queuedJobs} queued.`}
+          {readyWorkers === 0 && queuedJobs > 0
+            ? " Jobs are accepted but will not produce images until a worker becomes ready."
+            : ""}
+        </div>
+      )}
+      {route?.loras_ignored && route.loras_ignored.length > 0 && (
+        <div className="mt-1.5 text-[10px] leading-relaxed opacity-80">
+          Ignored LoRAs: {route.loras_ignored.map((lora) => `${lora.label} (${lora.reason ?? "not sent"})`).join(", ")}
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <div className="mt-1.5 text-[10px] leading-relaxed opacity-80">
+          Warnings: {warnings.slice(0, 3).map(formatRouteWarning).join(", ")}
+        </div>
+      )}
+      {error && <div className="mt-1.5 text-[10px] leading-relaxed opacity-80">{error}</div>}
+    </div>
+  );
+}
+
+function RouteFact({ label, value, title }: { label: string; value: string; title?: string }) {
+  return (
+    <div className="min-w-0 rounded-lg border border-current/10 bg-black/10 px-2 py-1" title={title ?? `${label}: ${value}`}>
+      <div className="text-[8px] font-semibold uppercase tracking-[0.2em] opacity-55">{label}</div>
+      <div className="mt-0.5 truncate text-[10px] font-semibold text-white">{value}</div>
+    </div>
+  );
+}
+
+function RunPodJobsCard({
+  jobs,
+  health,
+  onRefresh,
+  onImport,
+}: {
+  jobs: RunPodJobNotice[];
+  health: RunPodEndpointHealth | null;
+  onRefresh: (jobId: string) => Promise<void>;
+  onImport: (job: RunPodJobNotice) => Promise<void>;
+}) {
+  const visibleJobs = jobs.slice(0, 4);
+  if (visibleJobs.length === 0) return null;
+  const readyWorkers = health?.workers?.ready ?? 0;
+  const runningWorkers = health?.workers?.running ?? 0;
+  const initializingWorkers = health?.workers?.initializing ?? 0;
+  const queuedJobs = health?.jobs?.inQueue ?? 0;
+  const totalWorkers = readyWorkers + runningWorkers + initializingWorkers + (health?.workers?.idle ?? 0) + (health?.workers?.unhealthy ?? 0);
+  const activeJobs = jobs.filter((job) =>
+    ["IN_QUEUE", "IN_PROGRESS", "RUNNING", "PROCESSING", "SUBMITTED"].includes(String(job.status || "").toUpperCase())
+  ).length;
+  const expiredJobs = jobs.filter((job) => String(job.status || "").toUpperCase() === "EXPIRED_OR_PURGED").length;
+
+  return (
+    <div className={`rounded-xl border px-2.5 py-2 ${
+      health?.error || (readyWorkers === 0 && queuedJobs > 0)
+        ? "border-amber-300/35 bg-amber-400/10 text-amber-50"
+        : "border-cyan-300/25 bg-cyan-400/8 text-cyan-50"
+    }`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[9px] font-semibold uppercase tracking-[0.22em] opacity-70">RunPod Jobs</div>
+        <span className="rounded-full border border-current/20 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em]">
+          {activeJobs} active · {expiredJobs} stale · {jobs.length} tracked
+        </span>
+      </div>
+      <div className="mt-1 grid grid-cols-4 gap-1 text-[9px] text-white/70">
+        <span className="rounded-lg border border-current/10 bg-black/10 px-1.5 py-1">Ready {readyWorkers}</span>
+        <span className="rounded-lg border border-current/10 bg-black/10 px-1.5 py-1">Running {runningWorkers}</span>
+        <span className="rounded-lg border border-current/10 bg-black/10 px-1.5 py-1">Starting {initializingWorkers}</span>
+        <span className="rounded-lg border border-current/10 bg-black/10 px-1.5 py-1">Queued {queuedJobs}</span>
+      </div>
+      {health?.error && <div className="mt-1 text-[10px] leading-relaxed text-amber-100">{health.error}</div>}
+      {!health?.error && totalWorkers === 0 && queuedJobs > 0 && (
+        <div className="mt-1 text-[10px] leading-relaxed text-amber-100">
+          RunPod accepted the job, but the endpoint has no ready, running, starting, or unhealthy worker. This is not generating yet; the endpoint is failing to allocate a serverless pod.
+        </div>
+      )}
+      <div className="mt-1.5 space-y-1.5">
+        {visibleJobs.map((job) => {
+          const status = String(job.status || "SUBMITTED").toUpperCase();
+          const completed = ["COMPLETED", "SUCCEEDED", "SUCCESS"].includes(status);
+          const stale = status === "EXPIRED_OR_PURGED";
+          const assets = job.local_record?.assets?.filter((asset) => asset.path && !asset.error) ?? [];
+          const canImport = completed && assets.length > 0 && !job.imported_asset_id;
+          return (
+            <div key={job.id} className="rounded-lg border border-current/10 bg-black/10 p-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-[11px] font-semibold text-white">
+                    {job.kind === "expression" ? "Expression" : job.kind === "edit" ? "Remix" : "New look"} · {status}
+                  </div>
+                  <div className="mt-0.5 truncate text-[9px] text-white/50" title={job.id}>Job {job.id}</div>
+                  {stale && (
+                    <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-amber-200">Not on RunPod anymore</div>
+                  )}
+                  {job.imported_asset_id && (
+                    <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-emerald-200">Imported</div>
+                  )}
+                  {job.error && <div className="mt-1 text-[10px] leading-relaxed text-amber-100">{job.error}</div>}
+                </div>
+                <div className="flex shrink-0 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void onRefresh(job.id)}
+                    disabled={!job.id || job.id === "queued"}
+                    className="rounded-full border border-current/20 bg-white/5 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-cyan-50 transition hover:bg-white/10 disabled:opacity-40"
+                    title="Refresh this RunPod job status."
+                  >
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onImport(job)}
+                    disabled={!canImport || job.importing}
+                    className="rounded-full border border-emerald-300/35 bg-emerald-400/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-emerald-50 transition hover:bg-emerald-400/18 disabled:opacity-40"
+                    title={canImport ? "Import the completed RunPod output into the Look Library." : "Refresh after the job completes; completed assets can be imported here."}
+                  >
+                    {job.importing ? "Importing" : "Import"}
+                  </button>
+                </div>
+              </div>
+              <div className="mt-1 grid grid-cols-3 gap-1 text-[9px] text-white/55">
+                <span className="truncate">Workflow {job.workflow_id || "default"}</span>
+                <span className="truncate">Assets {assets.length}</span>
+                <span className="truncate">{job.import_payload?.expression_key || job.import_payload?.slot || "draft"}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 interface InlineModelRowProps {
   label: string;
   highlight: boolean;
@@ -857,15 +1190,34 @@ interface InlineModelRowProps {
   kind: "base" | "edit";
   tones: ImageProviderPreset["tone"][];
   acceptsLoras: boolean;
+  runpodWorkflows: RunPodWorkflow[];
+  runpodConfigured: boolean;
+  workflowRecommendedForKind: (workflow: RunPodWorkflow, kind: "base" | "edit") => boolean;
   onChange: (endpoint: string) => void;
 }
 
-function InlineModelRow({ label, highlight, value, kind, tones, acceptsLoras, onChange }: InlineModelRowProps) {
+function InlineModelRow({
+  label,
+  highlight,
+  value,
+  kind,
+  tones,
+  acceptsLoras,
+  runpodWorkflows,
+  runpodConfigured,
+  workflowRecommendedForKind,
+  onChange,
+}: InlineModelRowProps) {
   const options = IMAGE_PROVIDER_PRESETS.filter(
     (preset) => preset.recommendedFor.includes(kind) && tones.includes(preset.tone)
   );
   const active = IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === value);
-  const customValue = value && !active ? value : "";
+  const runpodOptions = runpodWorkflows.filter((workflow) => workflowRecommendedForKind(workflow, kind));
+  const activeRunpodWorkflowId = runPodWorkflowIdFromEndpoint(value);
+  const activeRunpod = activeRunpodWorkflowId
+    ? runpodOptions.find((workflow) => workflow.id === activeRunpodWorkflowId) ?? null
+    : null;
+  const customValue = value && !active && !activeRunpod ? value : "";
   return (
     <div
       className={`flex items-center gap-2 rounded-xl border px-2 py-1.5 ${
@@ -896,6 +1248,15 @@ function InlineModelRow({ label, highlight, value, kind, tones, acceptsLoras, on
             {preset.label}
           </option>
         ))}
+        {runpodOptions.length > 0 && (
+          <optgroup label={runpodConfigured ? "RunPod ComfyUI" : "RunPod ComfyUI (setup needed)"} className="bg-[var(--ink-800)]">
+            {runpodOptions.map((workflow) => (
+              <option key={workflow.id} value={runPodEndpointForWorkflow(workflow.id)} className="bg-[var(--ink-800)]">
+                RunPod · {workflow.label}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
       <span
         className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em] ${

@@ -115,6 +115,21 @@ class AvatarExpressionVariantTests(unittest.TestCase):
         self.assertEqual(asset["expression_key"], "sultry")
         self.assertEqual(asset["expression_variant_of"], "base_001")
 
+    def test_expression_edit_prompt_preserves_identity_gender_and_wider_framing(self):
+        prompt = avatar_service._build_expression_edit_prompt(
+            preset=avatar_service.PORTRAIT_EXPRESSION_PRESETS["blush"],
+            normalized_expression="blush",
+            talk_variant=True,
+            nsfw=True,
+            prompt_suffix=None,
+        )
+
+        self.assertIn("same gender presentation", prompt)
+        self.assertIn("Do not crop tighter than the reference", prompt)
+        self.assertIn("half-body or full-body framing", prompt)
+        self.assertIn("subtle natural blush", prompt)
+        self.assertIn("natural slightly parted lips", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

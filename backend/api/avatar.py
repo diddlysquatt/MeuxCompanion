@@ -3,6 +3,8 @@ from pydantic import BaseModel, Field
 
 from backend.services.avatar_assets import (
     FalRefusalError,
+    assign_expression_slot,
+    build_avatar_repair_queue,
     copy_avatar_asset_to_character,
     delete_avatar_asset,
     delete_avatar_outfit,
@@ -15,9 +17,11 @@ from backend.services.avatar_assets import (
     list_avatar_assets,
     list_portrait_expression_presets,
     list_avatar_outfits,
+    resolve_generation_route,
     resolve_missing_look_pack_jobs,
     save_lora_library,
     save_avatar_outfit,
+    dismiss_avatar_repair_items,
     update_avatar_asset_meta,
 )
 from backend.services.adult_safety import check_adult_image_prompt
@@ -161,6 +165,13 @@ class AvatarMetaUpdateRequest(BaseModel):
     expression_variant_of: str | None = None
     talk_variant: bool | None = None
     hidden: bool | None = None
+    repair_dismissed: bool | None = None
+
+
+class RepairQueueDismissRequest(BaseModel):
+    character_id: str = "lilly"
+    item_ids: list[str] | None = None
+    asset_ids: list[str] | None = None
 
 
 class SaveOutfitRequest(BaseModel):
@@ -180,6 +191,11 @@ class DeleteOutfitRequest(BaseModel):
 
 class DeleteAssetRequest(BaseModel):
     character_id: str | None = None
+
+
+class DeleteAssetsRequest(BaseModel):
+    character_id: str | None = None
+    asset_ids: list[str] = Field(default_factory=list)
 
 
 class CopyAssetRequest(BaseModel):
@@ -216,6 +232,24 @@ class MissingLookPackRequest(BaseModel):
     expression_variants: dict[str, str] | None = None
     talk_variants: dict[str, str] | None = None
     required_expressions: list[str] | None = None
+
+
+class GenerationRouteSummaryRequest(BaseModel):
+    job_type: str = "new_base"
+    character_id: str = "lilly"
+    nsfw: bool = False
+    base_model: str | None = None
+    input_asset_id: str | None = None
+    loras: list[SelectedLoraRequest] | list[FalLoraRequest] | None = None
+    destination: str | None = None
+
+
+class AssignExpressionSlotRequest(BaseModel):
+    asset_id: str
+    character_id: str = "lilly"
+    expression_base_asset_id: str
+    expression_key: str
+    talk_variant: bool = False
 
 
 @router.get("/api/avatar/assets")
@@ -275,6 +309,41 @@ def get_missing_look_pack_jobs(body: MissingLookPackRequest):
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"plan": plan}
+
+
+@router.get("/api/avatar/repair-queue")
+def get_avatar_repair_queue(character_id: str = "lilly"):
+    return {"queue": build_avatar_repair_queue(character_id=character_id)}
+
+
+@router.post("/api/avatar/repair-queue/dismiss")
+def dismiss_avatar_repair_queue_items(body: RepairQueueDismissRequest):
+    try:
+        result = dismiss_avatar_repair_items(
+            body.character_id,
+            item_ids=body.item_ids,
+            asset_ids=body.asset_ids,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return result
+
+
+@router.post("/api/avatar/route-summary")
+def get_generation_route_summary(body: GenerationRouteSummaryRequest):
+    try:
+        route = resolve_generation_route(
+            job_type=body.job_type,
+            character_id=body.character_id,
+            nsfw=body.nsfw,
+            base_model=body.base_model,
+            input_asset_id=body.input_asset_id,
+            loras=[item.dict() for item in body.loras] if body.loras else None,
+            destination=body.destination,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"route": route}
 
 
 @router.post("/api/avatar/generate-base")
@@ -342,6 +411,7 @@ def update_avatar_meta(body: AvatarMetaUpdateRequest):
             expression_variant_of=body.expression_variant_of,
             talk_variant=body.talk_variant,
             hidden=body.hidden,
+            repair_dismissed=body.repair_dismissed,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -356,6 +426,28 @@ def remove_avatar_asset(asset_id: str, body: DeleteAssetRequest | None = None):
     return {"deleted": True}
 
 
+@router.post("/api/avatar/assets/delete")
+def remove_avatar_assets(body: DeleteAssetsRequest):
+    unique_ids = []
+    seen = set()
+    for asset_id in body.asset_ids:
+        normalized = str(asset_id or "").strip()
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        unique_ids.append(normalized)
+    if not unique_ids:
+        raise HTTPException(status_code=400, detail="No avatar assets selected")
+    deleted_ids = []
+    missing_ids = []
+    for asset_id in unique_ids:
+        if delete_avatar_asset(asset_id, character_id=body.character_id):
+            deleted_ids.append(asset_id)
+        else:
+            missing_ids.append(asset_id)
+    return {"deleted": len(deleted_ids), "deleted_ids": deleted_ids, "missing_ids": missing_ids}
+
+
 @router.post("/api/avatar/assets/{asset_id}/copy")
 def copy_avatar_asset(asset_id: str, body: CopyAssetRequest):
     try:
@@ -364,6 +456,21 @@ def copy_avatar_asset(asset_id: str, body: CopyAssetRequest):
             source_character_id=body.source_character_id,
             target_character_id=body.target_character_id,
             make_primary=body.make_primary,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"asset": asset}
+
+
+@router.post("/api/avatar/expression-slot/assign")
+def assign_avatar_expression_slot(body: AssignExpressionSlotRequest):
+    try:
+        asset = assign_expression_slot(
+            asset_id=body.asset_id,
+            character_id=body.character_id,
+            expression_base_asset_id=body.expression_base_asset_id,
+            expression_key=body.expression_key,
+            talk_variant=body.talk_variant,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

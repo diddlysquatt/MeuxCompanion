@@ -16,6 +16,11 @@ from backend.services.comfy_workflows import (
 )
 from backend.services.config import ROOT_DIR, load_config
 from backend.services.lora_registry import list_lora_registry
+from backend.services.runpod_model_catalog import list_runpod_model_catalog
+from backend.services.runpod_model_catalog import (
+    build_runpod_storage_estimate,
+    list_runpod_upscaler_catalog,
+)
 
 
 RUNPOD_TIMEOUT_SECONDS = 30
@@ -36,6 +41,8 @@ def resolve_runpod_settings() -> dict[str, Any]:
         "result_dir": config.get("result_dir") or "data/runpod_results",
         "workflows": list_workflow_profile_summaries(),
         "lora_registry": list_lora_registry(),
+        "model_catalog": list_runpod_model_catalog(),
+        "upscaler_catalog": list_runpod_upscaler_catalog(),
         "_api_key": api_key,
     }
 
@@ -52,6 +59,59 @@ def runpod_status() -> dict[str, Any]:
         "result_dir": settings["result_dir"],
         "workflows": settings["workflows"],
         "lora_registry": settings["lora_registry"],
+        "model_catalog": settings["model_catalog"],
+        "upscaler_catalog": settings["upscaler_catalog"],
+    }
+
+
+def runpod_setup_summary() -> dict[str, Any]:
+    status = runpod_status()
+    endpoints: list[dict[str, Any]] = []
+    volumes: list[dict[str, Any]] = []
+    endpoint_error = ""
+    volume_error = ""
+    try:
+        endpoints = list_endpoints()
+    except Exception as exc:
+        endpoint_error = str(exc)
+    try:
+        volumes = list_network_volumes()
+    except Exception as exc:
+        volume_error = str(exc)
+
+    configured_endpoint = next(
+        (endpoint for endpoint in endpoints if str(endpoint.get("id") or "") == str(status.get("endpoint_id") or "")),
+        None,
+    )
+    storage_estimate = build_runpod_storage_estimate(volumes)
+    configured_volume_ids = {str(volume.get("id") or "") for volume in volumes}
+    endpoint_volume_id = str((configured_endpoint or {}).get("networkVolumeId") or "")
+    endpoint_data_centers = str((configured_endpoint or {}).get("dataCenterIds") or "").strip()
+    template_summary: dict[str, Any] = {}
+    if configured_endpoint:
+        try:
+            template_summary = get_template_summary(str(configured_endpoint.get("templateId") or ""))
+        except Exception as exc:
+            template_summary = {"error": str(exc)}
+
+    return {
+        "status": status,
+        "endpoints": endpoints,
+        "volumes": volumes,
+        "configured_endpoint": configured_endpoint,
+        "configured_template": template_summary,
+        "endpoint_has_network_volume": bool(endpoint_volume_id and endpoint_volume_id in configured_volume_ids),
+        "volume_creation_ready": bool(endpoint_data_centers),
+        "volume_creation_note": (
+            f"Create the first network volume in one of these endpoint datacenters: {endpoint_data_centers}."
+            if endpoint_data_centers
+            else "The configured endpoint does not expose datacenter IDs through the REST response. Choose the volume datacenter in the RunPod console, then attach the volume to this endpoint before model downloads."
+        ),
+        "storage_estimate": storage_estimate,
+        "errors": {
+            "endpoints": endpoint_error,
+            "volumes": volume_error,
+        },
     }
 
 
@@ -63,6 +123,8 @@ def validate_comfy_job(
     steps: int | None = None,
     cfg: float | None = None,
     loras: list[dict[str, Any]] | None = None,
+    reference_image_urls: list[str] | None = None,
+    client_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return validate_runpod_comfy_request(
         workflow_id=workflow_id,
@@ -71,6 +133,8 @@ def validate_comfy_job(
         steps=steps,
         cfg=cfg,
         loras=loras,
+        reference_image_urls=reference_image_urls,
+        client_metadata=client_metadata,
     )
 
 
@@ -130,6 +194,41 @@ def _write_job_record(record: dict[str, Any], settings: dict[str, Any] | None = 
     return {**record, "record_path": str(path)}
 
 
+def list_local_jobs(limit: int = 12) -> list[dict[str, Any]]:
+    settings = resolve_runpod_settings()
+    root = _result_root(settings)
+    records: list[dict[str, Any]] = []
+    for path in sorted((root / "jobs").glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
+        if len(records) >= limit:
+            break
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        record["local_record"] = {
+            "path": str(path),
+            "assets": record.get("assets") if isinstance(record.get("assets"), list) else [],
+        }
+        records.append(record)
+    return records
+
+
+def refresh_local_jobs(limit: int = 12) -> list[dict[str, Any]]:
+    """Refresh active local RunPod records against the remote endpoint."""
+    refreshed: list[dict[str, Any]] = []
+    for record in list_local_jobs(limit=limit):
+        status = str(record.get("status") or "").upper()
+        if status in {"IN_QUEUE", "IN_PROGRESS", "RUNNING", "PROCESSING", "SUBMITTED"} and record.get("id"):
+            try:
+                refreshed.append(get_job_status(str(record["id"])))
+                continue
+            except Exception as exc:
+                record["status"] = "STATUS_CHECK_FAILED"
+                record["error"] = str(exc)
+        refreshed.append(record)
+    return refreshed
+
+
 def _persist_submitted_job(response: dict[str, Any], payload: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:
     job_id = str(response.get("id") or response.get("job_id") or "").strip()
     if not job_id:
@@ -152,6 +251,7 @@ def _persist_submitted_job(response: dict[str, Any], payload: dict[str, Any], se
             "steps": input_payload.get("steps"),
             "cfg": input_payload.get("cfg"),
             "lora_stack": input_payload.get("lora_stack", []),
+            "reference_image_urls": input_payload.get("reference_image_urls", []),
             "metadata": input_payload.get("metadata", {}),
         },
         "runpod_response": response,
@@ -239,6 +339,8 @@ def submit_comfy_job(
     steps: int | None = None,
     cfg: float | None = None,
     loras: list[dict[str, Any]] | None = None,
+    reference_image_urls: list[str] | None = None,
+    client_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     settings = resolve_runpod_settings()
     if not settings["configured"]:
@@ -253,6 +355,8 @@ def submit_comfy_job(
         steps=steps,
         cfg=cfg,
         loras=loras,
+        reference_image_urls=reference_image_urls,
+        client_metadata=client_metadata,
     )
     response = requests.post(
         _endpoint_url(settings, "run"),
@@ -273,6 +377,23 @@ def get_job_status(job_id: str) -> dict[str, Any]:
         headers=_headers(settings["_api_key"]),
         timeout=RUNPOD_TIMEOUT_SECONDS,
     )
+    if response.status_code == 404:
+        record = _read_job_record(job_id, settings)
+        record["id"] = job_id
+        record["status"] = "EXPIRED_OR_PURGED"
+        record["error"] = "RunPod no longer has this job. It was likely purged, cancelled, or expired before completion."
+        record["runpod_status_response"] = {"status": 404, "error": record["error"]}
+        assets = record.get("assets") if isinstance(record.get("assets"), list) else []
+        persisted = _write_job_record(record, settings)
+        return {
+            "id": job_id,
+            "status": record["status"],
+            "error": record["error"],
+            "created_at": record.get("created_at"),
+            "updated_at": record.get("updated_at"),
+            "request": record.get("request", {}),
+            "local_record": {"path": persisted.get("record_path"), "assets": assets},
+        }
     response.raise_for_status()
     status_response = response.json()
     record = _read_job_record(job_id, settings)
@@ -285,7 +406,41 @@ def get_job_status(job_id: str) -> dict[str, Any]:
         assets = _persist_completed_outputs(job_id, status_response, settings)
         record["assets"] = assets
     persisted = _write_job_record(record, settings)
-    return {**status_response, "local_record": {"path": persisted.get("record_path"), "assets": assets}}
+    return {
+        **status_response,
+        "id": job_id,
+        "status": record.get("status"),
+        "created_at": record.get("created_at"),
+        "updated_at": record.get("updated_at"),
+        "request": record.get("request", {}),
+        "local_record": {"path": persisted.get("record_path"), "assets": assets},
+    }
+
+
+def get_endpoint_health() -> dict[str, Any]:
+    settings = resolve_runpod_settings()
+    if not settings["configured"]:
+        raise ValueError("RunPod is missing an API key or endpoint id.")
+    response = requests.get(
+        _endpoint_url(settings, "health"),
+        headers=_headers(settings["_api_key"]),
+        timeout=RUNPOD_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def purge_queue() -> dict[str, Any]:
+    settings = resolve_runpod_settings()
+    if not settings["configured"]:
+        raise ValueError("RunPod is missing an API key or endpoint id.")
+    response = requests.post(
+        _endpoint_url(settings, "purge-queue"),
+        headers=_headers(settings["_api_key"]),
+        timeout=RUNPOD_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    return response.json()
 
 
 def cancel_job(job_id: str) -> dict[str, Any]:
@@ -323,9 +478,73 @@ def list_endpoints() -> list[dict[str, Any]]:
                 "id": endpoint.get("id"),
                 "name": endpoint.get("name"),
                 "gpuTypeIds": endpoint.get("gpuTypeIds") or [],
+                "dataCenterIds": endpoint.get("dataCenterIds") or "",
                 "workersMax": endpoint.get("workersMax"),
                 "workersMin": endpoint.get("workersMin"),
+                "workersStandby": endpoint.get("workersStandby"),
+                "idleTimeout": endpoint.get("idleTimeout"),
+                "networkVolumeId": endpoint.get("networkVolumeId") or "",
+                "templateId": endpoint.get("templateId") or "",
+                "version": endpoint.get("version"),
+                "scalerType": endpoint.get("scalerType"),
+                "scalerValue": endpoint.get("scalerValue"),
                 "createdAt": endpoint.get("createdAt"),
             }
         )
     return safe_endpoints
+
+
+def list_network_volumes() -> list[dict[str, Any]]:
+    settings = resolve_runpod_settings()
+    if not settings["has_api_key"]:
+        raise ValueError("RunPod API key is missing.")
+    response = requests.get(
+        "https://rest.runpod.io/v1/networkvolumes",
+        headers=_headers(settings["_api_key"]),
+        timeout=RUNPOD_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    volumes = response.json()
+    if not isinstance(volumes, list):
+        return []
+    safe_volumes: list[dict[str, Any]] = []
+    for volume in volumes:
+        if not isinstance(volume, dict):
+            continue
+        safe_volumes.append(
+            {
+                "id": volume.get("id"),
+                "name": volume.get("name"),
+                "size": volume.get("size"),
+                "dataCenterId": volume.get("dataCenterId"),
+            }
+        )
+    return safe_volumes
+
+
+def get_template_summary(template_id: str) -> dict[str, Any]:
+    settings = resolve_runpod_settings()
+    if not settings["has_api_key"]:
+        raise ValueError("RunPod API key is missing.")
+    cleaned = str(template_id or "").strip()
+    if not cleaned:
+        return {}
+    response = requests.get(
+        f"https://rest.runpod.io/v1/templates/{cleaned}",
+        headers=_headers(settings["_api_key"]),
+        timeout=RUNPOD_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    template = response.json()
+    if not isinstance(template, dict):
+        return {}
+    image_name = str(template.get("imageName") or "")
+    return {
+        "id": template.get("id"),
+        "name": template.get("name"),
+        "imageName": image_name,
+        "isServerless": template.get("isServerless"),
+        "containerDiskInGb": template.get("containerDiskInGb"),
+        "volumeMountPath": template.get("volumeMountPath"),
+        "temporary_image_warning": image_name.startswith("ttl.sh/") or ":24h" in image_name,
+    }

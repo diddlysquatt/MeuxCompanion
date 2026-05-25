@@ -5,6 +5,18 @@ export interface Character {
   voice: string;
   default_emotion: string;
   source_type?: "markdown" | "directory" | "config";
+  tags?: string[];
+  short_summary?: string;
+  adult_confirmed?: boolean;
+  personality?: string;
+  speech_style?: string;
+  relationship_style?: string;
+  backstory?: string;
+  scenario?: string;
+  boundaries?: string;
+  visual_notes?: string;
+  voice_notes?: string;
+  private_creator_notes?: string;
   preview_asset_id?: string;
   preview_asset_url?: string;
   preview_asset_status?: string;
@@ -91,12 +103,16 @@ export interface AnimationInfo {
 export interface ModelInfo {
   id: string;
   type: "live2d" | "vrm";
+  display_name?: string;
   model_file: string;
   path: string;
   mapping: ModelMapping | null;
   expression_mapping?: Record<string, string> | null;
   animations?: AnimationInfo[];
   capabilities?: {
+    display_name?: string;
+    load_ready?: boolean;
+    missing_files?: string[];
     has_lipsync: boolean;
     lip_sync_params?: string[];
     expression_count?: number;
@@ -128,6 +144,7 @@ export interface AvatarAsset {
   slot?: "top" | "bottom" | "shoes" | "extras" | "fullbody" | string;
   is_primary?: boolean;
   hidden?: boolean;
+  repair_dismissed?: boolean;
   source_url: string;
   local_url: string;
   local_path: string;
@@ -135,6 +152,9 @@ export interface AvatarAsset {
   height?: number | null;
   seed?: number | null;
   parent_asset_id?: string | null;
+  origin_character_id?: string | null;
+  origin_asset_id?: string | null;
+  asset_role?: string | null;
   expression_key?: string | null;
   expression_variant_of?: string | null;
   talk_variant?: boolean;
@@ -170,6 +190,130 @@ export interface AvatarOutfit {
   updated_at?: string;
 }
 
+export interface GenerationRouteLoraSummary {
+  id: string;
+  label: string;
+  scale: number;
+  path_present: boolean;
+  source: "remote" | "local" | "missing" | string;
+  reason?: string;
+}
+
+export interface GenerationRouteReferenceSummary {
+  asset_id: string;
+  character_id?: string;
+  category?: string;
+  slot?: string;
+  image_status?: string;
+  image_usable?: boolean;
+  hidden?: boolean;
+  asset_role?: string | null;
+  origin_character_id?: string | null;
+  origin_asset_id?: string | null;
+}
+
+export interface ResolvedGenerationRoute {
+  job_type: string;
+  character_id: string;
+  provider: string;
+  endpoint: string;
+  model: string;
+  input_source: string;
+  reference_image_support: boolean;
+  reference_image?: GenerationRouteReferenceSummary | null;
+  requested_adult_state: boolean;
+  adult_support: string;
+  lora_support: boolean;
+  loras_sent: GenerationRouteLoraSummary[];
+  loras_ignored: GenerationRouteLoraSummary[];
+  destination: string;
+  fallback: string[];
+  refusal_risk: "low" | "medium" | "high" | "unknown" | string;
+  warnings: string[];
+  route_ready: boolean;
+  provider_key_configured: boolean;
+}
+
+export interface RunPodJobImportPayload {
+  character_id: string;
+  prompt?: string;
+  tags?: string[];
+  slot?: string | null;
+  kind?: "base" | "edit" | string;
+  parent_asset_id?: string | null;
+  expression_key?: string | null;
+  talk_variant?: boolean;
+}
+
+export interface RunPodJobNotice {
+  id: string;
+  status: string;
+  kind: "base" | "edit" | "expression" | string;
+  endpoint_id?: string | null;
+  workflow_id?: string | null;
+  prompt?: string;
+  created_at?: string;
+  updated_at?: string;
+  error?: string | null;
+  importing?: boolean;
+  imported_asset_id?: string | null;
+  import_payload?: RunPodJobImportPayload;
+  local_record?: {
+    path?: string;
+    assets?: Array<{
+      path?: string;
+      url?: string;
+      bytes?: number;
+      source?: string;
+      error?: string;
+    }>;
+  };
+  request?: {
+    prompt?: string;
+    workflow_id?: string;
+    metadata?: Record<string, unknown>;
+  };
+  runpod_response?: Record<string, unknown>;
+}
+
+export interface RunPodEndpointHealth {
+  jobs?: {
+    completed?: number;
+    failed?: number;
+    inProgress?: number;
+    inQueue?: number;
+    retried?: number;
+  };
+  workers?: {
+    idle?: number;
+    initializing?: number;
+    ready?: number;
+    running?: number;
+    throttled?: number;
+    unhealthy?: number;
+  };
+  error?: string | null;
+  checked_at?: string;
+}
+
+export interface RepairQueueAction {
+  id: string;
+  label: string;
+  requires_confirmation?: boolean;
+}
+
+export interface RepairQueueItem {
+  item_id: string;
+  kind: "hidden_asset" | "broken_asset" | "orphan_asset" | "missing_expression_slot" | "missing_talk_frame" | string;
+  severity: "blocked" | "missing" | "review" | string;
+  label: string;
+  detail: string;
+  asset_id?: string;
+  character_id?: string;
+  affects?: Record<string, unknown>;
+  actions: RepairQueueAction[];
+}
+
 export interface ShadowMemoryNote {
   date: string;
   content: string;
@@ -178,6 +322,12 @@ export interface ShadowMemoryNote {
 export interface ShadowMemoryProfile {
   summary: string;
   daily_notes: ShadowMemoryNote[];
+  local_memory_counts?: {
+    profile?: number;
+    relationship?: number;
+    journal?: number;
+    total?: number;
+  };
   supermemory?: {
     enabled: boolean;
     container_tag: string | null;
@@ -234,6 +384,9 @@ export interface LillySettings {
     stage_zoom: number;
     stage_framing: "full" | "half";
     stage_background: string;
+    ui_theme?: "rose" | "violet" | "cyan" | "ember" | "mono" | string;
+    ui_backdrop?: "ambient" | "quiet" | "studio" | "midnight" | string;
+    ui_density?: "comfortable" | "compact" | string;
   };
   openclaw: {
     enabled: boolean;
@@ -266,6 +419,8 @@ export interface LillySettings {
   };
   runpod?: {
     enabled: boolean;
+    configured?: boolean;
+    has_api_key?: boolean;
     api_key?: string | null;
     endpoint_id: string;
     base_url: string;
@@ -274,9 +429,17 @@ export interface LillySettings {
     workflows: Record<
       string,
       {
+        id: string;
         label: string;
         engine: string;
         model_family: string;
+        model_key?: string;
+        base_model?: string;
+        model_repo?: string;
+        storage_path?: string;
+        identity_strategy?: string;
+        framing_guidance?: string;
+        adult_private_capable?: boolean;
         workflow_file: string;
         workflow_version?: string;
         workflow_sha256?: string;
@@ -305,6 +468,36 @@ export interface LillySettings {
       installed?: boolean;
       safety?: string;
       blurb?: string;
+    }>;
+    model_catalog?: Array<{
+      id: string;
+      label: string;
+      track: string;
+      model_family: string;
+      role: string;
+      source?: string;
+      repo?: string;
+      storage_path?: string;
+      estimated_size_gb?: number;
+      download_priority?: string;
+      license_note?: string;
+      recommended_gpu?: string;
+      adult_private_capable?: boolean;
+      identity_strategy?: string;
+      framing_guidance?: string;
+      notes?: string;
+    }>;
+    upscaler_catalog?: Array<{
+      id: string;
+      label: string;
+      track: string;
+      model_family: string;
+      role: string;
+      storage_path?: string;
+      estimated_size_gb?: number;
+      download_priority?: string;
+      recommended_scale?: string;
+      notes?: string;
     }>;
   };
   avatar: {

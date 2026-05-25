@@ -44,7 +44,6 @@ interface Props {
 const STAGE_STYLES: { id: StageStyle; label: string; hint: string }[] = [
   { id: "portrait", label: "Portrait", hint: "Generated look" },
   { id: "live2d", label: "Live2D", hint: "2D rig" },
-  { id: "vrm", label: "VRM 3D", hint: "3D avatar" },
 ];
 
 const STAGE_PRESETS = [
@@ -110,6 +109,15 @@ function isRenderableAsset(asset: AvatarAsset | null | undefined): asset is Avat
 }
 
 function formatLive2DRigLabel(model: ModelInfo): string {
+  if (model.display_name) {
+    const capabilities = model.capabilities;
+    const details = [
+      capabilities?.has_lipsync ? "lip sync" : null,
+      capabilities?.motion_count ? `${capabilities.motion_count} motions` : null,
+      capabilities?.expression_count ? `${capabilities.expression_count} expressions` : null,
+    ].filter(Boolean);
+    return details.length ? `${model.display_name} - ${details.join(", ")}` : model.display_name;
+  }
   const trimmed = model.id
     .replace(/^eikanya_/i, "")
     .replace(/^galgame_live2d_/i, "")
@@ -463,11 +471,11 @@ export const LillyStage = memo(function LillyStage({
             mood, expression, tagline, presence, and rendering style. */}
         <header className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 md:px-5 md:pt-4">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="section-label text-white/50">Stage</span>
+            <span className="section-label text-white/45">Stage</span>
             <span className="lilly-pill !py-0.5 !px-2 !text-[9px] !tracking-[0.18em] !text-rose-200 !border-rose-300/40 !bg-rose-500/15">
               · {stageExpressionLabel}
             </span>
-            <span className="hidden truncate text-[11px] italic text-white/55 md:inline">{tagline}</span>
+            <span className="hidden truncate text-[11px] text-white/50 md:inline">{tagline}</span>
           </div>
 
           <div className="shrink-0 flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/75">
@@ -631,7 +639,7 @@ export const LillyStage = memo(function LillyStage({
                 <div>
                   <div className="section-label text-white/45">Empty stage</div>
                   <p className="mt-3 max-w-sm text-base text-white/75">
-                    Generate a canonical portrait from the wardrobe panel, or drop a Live2D / VRM model into <code className="rounded-md bg-white/5 px-1.5 py-0.5 text-white/85">models/</code>.
+                    Generate a canonical portrait from the wardrobe panel, or drop a Live2D model into <code className="rounded-md bg-white/5 px-1.5 py-0.5 text-white/85">models/live2d/</code>.
                   </p>
                 </div>
               </div>
@@ -754,15 +762,6 @@ export const LillyStage = memo(function LillyStage({
           )}
         </div>
 
-        {/* Bottom strip — inline state meters only. Tag/Primary/Portrait pills
-            were noisy duplicates; the chat header already shows the active look. */}
-        <div className="mt-2 flex items-center justify-end px-4 pb-3 pt-2 md:px-5 md:pb-4">
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/60">
-            <StageStateMeter label="affection" value={state?.affection ?? 0} from="#ff5e8f" to="#ffb04c" icon="♥" />
-            <StageStateMeter label="trust"     value={state?.trust     ?? 0} from="#7eeaff" to="#b28bff" icon="✦" />
-            <StageStateMeter label="energy"    value={state?.energy    ?? 0.5} from="#ffb04c" to="#ff5e8f" icon="⚡" />
-          </div>
-        </div>
       </div>
     </section>
   );
@@ -773,60 +772,6 @@ function StageLoader({ label }: { label: string }) {
     <div className="grid h-full w-full place-items-center">
       <div className="surface-glass-strong rounded-full px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.24em] text-white/80">
         {label}
-      </div>
-    </div>
-  );
-}
-
-interface StageStateMeterProps {
-  label: string;
-  value: number; // 0..1
-  from: string;
-  to: string;
-  icon: string;
-}
-
-// Compact horizontal meter shown along the stage's bottom strip. Uses a
-// mini progress bar with a subtle baseline so the meter is visible even
-// at zero, and a gradient fill that scales with the value.
-function StageStateMeter({ label, value, from, to, icon }: StageStateMeterProps) {
-  const pct = Math.max(0, Math.min(1, value));
-  const display = Math.round(pct * 100);
-  return (
-    <div
-      className="group flex items-center gap-2"
-      title={`${label}: ${display}%`}
-      aria-label={`${label} ${display} percent`}
-    >
-      <span
-        className="text-[12px] leading-none transition-transform duration-300 group-hover:scale-110"
-        style={{ color: to, textShadow: `0 0 10px ${to}55` }}
-        aria-hidden
-      >
-        {icon}
-      </span>
-      <div className="flex flex-col gap-1">
-        <span className="flex items-baseline gap-1.5 leading-none">
-          <span>{label}</span>
-          <span className="tabular-nums text-white/90">{display}</span>
-        </span>
-        <div
-          className="h-1 w-14 overflow-hidden rounded-full bg-white/[0.08] ring-1 ring-inset ring-white/[0.04]"
-          role="progressbar"
-          aria-valuenow={display}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div
-            className="h-full rounded-full transition-[width] duration-700 ease-out"
-            style={{
-              width: `${Math.max(pct * 100, 6)}%`,
-              background: `linear-gradient(90deg, ${from}, ${to})`,
-              boxShadow: `0 0 10px -2px ${to}55`,
-              opacity: pct > 0 ? 1 : 0.4,
-            }}
-          />
-        </div>
       </div>
     </div>
   );

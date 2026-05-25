@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AvatarAsset, LillySettings } from "../../types";
+import type { AvatarAsset, LillySettings, RepairQueueItem } from "../../types";
 import {
   IMAGE_PROVIDER_PRESETS,
+  isRunPodEndpoint,
   loadLoraLibrary,
   loadLoraSelection,
+  runPodEndpointForWorkflow,
+  runPodWorkflowIdFromEndpoint,
   saveLoraLibrary,
   saveLoraSelection,
   type ImageProviderPreset,
@@ -11,9 +14,12 @@ import {
   type SelectedLora,
 } from "../../data/imageProviders";
 
+type RunPodWorkflow = NonNullable<LillySettings["runpod"]>["workflows"][string];
+
 interface SettingsModalProps {
   open: boolean;
   initialSection?: "provider" | "repair";
+  characterId: string;
   nsfwOn: boolean;
   settings: LillySettings | null;
   editing: boolean;
@@ -24,13 +30,52 @@ interface SettingsModalProps {
   avatarNotice?: { kind: "info" | "success" | "error"; message: string } | null;
   onClose: () => void;
   onSaveAvatarSettings: (patch: Partial<LillySettings["avatar"]>) => Promise<void>;
-  onUpdateAssetMeta: (assetId: string, patch: { hidden?: boolean; is_primary?: boolean; category?: string; slot?: string }) => Promise<void> | void;
+  onUpdateAssetMeta: (assetId: string, patch: { hidden?: boolean; is_primary?: boolean; category?: string; slot?: string; repair_dismissed?: boolean }) => Promise<void> | void;
   onRetryAsset: (asset: AvatarAsset) => Promise<void> | void;
+  onRepairQueueChanged?: () => Promise<void> | void;
+}
+
+interface RunPodStorageEstimate {
+  volume_rate_usd_per_gb_month: number;
+  existing_volume_gb: number;
+  existing_monthly_usd: number;
+  recommended_plan_id: string;
+  core_download_estimated_gb: number;
+  optional_download_estimated_gb: number;
+  recommended_first_download_ids: string[];
+  public_first_download_ids?: string[];
+  token_required_first_download_ids?: string[];
+  defer_until_license_or_budget_clear: string[];
+  plans: Array<{
+    id: string;
+    label: string;
+    size_gb: number;
+    recommended: boolean;
+    monthly_budget: string;
+    description: string;
+    estimated_monthly_usd: number;
+    can_grow_later: boolean;
+    can_shrink_later: boolean;
+  }>;
+}
+
+interface RunPodSetupSummary {
+  status?: LillySettings["runpod"];
+  endpoints?: Array<{ id?: string; name?: string; gpuTypeIds?: string[]; dataCenterIds?: string; workersMin?: number; workersMax?: number; workersStandby?: number; idleTimeout?: number; networkVolumeId?: string; templateId?: string; scalerType?: string; scalerValue?: number }>;
+  volumes?: Array<{ id?: string; name?: string; size?: number; dataCenterId?: string }>;
+  configured_endpoint?: { id?: string; name?: string; gpuTypeIds?: string[]; dataCenterIds?: string; workersMin?: number; workersMax?: number; workersStandby?: number; idleTimeout?: number; networkVolumeId?: string; templateId?: string; scalerType?: string; scalerValue?: number } | null;
+  configured_template?: { id?: string; name?: string; imageName?: string; temporary_image_warning?: boolean; error?: string } | null;
+  endpoint_has_network_volume?: boolean;
+  volume_creation_ready?: boolean;
+  volume_creation_note?: string;
+  storage_estimate?: RunPodStorageEstimate;
+  errors?: { endpoints?: string; volumes?: string };
 }
 
 export function SettingsModal({
   open,
   initialSection = "provider",
+  characterId,
   nsfwOn,
   settings,
   editing,
@@ -43,6 +88,7 @@ export function SettingsModal({
   onSaveAvatarSettings,
   onUpdateAssetMeta,
   onRetryAsset,
+  onRepairQueueChanged,
 }: SettingsModalProps) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -87,6 +133,16 @@ export function SettingsModal({
   const [localLoraError, setLocalLoraError] = useState("");
   const [loraCategoryFilter, setLoraCategoryFilter] = useState<string>("all");
   const [selectedLoraPresetId, setSelectedLoraPresetId] = useState("");
+  const [repairQueue, setRepairQueue] = useState<RepairQueueItem[]>([]);
+  const [repairLoading, setRepairLoading] = useState(false);
+  const [clearingRepair, setClearingRepair] = useState(false);
+  const [repairError, setRepairError] = useState("");
+  const [runpodStatus, setRunpodStatus] = useState<LillySettings["runpod"] | null>(settings?.runpod ?? null);
+  const [runpodEndpoints, setRunpodEndpoints] = useState<NonNullable<RunPodSetupSummary["endpoints"]>>([]);
+  const [runpodVolumes, setRunpodVolumes] = useState<Array<{ id?: string; name?: string; size?: number; dataCenterId?: string }>>([]);
+  const [runpodSetup, setRunpodSetup] = useState<RunPodSetupSummary | null>(null);
+  const [runpodLoading, setRunpodLoading] = useState(false);
+  const [runpodError, setRunpodError] = useState("");
 
   const savedFalKey = settings?.avatar?.fal_api_key ?? settings?.avatar?.api_key ?? null;
 
@@ -148,6 +204,80 @@ export function SettingsModal({
       cancelled = true;
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+    setRepairLoading(true);
+    setRepairError("");
+    (async () => {
+      try {
+        const response = await fetch(`/api/avatar/repair-queue?character_id=${encodeURIComponent(characterId)}`);
+        const data = (await response.json().catch(() => ({}))) as { queue?: RepairQueueItem[]; detail?: string };
+        if (!response.ok) throw new Error(data.detail || "Repair queue unavailable");
+        if (!cancelled) setRepairQueue(Array.isArray(data.queue) ? data.queue : []);
+      } catch (error) {
+        if (!cancelled) {
+          setRepairQueue([]);
+          setRepairError(error instanceof Error ? error.message : "Repair queue unavailable.");
+        }
+      } finally {
+        if (!cancelled) setRepairLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [characterId, open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+    setRunpodLoading(true);
+    setRunpodError("");
+    (async () => {
+      try {
+        const [statusResponse, endpointsResponse, volumesResponse, setupResponse] = await Promise.all([
+          fetch("/api/image/runpod/status"),
+          fetch("/api/image/runpod/endpoints"),
+          fetch("/api/image/runpod/network-volumes"),
+          fetch("/api/image/runpod/setup-summary"),
+        ]);
+        const statusData = (await statusResponse.json().catch(() => ({}))) as LillySettings["runpod"] & { detail?: string };
+        const endpointData = (await endpointsResponse.json().catch(() => ({}))) as {
+          endpoints?: NonNullable<RunPodSetupSummary["endpoints"]>;
+          detail?: string;
+        };
+        const volumeData = (await volumesResponse.json().catch(() => ({}))) as {
+          volumes?: Array<{ id?: string; name?: string; size?: number; dataCenterId?: string }>;
+          detail?: string;
+        };
+        const setupData = (await setupResponse.json().catch(() => ({}))) as RunPodSetupSummary & { detail?: string };
+        if (!statusResponse.ok) throw new Error(statusData.detail || "RunPod status unavailable.");
+        if (!endpointsResponse.ok) throw new Error(endpointData.detail || "RunPod endpoints unavailable.");
+        if (!volumesResponse.ok) throw new Error(volumeData.detail || "RunPod volumes unavailable.");
+        if (!setupResponse.ok) throw new Error(setupData.detail || "RunPod setup summary unavailable.");
+        if (cancelled) return;
+        setRunpodSetup(setupData);
+        setRunpodStatus(setupData.status ?? statusData);
+        setRunpodEndpoints(Array.isArray(setupData.endpoints) ? setupData.endpoints : Array.isArray(endpointData.endpoints) ? endpointData.endpoints : []);
+        setRunpodVolumes(Array.isArray(setupData.volumes) ? setupData.volumes : Array.isArray(volumeData.volumes) ? volumeData.volumes : []);
+      } catch (error) {
+        if (!cancelled) {
+          setRunpodError(error instanceof Error ? error.message : "RunPod setup check failed.");
+          setRunpodStatus(settings?.runpod ?? null);
+          setRunpodEndpoints([]);
+          setRunpodVolumes([]);
+          setRunpodSetup(null);
+        }
+      } finally {
+        if (!cancelled) setRunpodLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, settings?.runpod]);
 
   // Focus management + body scroll lock + Esc handler.
   useEffect(() => {
@@ -300,8 +430,9 @@ export function SettingsModal({
   }, [customLoraScale, localLoraPath, localLoraState]);
 
   const saveProviderConfig = useCallback(async () => {
+    const selectedEndpoints = [draftSfwBase, draftNsfwBase, draftSfwEdit, draftNsfwEdit];
     const patch: Partial<LillySettings["avatar"]> = {
-      provider: "fal",
+      provider: selectedEndpoints.some((endpoint) => isRunPodEndpoint(endpoint)) ? "runpod" : "fal",
       default_model: draftSfwBase || "fal-ai/ideogram/character",
       nsfw_default_model: draftNsfwBase || "fal-ai/flux-lora",
       edit_model: draftSfwEdit || "fal-ai/flux-pro/kontext",
@@ -316,6 +447,32 @@ export function SettingsModal({
   }, [draftFalKey, draftNsfwBase, draftNsfwEdit, draftSfwBase, draftSfwEdit, onSaveAvatarSettings]);
 
   const sortedHealthAssets = useMemo(() => avatarHealthAssets.slice(0, 12), [avatarHealthAssets]);
+  const visibleRepairQueue = useMemo(() => repairQueue.slice(0, 18), [repairQueue]);
+  const clearRepairQueue = useCallback(async () => {
+    if (repairQueue.length === 0 || clearingRepair) return;
+    const itemIds = repairQueue.map((item) => item.item_id).filter(Boolean);
+    const assetIds = Array.from(
+      new Set(repairQueue.map((item) => item.asset_id).filter((assetId): assetId is string => Boolean(assetId)))
+    );
+    setClearingRepair(true);
+    setRepairError("");
+    try {
+      const response = await fetch("/api/avatar/repair-queue/dismiss", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ character_id: characterId, item_ids: itemIds, asset_ids: assetIds }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { detail?: string };
+      if (!response.ok) throw new Error(data.detail || "Could not clear repair items.");
+      const dismissed = new Set(itemIds);
+      setRepairQueue((prev) => prev.filter((item) => !dismissed.has(item.item_id)));
+      await onRepairQueueChanged?.();
+    } catch (error) {
+      setRepairError(error instanceof Error ? error.message : "Could not clear repair items.");
+    } finally {
+      setClearingRepair(false);
+    }
+  }, [characterId, clearingRepair, onRepairQueueChanged, repairQueue]);
   const loraCategories = useMemo(() => {
     const categories = new Set(loraLibrary.map((preset) => preset.category || "custom"));
     return ["all", ...Array.from(categories).sort()];
@@ -331,6 +488,45 @@ export function SettingsModal({
     () => filteredLoraLibrary.find((preset) => preset.id === selectedLoraPresetId) ?? filteredLoraLibrary[0] ?? null,
     [filteredLoraLibrary, selectedLoraPresetId]
   );
+  const runpodWorkflows = useMemo(
+    () =>
+      Object.entries(runpodStatus?.workflows ?? {}).map(([workflowId, workflow]) => ({
+        ...workflow,
+        id: workflow.id || workflowId,
+        engine: workflow.engine || "comfyui",
+      })),
+    [runpodStatus?.workflows]
+  );
+  const runpodFeaturedWorkflows = useMemo(
+    () =>
+      runpodWorkflows
+        .filter((workflow) =>
+          ["lilly_flux2_reference_realism", "lilly_flux_kontext_identity_edit", "lilly_sdxl_realvisxl_private", "lilly_sdxl_anime_illustrious"].includes(workflow.id)
+        )
+        .slice(0, 4),
+    [runpodWorkflows]
+  );
+  const runpodHasKey = Boolean(
+    (runpodStatus as (LillySettings["runpod"] & { has_api_key?: boolean }) | null)?.has_api_key || runpodStatus?.api_key
+  );
+  const runpodStorageEstimate = runpodSetup?.storage_estimate;
+  const runpodRecommendedPlan = runpodStorageEstimate?.plans.find((plan) => plan.id === runpodStorageEstimate.recommended_plan_id);
+  const runpodCoreModels = useMemo(
+    () => [
+      ...(runpodStatus?.model_catalog ?? []).filter((item) => item.download_priority === "core"),
+      ...(runpodStatus?.upscaler_catalog ?? []).filter((item) => item.download_priority === "core"),
+    ],
+    [runpodStatus?.model_catalog, runpodStatus?.upscaler_catalog]
+  );
+  const runpodOptionalModels = useMemo(
+    () => [
+      ...(runpodStatus?.model_catalog ?? []).filter((item) => item.download_priority === "optional"),
+      ...(runpodStatus?.upscaler_catalog ?? []).filter((item) => item.download_priority === "optional"),
+    ],
+    [runpodStatus?.model_catalog, runpodStatus?.upscaler_catalog]
+  );
+  const configuredRunpodEndpoint =
+    runpodSetup?.configured_endpoint ?? runpodEndpoints.find((endpoint) => endpoint.id === runpodStatus?.endpoint_id) ?? null;
 
   useEffect(() => {
     if (!selectedLoraPreset && filteredLoraLibrary[0]) {
@@ -411,9 +607,162 @@ export function SettingsModal({
               <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-amber-100">FAL reality check</div>
               <p className="mt-1">
                 FAL is a useful stopgap while RunPod is unavailable, but it is not a dependable NSFW backend. Adult prompts can be refused by FAL or an upstream model even when Adult Mode is on.
-                RunPod is the intended controlled backend once funded; keep this page focused on FAL presets and LoRA routing until then.
+                RunPod is now configured as the controlled backend lane; FAL stays here for cheap drafts and GPT Image 2 low tests.
               </p>
             </div>
+            <section className="rounded-2xl border border-cyan-300/20 bg-cyan-400/[0.06] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-cyan-100/80">RunPod ComfyUI</div>
+                  <div className="mt-0.5 text-[11px] text-white/55">
+                    {runpodLoading
+                      ? "Checking account setup..."
+                      : runpodError
+                        ? runpodError
+                        : `${runpodEndpoints.length} endpoint${runpodEndpoints.length === 1 ? "" : "s"} · ${runpodVolumes.length} volume${runpodVolumes.length === 1 ? "" : "s"}`}
+                  </div>
+                </div>
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] ${
+                    runpodStatus?.enabled && runpodStatus?.endpoint_id
+                      ? "border-emerald-300/35 bg-emerald-400/10 text-emerald-100"
+                      : "border-amber-300/35 bg-amber-400/10 text-amber-100"
+                  }`}
+                >
+                  {runpodStatus?.enabled && runpodStatus?.endpoint_id ? "ready" : "setup"}
+                </span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-1.5">
+                <RunPodMiniFact label="Key" value={runpodHasKey ? "set" : "missing"} />
+                <RunPodMiniFact label="Endpoint" value={runpodStatus?.endpoint_id || "none"} />
+                <RunPodMiniFact label="Volume" value={runpodVolumes[0]?.name || "none"} />
+              </div>
+              {configuredRunpodEndpoint?.dataCenterIds && (
+                <div className="mt-2 rounded-xl border border-white/8 bg-black/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-white/55">
+                  Create the first volume in one of this endpoint's datacenters:{" "}
+                  <span className="font-semibold text-white/75">{configuredRunpodEndpoint.dataCenterIds}</span>.
+                </div>
+              )}
+              {runpodSetup?.endpoint_has_network_volume && runpodVolumes[0] && (
+                <div className="mt-2 rounded-xl border border-emerald-300/20 bg-emerald-400/[0.07] px-2.5 py-1.5 text-[10px] leading-relaxed text-emerald-50/75">
+                  Volume attached in <span className="font-semibold text-white/80">{runpodVolumes[0].dataCenterId || "RunPod"}</span>.
+                  Model bootstrap jobs can now write to <span className="font-semibold text-white/80">/runpod-volume</span>.
+                </div>
+              )}
+              {runpodSetup?.configured_template?.temporary_image_warning && (
+                <div className="mt-2 rounded-xl border border-rose-300/30 bg-rose-500/[0.08] px-2.5 py-1.5 text-[10px] leading-relaxed text-rose-50/80">
+                  This endpoint is using a temporary Docker image. Replace it with a stable worker image before trusting queued jobs.
+                </div>
+              )}
+              {!runpodSetup?.endpoint_has_network_volume && !configuredRunpodEndpoint?.dataCenterIds && runpodSetup?.volume_creation_note && (
+                <div className="mt-2 rounded-xl border border-amber-300/20 bg-amber-400/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-amber-50/75">
+                  {runpodSetup.volume_creation_note}
+                </div>
+              )}
+              {runpodRecommendedPlan && (
+                <div className="mt-2 rounded-xl border border-emerald-300/20 bg-emerald-400/[0.07] px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-emerald-100/85">Recommended storage</div>
+                    <span className="rounded-full border border-emerald-200/20 bg-black/10 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-emerald-100">
+                      ${runpodRecommendedPlan.estimated_monthly_usd.toFixed(2)}/mo
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[12px] font-semibold text-white">{runpodRecommendedPlan.label}</div>
+                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-white/55">{runpodRecommendedPlan.description}</p>
+                </div>
+              )}
+              {runpodStorageEstimate && (
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  <RunPodMiniFact label="Core set" value={`${runpodStorageEstimate.core_download_estimated_gb} GB`} />
+                  <RunPodMiniFact label="Optional" value={`${runpodStorageEstimate.optional_download_estimated_gb} GB`} />
+                  <RunPodMiniFact label="Existing" value={`$${runpodStorageEstimate.existing_monthly_usd.toFixed(2)}/mo`} />
+                </div>
+              )}
+              {runpodFeaturedWorkflows.length > 0 && (
+                <div className="mt-2 grid gap-1.5">
+                  {runpodFeaturedWorkflows.map((workflow) => (
+                    <div key={workflow.id} className="rounded-xl border border-white/8 bg-black/15 px-2.5 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0 truncate text-[11px] font-semibold text-white">{workflow.label}</div>
+                        <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.16em] text-white/45">
+                          {workflow.model_family}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 line-clamp-1 text-[10px] text-white/50">
+                        {workflow.base_model || workflow.model_repo || workflow.purpose}
+                      </div>
+                      <div className="mt-0.5 line-clamp-1 text-[10px] text-cyan-50/55">
+                        {workflow.framing_guidance || "Use as a ComfyUI workflow profile once the model files are on the endpoint volume."}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <details className="mt-2 rounded-xl border border-white/8 bg-white/[0.015] [&_summary]:cursor-pointer">
+                <summary className="px-2.5 py-1.5 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/45 hover:text-white/70">
+                  Full RunPod setup
+                </summary>
+                <div className="space-y-2 px-2.5 pb-2.5 text-[10px] leading-relaxed text-white/55">
+                  <div>
+                    Existing endpoint: <span className="text-white/75">{configuredRunpodEndpoint?.name || runpodStatus?.endpoint_id || "not selected"}</span>
+                  </div>
+                  <div>
+                    Worker template:{" "}
+                    <span className={runpodSetup?.configured_template?.temporary_image_warning ? "text-rose-100" : "text-white/75"}>
+                      {runpodSetup?.configured_template?.name || configuredRunpodEndpoint?.templateId || "unknown"}
+                    </span>
+                    {runpodSetup?.configured_template?.imageName && (
+                      <span className="text-white/40"> · {runpodSetup.configured_template.imageName}</span>
+                    )}
+                  </div>
+                  <div>
+                    Worker scale:{" "}
+                    <span className="text-white/75">
+                      min {configuredRunpodEndpoint?.workersMin ?? 0} · max {configuredRunpodEndpoint?.workersMax ?? 0} · {configuredRunpodEndpoint?.scalerType || "scaler"} {configuredRunpodEndpoint?.scalerValue ?? ""}
+                    </span>
+                  </div>
+                  {configuredRunpodEndpoint?.dataCenterIds && (
+                    <div>
+                      Endpoint datacenters: <span className="text-white/75">{configuredRunpodEndpoint.dataCenterIds}</span>
+                    </div>
+                  )}
+                  <div>
+                    Network volume: <span className="text-white/75">{runpodVolumes.length > 0 ? `${runpodVolumes[0].name} · ${runpodVolumes[0].size}GB` : "none found; create one before downloading large model sets"}</span>
+                  </div>
+                  <div>
+                    Catalog: <span className="text-white/75">{runpodStatus?.model_catalog?.length ?? 0} model lanes</span> for realistic, identity-edit, anime, and semi-real workflows.
+                  </div>
+                  {runpodStorageEstimate && (
+                    <>
+                      <div className="grid gap-1.5">
+                        {runpodStorageEstimate.plans.map((plan) => (
+                          <div key={plan.id} className="rounded-lg border border-white/8 bg-black/10 px-2 py-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-white/75">{plan.label}</span>
+                              <span className={plan.recommended ? "text-emerald-100" : "text-white/45"}>
+                                ${plan.estimated_monthly_usd.toFixed(2)}/mo
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-white/42">{plan.can_grow_later ? "can grow later" : "fixed"} · cannot shrink later</div>
+                          </div>
+                        ))}
+                      </div>
+                      <div>
+                        Public first download set:{" "}
+                        <span className="text-white/75">
+                          {runpodStorageEstimate.public_first_download_ids?.length ?? runpodCoreModels.length} ready
+                        </span>
+                        . Token/terms required:{" "}
+                        <span className="text-amber-100">
+                          {runpodStorageEstimate.token_required_first_download_ids?.length ?? 0}
+                        </span>
+                        . Optional set: <span className="text-white/75">{runpodOptionalModels.length}</span>.
+                      </div>
+                    </>
+                  )}
+                </div>
+              </details>
+            </section>
             <div className="flex items-center justify-between gap-2">
               <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">
                 Daily model routing
@@ -429,6 +778,8 @@ export function SettingsModal({
                 onChange={setDraftSfwBase}
                 kind="base"
                 tones={["sfw", "either"]}
+                runpodWorkflows={runpodWorkflows}
+                runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
               />
               <ProviderSelect
                 label="NSFW Base"
@@ -436,6 +787,8 @@ export function SettingsModal({
                 onChange={setDraftNsfwBase}
                 kind="base"
                 tones={["nsfw", "either"]}
+                runpodWorkflows={runpodWorkflows}
+                runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
                 highlight
               />
               <ProviderSelect
@@ -444,6 +797,8 @@ export function SettingsModal({
                 onChange={setDraftSfwEdit}
                 kind="edit"
                 tones={["sfw", "either"]}
+                runpodWorkflows={runpodWorkflows}
+                runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
               />
               <ProviderSelect
                 label="NSFW Edit"
@@ -451,6 +806,8 @@ export function SettingsModal({
                 onChange={setDraftNsfwEdit}
                 kind="edit"
                 tones={["nsfw", "either"]}
+                runpodWorkflows={runpodWorkflows}
+                runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
                 highlight
               />
             </div>
@@ -509,7 +866,7 @@ export function SettingsModal({
                     : "Save Provider"}
             </button>
             <p className="text-[11px] leading-relaxed text-white/55">
-              Ideogram is SFW only. FAL LoRA endpoints can use the stack below but may still refuse adult prompts. RunPod will become the controlled lane once it is funded and wired.
+              Ideogram is SFW only. FAL LoRA endpoints can use the stack below but may still refuse adult prompts. GPT Image 2 Low is included for cheap identity-preserving drafts, while RunPod owns the heavier private ComfyUI path.
             </p>
           </section>
 
@@ -783,6 +1140,51 @@ export function SettingsModal({
                 <div className="mt-1 text-lg font-semibold text-white">{avatarHealthSummary.total}</div>
               </div>
             </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Repair Queue v1</div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[9px] uppercase tracking-[0.18em] text-white/35">
+                    {repairLoading ? "loading" : `${repairQueue.length} item${repairQueue.length === 1 ? "" : "s"}`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={repairQueue.length === 0 || clearingRepair || repairLoading}
+                    onClick={() => void clearRepairQueue()}
+                    title="Dismiss the current repair queue without deleting any local image files."
+                    className="rounded-full border border-white/10 bg-white/[0.035] px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-white/65 transition hover:bg-white/10 hover:text-white disabled:opacity-35"
+                  >
+                    {clearingRepair ? "Clearing" : "Clear list"}
+                  </button>
+                </div>
+              </div>
+              {repairError && (
+                <div className="rounded-xl border border-amber-300/35 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-100">
+                  {repairError}
+                </div>
+              )}
+              {visibleRepairQueue.length > 0 ? (
+                <div className="space-y-2">
+                  {visibleRepairQueue.map((item) => (
+                    <RepairQueueItemCard
+                      key={item.item_id}
+                      item={item}
+                      busy={Boolean(item.asset_id && savingAssetMetaId === item.asset_id) || editing}
+                      onUpdateAssetMeta={onUpdateAssetMeta}
+                    />
+                  ))}
+                  {repairQueue.length > visibleRepairQueue.length && (
+                    <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] text-white/50">
+                      {repairQueue.length - visibleRepairQueue.length} more repair items are available after this page.
+                    </div>
+                  )}
+                </div>
+              ) : !repairLoading ? (
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] text-white/55">
+                  No hidden, broken, orphan, missing face-slot, or missing talk-frame items found.
+                </div>
+              ) : null}
+            </div>
             {sortedHealthAssets.length > 0 ? (
               <div className="space-y-2.5">
                 {sortedHealthAssets.map((asset) => {
@@ -867,17 +1269,127 @@ interface ProviderSelectProps {
   onChange: (value: string) => void;
   kind: "base" | "edit";
   tones: ImageProviderPreset["tone"][];
+  runpodWorkflows: RunPodWorkflow[];
+  runpodConfigured: boolean;
   highlight?: boolean;
 }
 
-function ProviderSelect({ label, value, onChange, kind, tones, highlight }: ProviderSelectProps) {
+function repairKindLabel(kind: string) {
+  return kind
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function RunPodMiniFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-white/8 bg-black/15 px-2 py-1.5" title={`${label}: ${value}`}>
+      <div className="text-[8px] font-semibold uppercase tracking-[0.18em] text-white/40">{label}</div>
+      <div className="mt-0.5 truncate text-[10px] font-semibold text-white/80">{value}</div>
+    </div>
+  );
+}
+
+function RepairQueueItemCard({
+  item,
+  busy,
+  onUpdateAssetMeta,
+}: {
+  item: RepairQueueItem;
+  busy: boolean;
+  onUpdateAssetMeta: (assetId: string, patch: { hidden?: boolean; is_primary?: boolean; category?: string; slot?: string; repair_dismissed?: boolean }) => Promise<void> | void;
+}) {
+  const tone =
+    item.severity === "blocked"
+      ? "border-rose-300/35 bg-rose-500/10"
+      : item.severity === "missing"
+        ? "border-amber-300/30 bg-amber-400/10"
+        : "border-white/10 bg-white/[0.02]";
+  const assetId = item.asset_id || (typeof item.affects?.asset_id === "string" ? item.affects.asset_id : "");
+
+  const runAction = (actionId: string) => {
+    if (!assetId) return;
+    if (actionId === "restore") void onUpdateAssetMeta(assetId, { hidden: false });
+    if (actionId === "hide") void onUpdateAssetMeta(assetId, { hidden: true });
+  };
+
+  return (
+    <div className={`rounded-2xl border p-3 ${tone}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-full border border-white/10 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-white/50">
+              {repairKindLabel(item.kind)}
+            </span>
+            <span className="rounded-full border border-white/10 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-white/40">
+              {item.severity}
+            </span>
+          </div>
+          <div className="mt-1 truncate text-[12px] font-semibold text-white">{item.label}</div>
+          <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-white/55" title={item.detail}>
+            {item.detail}
+          </p>
+        </div>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {item.actions.map((action) => {
+          const canRunInline = Boolean(assetId && ["restore", "hide"].includes(action.id));
+          const disabled = busy || !canRunInline;
+          return (
+            <button
+              key={action.id}
+              type="button"
+              disabled={disabled}
+              onClick={() => runAction(action.id)}
+              title={
+                action.requires_confirmation
+                  ? `${action.label} requires explicit confirmation before it can touch files.`
+                  : canRunInline
+                    ? action.label
+                    : `${action.label} is listed for workflow clarity; full action wiring is staged behind the safe repair queue.`
+              }
+              className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-white/65 transition hover:text-white disabled:opacity-45"
+            >
+              {action.label}
+              {action.requires_confirmation ? "!" : ""}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function workflowRecommendedForKind(workflow: RunPodWorkflow, kind: "base" | "edit") {
+  const recommended = new Set((workflow.recommended_for ?? []).map((item) => String(item).toLowerCase()));
+  if (kind === "edit") {
+    return (
+      workflow.supports_image_reference ||
+      ["edit", "repair", "cleanup", "expression_pack", "face_variants", "talking_pack", "mouth_frames"].some((tag) =>
+        recommended.has(tag)
+      )
+    );
+  }
+  return (
+    ["portrait", "new_base", "draft", "adult_private", "scene", "wardrobe", "lora_experiment", "anime"].some((tag) =>
+      recommended.has(tag)
+    ) || !recommended.has("edit")
+  );
+}
+
+function ProviderSelect({ label, value, onChange, kind, tones, runpodWorkflows, runpodConfigured, highlight }: ProviderSelectProps) {
   const options = IMAGE_PROVIDER_PRESETS.filter(
     (preset) => preset.recommendedFor.includes(kind) && tones.includes(preset.tone)
   );
+  const runpodOptions = runpodWorkflows.filter((workflow) => workflowRecommendedForKind(workflow, kind));
   const active = IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === value);
-  const customValue = value && !active ? value : "";
-  const providerFamily = value.startsWith("fal-ai/")
+  const activeRunpod = runPodWorkflowIdFromEndpoint(value);
+  const customValue = value && !active && !activeRunpod ? value : "";
+  const providerFamily = isRunPodEndpoint(value)
+      ? "RunPod"
+      : value.startsWith("fal-ai/")
       ? "FAL"
+      : value.startsWith("openai/")
+        ? "FAL/OpenAI"
       : "Custom";
   const loraSupport = active?.acceptsLoras || value.toLowerCase().includes("lora")
     ? "LoRA capable"
@@ -912,6 +1424,15 @@ function ProviderSelect({ label, value, onChange, kind, tones, highlight }: Prov
             {preset.label}
           </option>
         ))}
+        {runpodOptions.length > 0 && (
+          <optgroup label={runpodConfigured ? "RunPod ComfyUI" : "RunPod ComfyUI (setup needed)"} className="bg-[var(--ink-800)]">
+            {runpodOptions.map((workflow) => (
+              <option key={workflow.id} value={runPodEndpointForWorkflow(workflow.id)} className="bg-[var(--ink-800)]">
+                RunPod · {workflow.label}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
       <div className="flex flex-wrap gap-1">
         <span className="rounded-full border border-white/10 bg-white/[0.035] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-white/48">

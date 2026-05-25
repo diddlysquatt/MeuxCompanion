@@ -366,6 +366,9 @@ class AvatarAssetValidationTests(unittest.TestCase):
         self.assertIsNone(copied["expression_variant_of"])
         self.assertIsNone(copied["expression_key"])
         self.assertFalse(copied["talk_variant"])
+        self.assertEqual(copied["origin_character_id"], "lilly")
+        self.assertEqual(copied["origin_asset_id"], "source_asset")
+        self.assertEqual(copied["asset_role"], "character_base_copy")
         self.assertEqual(target_assets[0]["id"], copied["id"])
 
 

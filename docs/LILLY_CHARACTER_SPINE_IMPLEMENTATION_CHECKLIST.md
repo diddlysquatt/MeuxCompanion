@@ -1,0 +1,252 @@
+# LillyCompanion Character Spine Implementation Checklist
+
+Source: 2026-05-13 review packet.
+
+Rule for this file: only check an item after implementation and fresh verification evidence. Heartbeat automation stays off until every listed item is done.
+
+## Global Preservation Rules
+
+- [ ] Do not resurrect removed providers.
+- [ ] Do not disturb OpenClaw routing; OpenClaw may intercept chat only when `llm.provider == "openclaw"`.
+- [ ] Keep Supermemory and MemPalace separate.
+- [x] Do not expose provider secrets in UI, logs, screenshots, or exports.
+- [ ] Keep local/offline-first behavior where practical.
+- [x] Do not make paid RunPod a dependency for the next slice.
+- [ ] Archive before delete.
+- [ ] Copy assets into new characters by default.
+- [x] Preserve origin links for copied assets.
+
+## P0: Make Character Ownership Real
+
+- [x] P0.1 Add Character Library modal shell.
+  - [x] Rail has `Open Library`.
+  - [x] Modal opens without leaving chat.
+  - [x] Character grid shows all existing characters.
+  - [x] Active character is visually marked.
+  - [x] Switch character works.
+  - [x] No character data is deleted or mutated accidentally.
+- [x] P0.2 Create CharacterCard metadata view.
+  - [x] Show portrait.
+  - [x] Show name.
+  - [x] Show active/recent state.
+  - [x] Show current look.
+  - [x] Show voice label.
+  - [x] Show memory status.
+  - [x] Show visual status.
+  - [x] Show last used timestamp if available.
+- [x] P0.3 Add safe character detail preview pane.
+  - [x] Larger portrait.
+  - [x] Profile summary.
+  - [x] Relationship/memory summary.
+  - [x] Active look.
+  - [x] Asset health.
+  - [x] Buttons: switch, edit dossier, Look Studio, archive.
+  - [x] No destructive action without confirmation.
+- [x] P0.4 Replace rail character switcher with recent strip.
+  - [x] Rail shows current character card.
+  - [x] Shows 3 to 5 recent characters.
+  - [x] `Open Library` is prominent.
+  - [x] Full create/delete/import controls are removed from normal rail view.
+- [x] P0.5 Add Base Image Picker modal v1.
+  - [x] Thumbnail grid of existing usable assets.
+  - [x] Filters by current/all characters.
+  - [x] Owner/source chip.
+  - [x] Selection preview.
+  - [x] Confirm copies asset into target character by default.
+  - [x] Source asset is not deleted or mutated.
+- [x] P0.6 Add minimal Character Dossier shell.
+  - [x] Tabs: Identity, Personality, Visuals, Voice, Memory, State.
+  - [x] Identity tab can edit name, tags, short summary, adult confirmation.
+  - [x] Other tabs can initially be read-only summaries.
+- [x] P0.7 Add character ownership chips to assets.
+  - [x] Owned by.
+  - [x] Copied from.
+  - [x] Shared/orphan status.
+  - [x] Current character compatibility.
+  - [x] Missing metadata falls back to `Owner unknown`.
+- [x] P0.8 Preserve existing verification suite.
+  - [x] `cd frontend; npm run build`
+  - [x] `python -m pytest tests/test_avatar_asset_validation.py tests/test_session_greeting.py tests/test_lilly_settings.py tests/test_provider_services.py tests/test_chat_expression_stream.py tests/test_avatar_expression_variants.py -q`
+  - [x] `cd frontend; npm run smoke:browser`
+  - [x] New browser smoke path: open dashboard, open library, preview/switch/open dossier/open base picker/cancel/return to chat.
+
+## P1: Make Dossier and Look Studio Coherent
+
+- [x] P1.1 Expand Character Dossier fields.
+  - [x] Personality.
+  - [x] Speech style.
+  - [x] Relationship style.
+  - [x] Backstory.
+  - [x] Scenario.
+  - [x] Boundaries.
+  - [x] Visual notes.
+  - [x] Voice notes.
+  - [x] Private creator notes.
+- [x] P1.2 Add per-character memory ownership view.
+  - [x] Local profile count.
+  - [x] Relationship count.
+  - [x] Journal count.
+  - [x] Recall count.
+  - [x] Supermemory live status.
+  - [x] MemPalace archive status.
+  - [x] Export/sync controls.
+- [x] P1.3 Add prompt preview tab.
+  - [x] Identity block.
+  - [x] Personality block.
+  - [x] Relationship block.
+  - [x] Scene block.
+  - [x] Memory block.
+  - [x] Voice/style block.
+  - [x] Safety/boundary block.
+  - [x] No provider keys exposed.
+  - [x] Existing chat routing unchanged.
+- [x] P1.4 Refactor Look Studio task header.
+  - [x] Active character.
+  - [x] Active look.
+  - [x] Current task.
+  - [x] Provider summary.
+  - [x] Adult mode.
+  - [x] Visual health.
+- [x] P1.5 Add Expression Board v1.
+  - [x] Slots display expression names.
+  - [x] Missing/ready state.
+  - [x] Click slot opens assignment/generate options.
+  - [x] Existing expression images appear as candidates.
+  - [x] Pack can be draft or active.
+- [x] P1.6 Add drag/drop assignment.
+  - [x] Drag image tile to expression slot.
+  - [x] Confirm assignment.
+  - [x] Slot updates.
+  - [x] Source asset remains intact.
+  - [x] Assignment persists.
+- [x] P1.7 Add Look Pack detail view.
+  - [x] Cover image.
+  - [x] Base image.
+  - [x] Expression coverage.
+  - [x] Talk coverage.
+  - [x] Outfit/environment tags.
+  - [x] Activate/edit/duplicate/archive actions.
+- [x] P1.8 Add Repair Queue v1.
+  - [x] Broken assets.
+  - [x] Hidden assets.
+  - [x] Orphan assets.
+  - [x] Missing expression slots.
+  - [x] Missing talk frames.
+  - [x] Restore/hide/relink/remove reference/repair slot actions.
+  - [x] Delete requires confirmation.
+
+## P2: Make Provider and LoRA Trustworthy
+
+- [ ] P2.1 Build Provider Routing matrix.
+  - [ ] Job type.
+  - [ ] Provider.
+  - [ ] Endpoint.
+  - [ ] Adult support.
+  - [ ] LoRA support.
+  - [ ] Status.
+  - [ ] Risk.
+  - [ ] No removed provider references.
+- [x] P2.2 Add `Next Job Will Send` summary.
+  - [x] Provider.
+  - [x] Endpoint.
+  - [x] Input source.
+  - [x] Reference image.
+  - [x] Adult mode.
+  - [x] LoRA support.
+  - [x] Active LoRAs sent/not sent.
+  - [x] Destination.
+  - [x] Refusal risk.
+- [ ] P2.3 LoRA Library cards.
+  - [ ] Source.
+  - [ ] Status.
+  - [ ] Compatibility.
+  - [ ] Trigger words.
+  - [ ] Scale.
+  - [ ] Delete.
+  - [ ] Test/validate.
+  - [ ] Missing URL/path warnings.
+- [ ] P2.4 Active LoRA stack drawer.
+  - [ ] Add/remove LoRA.
+  - [ ] Reorder stack.
+  - [ ] Scale slider.
+  - [ ] Trigger words visible.
+  - [ ] Save stack preset.
+  - [ ] Incompatible LoRA disabled with reason.
+- [ ] P2.5 Draft generation jobs.
+  - [x] Generated assets land in Drafts.
+  - [ ] Accept.
+  - [ ] Reject.
+  - [ ] Tag.
+  - [ ] Assign to pack.
+  - [ ] Set as base.
+  - [ ] Reject does not delete physical file unless confirmed.
+- [ ] P2.6 Expression pack batch generation metadata.
+  - [ ] Base asset.
+  - [ ] Prompt.
+  - [ ] Provider.
+  - [ ] Model.
+  - [ ] LoRA stack.
+  - [ ] Seed.
+  - [ ] Status.
+  - [ ] Partial generation creates draft partial pack.
+  - [ ] Active pack remains unchanged.
+
+## P3: Immersive Systems After the Spine Is Stable
+
+- [ ] P3.1 Scene Card system.
+  - [ ] Place.
+  - [ ] Mood.
+  - [ ] Outfit.
+  - [ ] Props.
+  - [ ] Goal.
+  - [ ] Memory notes.
+  - [ ] Visual prompt fragments.
+  - [ ] Active scene updates rail, chat context, and generation summary.
+- [ ] P3.2 Inventory / artifact system.
+  - [ ] Create item.
+  - [ ] Link to character.
+  - [ ] Link to memory.
+  - [ ] Mark active in scene.
+  - [ ] Prevent cross-character leakage unless shared.
+- [ ] P3.3 Places / environments library.
+  - [ ] Create place.
+  - [ ] Add prompt fragments.
+  - [ ] Add background/asset.
+  - [ ] Activate place in scene.
+  - [ ] Use place in generation summary.
+- [ ] P3.4 Activities drawer.
+  - [ ] Photo album curation.
+  - [ ] Expression calibration.
+  - [ ] Choose-a-look.
+  - [ ] Memory scrapbook.
+  - [ ] Scene builder.
+  - [ ] Cancel without mutation.
+- [ ] P3.5 Relationship milestones.
+  - [ ] Create milestone.
+  - [ ] Link image/memory/scene.
+  - [ ] Show in dossier.
+  - [ ] Optional rail highlight.
+  - [ ] Linked memory remains separate from raw journal.
+
+## Verification Log
+
+- [x] Initial checklist file created.
+- [x] P0 tests added and observed failing before implementation.
+- [x] P0 tests pass after implementation.
+- [x] Frontend build passes.
+- [x] Focused backend tests pass.
+- [x] Browser smoke passes.
+- [x] Browser smoke asserts Look Studio ownership chips render.
+- [x] Copied base-image assets preserve origin character and origin asset metadata.
+- [x] Dossier expanded fields save and reload through backend tests.
+- [x] Memory profile endpoint reports local bucket counts separately from Supermemory and MemPalace.
+- [x] Prompt preview endpoint exposes prompt blocks without private creator notes.
+- [x] Browser smoke covers Dossier fields, Memory ownership, Prompt Preview, Look Studio task header, and Expression Board.
+- [x] OpenClaw provider guard verified unchanged.
+- [x] Focused visual-trust tests pass: `tests/test_generation_route_summary.py`, `tests/test_expression_slot_assignment.py`, `tests/test_repair_queue.py`, `tests/test_look_pack_detail.py`, `tests/test_asset_origin_consistency.py`.
+- [x] Full requested backend slice command passes: 59 tests.
+- [x] `Next Job Will Send` Browser check shows provider, endpoint, input, adult state, LoRA sent/ignored, destination `Drafts`, and no Lilly prompt drift for non-Lilly active character.
+- [x] Repair Queue v1 Browser check hits the new API and renders broken/hidden/orphan/missing queue actions without provider secrets.
+- [x] Look Pack detail Browser check shows cover, base, expression coverage, talk coverage, generation history, and activate/edit/duplicate/archive actions.
+- [x] Browser smoke now asserts `Next Job Will Send`, `Drafts`, ownership chips, and no cross-character Lilly canonical prompt drift.
+- [ ] Heartbeat automation created only after all checklist items are complete.

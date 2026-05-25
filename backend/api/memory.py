@@ -35,6 +35,21 @@ def _resolve_profile_character_id(explicit_character_id: str | None = None) -> s
     return configured or "lilly"
 
 
+def _local_memory_counts(character_id: str) -> dict:
+    memories = list_memories(character_id, limit=0)
+    counts = {"profile": 0, "journal": 0, "relationship": 0, "total": 0}
+    for memory in memories:
+        memory_type = memory.get("type")
+        if memory_type == "semantic":
+            counts["profile"] += 1
+        elif memory_type == "episodic":
+            counts["journal"] += 1
+        elif memory_type == "reflections":
+            counts["relationship"] += 1
+        counts["total"] += 1
+    return counts
+
+
 @router.get("/api/memory/profile")
 def get_lilly_memory_profile(character_id: str | None = Query(default=None)):
     resolved_character_id = _resolve_profile_character_id(character_id)
@@ -54,6 +69,7 @@ def get_lilly_memory_profile(character_id: str | None = Query(default=None)):
     return {
         "character_id": resolved_character_id,
         **shadow,
+        "local_memory_counts": _local_memory_counts(resolved_character_id),
         "supermemory": supermemory,
         "mempalace": mempalace_status(resolved_character_id),
     }
@@ -101,6 +117,13 @@ def export_mempalace_memory(character_id: str):
     _require_character(character_id)
     ensure_memory_store(character_id)
     return export_character_memory_for_mempalace(character_id)
+
+
+@router.post("/api/memory/{character_id}/mempalace/sync")
+def sync_mempalace_memory(character_id: str):
+    _require_character(character_id)
+    ensure_memory_store(character_id)
+    return sync_character_memory_to_mempalace(character_id, reason="dossier_memory_sync")
 
 
 class MemoryClearRequest(BaseModel):

@@ -14,6 +14,17 @@ LIVE2D_MODEL_MAPPINGS_DIR = ROOT_DIR / "models" / "live2d_mappings"
 VRM_MODELS_DIR = ROOT_DIR / "models" / "vrm"
 DEFAULT_OPENCLAW_WORKSPACE = Path(r"\\wsl.localhost\Ubuntu\home\timse\.openclaw-telegram\workspace")
 CONFIG_SOURCE_TYPE = "config"
+DOSSIER_TEXT_FIELDS = (
+    "personality",
+    "speech_style",
+    "relationship_style",
+    "backstory",
+    "scenario",
+    "boundaries",
+    "visual_notes",
+    "voice_notes",
+    "private_creator_notes",
+)
 
 # Standard VRM blend shape expressions
 VRM_EXPRESSIONS = ["happy", "angry", "sad", "relaxed", "surprised"]
@@ -54,6 +65,13 @@ def _normalize_config_character(record: dict) -> dict:
     tone_blurb = str(record.get("tone_blurb") or "").strip()
     seed_identity_text = str(record.get("seed_identity_text") or "").strip()
     avatar_prompt = str(record.get("avatar_prompt") or "").strip()
+    tags = [
+        str(tag).strip()
+        for tag in (record.get("tags") or [])
+        if str(tag).strip()
+    ]
+    short_summary = str(record.get("short_summary") or record.get("tagline") or "").strip()
+    adult_confirmed = bool(record.get("adult_confirmed"))
     voice = str(record.get("voice") or "alloy").strip() or "alloy"
     live2d_model = str(record.get("live2d_model") or record.get("avatar_model") or "haru").strip() or "haru"
     default_emotion = str(record.get("default_emotion") or "neutral").strip() or "neutral"
@@ -71,12 +89,15 @@ def _normalize_config_character(record: dict) -> dict:
     if system_prompt:
         prompt_sections["legacy"] = system_prompt
 
-    return {
+    normalized = {
         "id": character_id,
         "name": name,
         "tone_blurb": tone_blurb,
         "seed_identity_text": seed_identity_text,
         "avatar_prompt": avatar_prompt,
+        "tags": tags,
+        "short_summary": short_summary,
+        "adult_confirmed": adult_confirmed,
         "live2d_model": live2d_model,
         "voice": voice,
         "default_emotion": default_emotion,
@@ -85,6 +106,13 @@ def _normalize_config_character(record: dict) -> dict:
         "source_type": CONFIG_SOURCE_TYPE,
         "raw_content": system_prompt,
     }
+    for field in DOSSIER_TEXT_FIELDS:
+        normalized[field] = str(record.get(field) or "").strip()
+    return normalized
+
+
+def _with_dossier_public_fields(character: dict) -> dict:
+    return {field: str(character.get(field) or "").strip() for field in DOSSIER_TEXT_FIELDS}
 
 
 def _list_config_characters() -> list[dict]:
@@ -232,7 +260,11 @@ def list_characters() -> list[dict]:
             "live2d_model": lilly_overlay["live2d_model"],
             "voice": lilly_overlay["voice"],
             "default_emotion": lilly_overlay["default_emotion"],
+            "tags": lilly_overlay.get("tags", []),
+            "short_summary": lilly_overlay.get("short_summary", ""),
+            "adult_confirmed": bool(lilly_overlay.get("adult_confirmed")),
             "source_type": lilly_overlay["source_type"],
+            **_with_dossier_public_fields(lilly_overlay),
         }
 
     for character_id, path, source_type in _iter_character_sources():
@@ -246,7 +278,11 @@ def list_characters() -> list[dict]:
             "live2d_model": character["live2d_model"],
             "voice": character["voice"],
             "default_emotion": character["default_emotion"],
+            "tags": character.get("tags", []),
+            "short_summary": character.get("short_summary", ""),
+            "adult_confirmed": bool(character.get("adult_confirmed")),
             "source_type": character["source_type"],
+            **_with_dossier_public_fields(character),
         }
 
     for character in _list_config_characters():
@@ -256,7 +292,11 @@ def list_characters() -> list[dict]:
             "live2d_model": character["live2d_model"],
             "voice": character["voice"],
             "default_emotion": character["default_emotion"],
+            "tags": character.get("tags", []),
+            "short_summary": character.get("short_summary", ""),
+            "adult_confirmed": bool(character.get("adult_confirmed")),
             "source_type": character["source_type"],
+            **_with_dossier_public_fields(character),
         }
 
     ordered: list[dict] = []
@@ -354,6 +394,73 @@ def create_config_character(
     if not created:
         raise RuntimeError(f"Failed to create character: {character_id}")
     return created
+
+
+def update_config_character_dossier(
+    character_id: str,
+    *,
+    name: str | None = None,
+    tags: list[str] | None = None,
+    short_summary: str | None = None,
+    adult_confirmed: bool | None = None,
+    personality: str | None = None,
+    speech_style: str | None = None,
+    relationship_style: str | None = None,
+    backstory: str | None = None,
+    scenario: str | None = None,
+    boundaries: str | None = None,
+    visual_notes: str | None = None,
+    voice_notes: str | None = None,
+    private_creator_notes: str | None = None,
+) -> dict:
+    records = _load_config_character_records()
+    normalized_target = _slugify(character_id)
+    for record in records:
+        record_id = _slugify(str(record.get("id") or record.get("name") or "character"))
+        if record_id != normalized_target:
+            continue
+        if name is not None:
+            cleaned_name = str(name).strip()
+            if not cleaned_name:
+                raise ValueError("Name is required.")
+            record["name"] = cleaned_name
+        if tags is not None:
+            cleaned_tags: list[str] = []
+            seen_tags: set[str] = set()
+            for tag in tags:
+                cleaned = str(tag).strip()
+                key = cleaned.lower()
+                if not cleaned or key in seen_tags:
+                    continue
+                cleaned_tags.append(cleaned)
+                seen_tags.add(key)
+            record["tags"] = cleaned_tags
+        if short_summary is not None:
+            record["short_summary"] = str(short_summary).strip()
+        if adult_confirmed is not None:
+            record["adult_confirmed"] = bool(adult_confirmed)
+        text_updates = {
+            "personality": personality,
+            "speech_style": speech_style,
+            "relationship_style": relationship_style,
+            "backstory": backstory,
+            "scenario": scenario,
+            "boundaries": boundaries,
+            "visual_notes": visual_notes,
+            "voice_notes": voice_notes,
+            "private_creator_notes": private_creator_notes,
+        }
+        for field, value in text_updates.items():
+            if value is not None:
+                record[field] = str(value).strip()
+        _save_config_characters(records)
+        _char_cache.pop(normalized_target, None)
+        updated = load_character(normalized_target)
+        if not updated:
+            raise RuntimeError(f"Failed to reload character: {normalized_target}")
+        return updated
+
+    raise ValueError("Only config-backed characters can be edited from the dossier.")
 
 
 def set_character_live2d_model(character_id: str, live2d_model: str) -> dict:
@@ -529,6 +636,39 @@ DEFAULT_PARAMS = {
 }
 
 
+def _friendly_live2d_name(value: str) -> str:
+    normalized = re.sub(r"\.model3\.json$", "", str(value or ""), flags=re.IGNORECASE)
+    normalized = re.sub(r"^(eikanya_|galgame_live2d_|live2d_)", "", normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r"[_\-.]+", " ", normalized)
+    tokens = [
+        token
+        for token in normalized.split()
+        if token
+        and token.lower() not in {"adult", "galgame", "live2d", "model", "model3"}
+        and not re.fullmatch(r"\d{6}", token)
+        and not re.fullmatch(r"rj\d+", token.lower())
+    ]
+    deduped: list[str] = []
+    for token in tokens:
+        if deduped and token.lower() == deduped[-1].lower():
+            continue
+        deduped.append(token)
+    visible = deduped[-5:] if len(deduped) > 5 else deduped
+    label = " ".join(visible).strip()
+    return label.title() if label else "Live2D Rig"
+
+
+def _live2d_display_name(model_dir: Path, model3_path: Path, model_data: dict) -> str:
+    for key in ("Name", "name"):
+        value = model_data.get(key) if isinstance(model_data, dict) else None
+        if isinstance(value, str) and value.strip():
+            return _friendly_live2d_name(value)
+    stem = model3_path.name.replace(".model3.json", "")
+    if stem.lower() not in {"model", "runtime", "avatar"} and not re.fullmatch(r"[a-z]?\d+[a-z]?", stem.lower()):
+        return _friendly_live2d_name(stem)
+    return _friendly_live2d_name(model_dir.name)
+
+
 def _read_json_file(path: Path | None) -> dict:
     if not path or not path.exists():
         return {}
@@ -581,8 +721,37 @@ def _inspect_live2d_model(model_dir: Path, model3_path: Path) -> dict:
         if isinstance(group_name, str) and isinstance(items, list) and items
     )
     motion_count = sum(len(items) for items in motions.values() if isinstance(items, list))
+    missing_files: list[str] = []
+
+    def check_ref(reference: object) -> None:
+        if not isinstance(reference, str) or not reference.strip():
+            return
+        rel = reference.replace("\\", "/").strip()
+        candidate = (model3_path.parent / rel).resolve()
+        try:
+            candidate.relative_to(model3_path.parent.resolve())
+        except ValueError:
+            missing_files.append(rel)
+            return
+        if not candidate.exists():
+            missing_files.append(rel)
+
+    check_ref(refs.get("Moc") if isinstance(refs, dict) else None)
+    check_ref(refs.get("Physics") if isinstance(refs, dict) else None)
+    check_ref(refs.get("Pose") if isinstance(refs, dict) else None)
+    textures = refs.get("Textures", []) if isinstance(refs, dict) else []
+    if isinstance(textures, list):
+        for texture in textures:
+            check_ref(texture)
+    if isinstance(expressions, list):
+        for expression in expressions:
+            if isinstance(expression, dict):
+                check_ref(expression.get("File"))
 
     return {
+        "display_name": _live2d_display_name(model_dir, model3_path, model_data),
+        "load_ready": not missing_files and bool(refs.get("Moc")) and bool(textures),
+        "missing_files": sorted(set(missing_files)),
         "has_lipsync": bool(lip_sync_ids),
         "lip_sync_params": lip_sync_ids,
         "expression_count": len(expressions) if isinstance(expressions, list) else 0,
@@ -633,8 +802,35 @@ def _write_companion_model_mapping(model_id: str, mapping: dict) -> None:
 
 def _auto_generate_mapping(model_id: str) -> dict:
     """Create companion-owned Live2D canvas params without editing vendor rigs."""
-    mapping = {"params": DEFAULT_PARAMS}
+    params = dict(DEFAULT_PARAMS)
+    model_dir = MODELS_DIR / model_id
+    model3_path = _find_model3_json(model_dir) if model_dir.exists() else None
+    if model3_path:
+        capabilities = _inspect_live2d_model(model_dir, model3_path)
+        lip_sync_params = capabilities.get("lip_sync_params") if isinstance(capabilities, dict) else []
+        if lip_sync_params:
+            params["mouthOpen"] = str(lip_sync_params[0])
+    mapping = {"params": params}
     _write_companion_model_mapping(model_id, mapping)
+    return mapping
+
+
+def _with_detected_lipsync_mapping(model_id: str, mapping: dict) -> dict:
+    model_dir = MODELS_DIR / model_id
+    model3_path = _find_model3_json(model_dir) if model_dir.exists() else None
+    if not model3_path:
+        return mapping
+    capabilities = _inspect_live2d_model(model_dir, model3_path)
+    lip_sync_params = capabilities.get("lip_sync_params") if isinstance(capabilities, dict) else []
+    if not lip_sync_params:
+        return mapping
+    params = dict(mapping.get("params") or {})
+    current = str(params.get("mouthOpen") or "")
+    detected = str(lip_sync_params[0])
+    if not current or current == DEFAULT_PARAMS["mouthOpen"]:
+        params["mouthOpen"] = detected
+        mapping = {**mapping, "params": params}
+        _write_companion_model_mapping(model_id, mapping)
     return mapping
 
 
@@ -653,12 +849,13 @@ def load_model_mapping(model_id: str) -> dict:
     if companion_mapping_path.exists():
         mapping = _read_model_mapping(companion_mapping_path)
         if mapping:
-            return mapping
+            return _with_detected_lipsync_mapping(model_id, mapping)
 
     legacy_mapping_path = model_dir / "mapping.json"
     if legacy_mapping_path.exists():
         mapping = _read_model_mapping(legacy_mapping_path)
         if mapping:
+            mapping = _with_detected_lipsync_mapping(model_id, mapping)
             _write_companion_model_mapping(model_id, mapping)
             return mapping
 
@@ -684,6 +881,7 @@ def list_all_models() -> list[dict]:
                 models.append({
                     "id": model_dir.name,
                     "type": "live2d",
+                    "display_name": capabilities.get("display_name") or _friendly_live2d_name(model_dir.name),
                     "model_file": model3_path.name,
                     "path": f"/static/live2d/{rel_path.as_posix()}",
                     "mapping": mapping,

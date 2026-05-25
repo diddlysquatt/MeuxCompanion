@@ -32,6 +32,9 @@ class ProviderServiceTests(unittest.TestCase):
         self.assertIn("lilly_flux_lora_portrait", status["workflows"])
         self.assertGreaterEqual(len(status["workflows"]), 8)
         self.assertTrue(status["lora_registry"])
+        self.assertTrue(status["model_catalog"])
+        self.assertTrue(status["upscaler_catalog"])
+        self.assertIn("model_key", status["workflows"]["lilly_flux_lora_portrait"])
 
     def test_runpod_submit_uses_endpoint_without_exposing_key(self):
         response = Mock()
@@ -51,18 +54,34 @@ class ProviderServiceTests(unittest.TestCase):
                     }
                 },
             ), patch.object(runpod_image.requests, "post", return_value=response) as post:
-                result = runpod_image.submit_comfy_job(prompt="adult fictional companion portrait")
+                result = runpod_image.submit_comfy_job(
+                    prompt="adult fictional companion portrait",
+                    client_metadata={
+                        "job_kind": "expression",
+                        "character_id": "jane",
+                        "expression_key": "blush",
+                    },
+                )
                 self.assertTrue(Path(result["local_record"]["path"]).exists())
 
             self.assertEqual(result["id"], "job_123")
             self.assertEqual(post.call_args.args[0], "https://api.runpod.ai/v2/endpoint_123/run")
             self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer rpa_secret")
             self.assertIn("workflow", post.call_args.kwargs["json"]["input"])
+            self.assertEqual(
+                post.call_args.kwargs["json"]["input"]["metadata"]["client"]["expression_key"],
+                "blush",
+            )
+            self.assertEqual(
+                post.call_args.kwargs["json"]["input"]["metadata"]["client"]["character_id"],
+                "jane",
+            )
             self.assertIn("local_record", result)
 
     def test_runpod_status_persists_completed_outputs(self):
         status_response = Mock()
         status_response.raise_for_status.return_value = None
+        status_response.status_code = 200
         status_response.json.return_value = {
             "id": "job_456",
             "status": "COMPLETED",
@@ -85,9 +104,35 @@ class ProviderServiceTests(unittest.TestCase):
                 result = runpod_image.get_job_status("job_456")
                 self.assertTrue(Path(result["local_record"]["assets"][0]["path"]).exists())
 
-            self.assertEqual(result["status"], "COMPLETED")
-            assets = result["local_record"]["assets"]
+        self.assertEqual(result["status"], "COMPLETED")
+        assets = result["local_record"]["assets"]
         self.assertEqual(len(assets), 1)
+
+    def test_runpod_missing_remote_job_is_persisted_as_expired(self):
+        missing_response = Mock()
+        missing_response.status_code = 404
+        missing_response.json.return_value = {"error": "not found"}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(
+                runpod_image,
+                "load_config",
+                return_value={
+                    "runpod": {
+                        "api_key": "rpa_secret",
+                        "endpoint_id": "endpoint_123",
+                        "base_url": "https://api.runpod.ai/v2",
+                        "default_workflow": "lilly_flux_lora_portrait",
+                        "result_dir": tmpdir,
+                    }
+                },
+            ), patch.object(runpod_image.requests, "get", return_value=missing_response):
+                result = runpod_image.get_job_status("missing_job")
+                refreshed = runpod_image.list_local_jobs()
+
+        self.assertEqual(result["status"], "EXPIRED_OR_PURGED")
+        self.assertIn("purged", result["error"])
+        self.assertEqual(refreshed[0]["status"], "EXPIRED_OR_PURGED")
+        self.assertNotIn("rpa_secret", str(result))
 
     def test_comfy_payload_substitutes_prompt_controls_and_loras(self):
         with patch.object(
@@ -131,6 +176,44 @@ class ProviderServiceTests(unittest.TestCase):
         self.assertEqual(payload["input"]["metadata"]["workflow_id"], "lilly_flux_lora_portrait")
         self.assertIn("workflow_sha256", payload["input"]["metadata"])
         self.assertIn("workflow_version", payload["input"]["metadata"])
+
+    def test_runpod_network_volume_listing_is_sanitized(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = [
+            {
+                "id": "vol_123",
+                "name": "lilly-models",
+                "size": 250,
+                "dataCenterId": "US-KS-2",
+                "internalPath": "/secret/path",
+            }
+        ]
+        with patch.object(
+            runpod_image,
+            "load_config",
+            return_value={"runpod": {"api_key": "rpa_secret", "endpoint_id": "endpoint_123"}},
+        ), patch.object(runpod_image.requests, "get", return_value=response):
+            volumes = runpod_image.list_network_volumes()
+
+        self.assertEqual(volumes[0]["id"], "vol_123")
+        self.assertNotIn("internalPath", volumes[0])
+        self.assertNotIn("rpa_secret", str(volumes))
+
+    def test_runpod_storage_estimate_has_budget_sane_plans(self):
+        estimate = runpod_image.build_runpod_storage_estimate([])
+
+        self.assertEqual(estimate["recommended_plan_id"], "balanced_200gb")
+        plans = {plan["id"]: plan for plan in estimate["plans"]}
+        self.assertEqual(plans["starter_100gb"]["estimated_monthly_usd"], 7.0)
+        self.assertEqual(plans["core_150gb"]["estimated_monthly_usd"], 10.5)
+        self.assertEqual(plans["balanced_200gb"]["estimated_monthly_usd"], 14.0)
+        self.assertEqual(plans["full_250gb"]["estimated_monthly_usd"], 17.5)
+        self.assertFalse(plans["balanced_200gb"]["can_shrink_later"])
+        self.assertIn("qwen_image_edit_identity", estimate["recommended_first_download_ids"])
+        self.assertIn("qwen_image_edit_identity", estimate["public_first_download_ids"])
+        self.assertIn("flux1_kontext_dev_edit", estimate["token_required_first_download_ids"])
+        self.assertNotIn("flux1_kontext_dev_edit", estimate["public_first_download_ids"])
 
     def test_comfy_profile_defaults_and_lora_validation(self):
         with patch.object(
@@ -213,6 +296,24 @@ class ProviderServiceTests(unittest.TestCase):
         self.assertEqual(payload["loras"][0]["path"], "https://example.test/lora.safetensors")
         self.assertNotIn("enable_safety_checker", non_lora_payload)
         self.assertNotIn("loras", non_lora_payload)
+
+    def test_gpt_image_2_low_payload_uses_low_quality_and_reference_list(self):
+        payload = avatar_assets._payload_for_model(
+            "openai/gpt-image-2/edit",
+            {
+                "prompt": "same character, expression-only variant",
+                "image_url": "https://example.test/reference.png",
+                "negative_prompt": "bad anatomy",
+            },
+            loras=[{"path": "https://example.test/lora.safetensors", "scale": 0.8}],
+        )
+
+        self.assertEqual(payload["quality"], "low")
+        self.assertEqual(payload["image_size"], "auto")
+        self.assertEqual(payload["image_urls"], ["https://example.test/reference.png"])
+        self.assertNotIn("image_url", payload)
+        self.assertNotIn("negative_prompt", payload)
+        self.assertNotIn("loras", payload)
 
     def test_xai_realtime_token_request_uses_server_key_only(self):
         response = Mock()

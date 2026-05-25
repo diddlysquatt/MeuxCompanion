@@ -12,13 +12,44 @@ from backend.services.character import (
     list_characters,
     load_character,
     set_character_live2d_model,
+    update_config_character_dossier,
 )
 from backend.services.memory_store import delete_memory_store
+from backend.services.prompt_builder import build_chat_prompt
 from backend.services.session_store import delete_session_records
 from backend.services.shadow_memory import delete_shadow_memory
 from backend.services.supermemory_client import reset_supermemory_container
 
 router = APIRouter()
+
+DOSSIER_TEXT_FIELDS = (
+    "personality",
+    "speech_style",
+    "relationship_style",
+    "backstory",
+    "scenario",
+    "boundaries",
+    "visual_notes",
+    "voice_notes",
+    "private_creator_notes",
+)
+
+
+def _public_character(character: dict) -> dict:
+    body = {
+        "id": character["id"],
+        "name": character["name"],
+        "live2d_model": character["live2d_model"],
+        "voice": character["voice"],
+        "default_emotion": character["default_emotion"],
+        "tags": character.get("tags", []),
+        "short_summary": character.get("short_summary", ""),
+        "adult_confirmed": bool(character.get("adult_confirmed")),
+        "source_type": character.get("source_type"),
+    }
+    for field in DOSSIER_TEXT_FIELDS:
+        body[field] = str(character.get(field) or "").strip()
+    return body
 
 
 @router.get("/api/characters")
@@ -51,12 +82,76 @@ def get_character(character_id: str):
     character = load_character(character_id)
     if not character:
         raise HTTPException(status_code=404, detail="Character not found")
+    return _public_character(character)
+
+
+@router.get("/api/characters/{character_id}/prompt-preview")
+def get_character_prompt_preview(character_id: str):
+    try:
+        prompt = build_chat_prompt(character_id, "current relationship context", history_limit=0, memory_limit=4)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    character = prompt["character"]
+    sections = prompt["sections"]
+    state = sections.get("state") or {}
+    visual_state = state.get("visual_state") or {}
+    blocks = {
+        "identity": "\n".join(
+            part
+            for part in [
+                f"Name: {character.get('name', character_id)}",
+                f"Summary: {character.get('short_summary', '')}".strip(),
+                f"Tags: {', '.join(character.get('tags') or [])}" if character.get("tags") else "",
+                f"Adult confirmed: {'yes' if character.get('adult_confirmed') else 'no'}",
+            ]
+            if part
+        ),
+        "personality": "\n".join(
+            part
+            for part in [
+                character.get("personality", ""),
+                f"Speech: {character.get('speech_style', '')}" if character.get("speech_style") else "",
+                f"Backstory: {character.get('backstory', '')}" if character.get("backstory") else "",
+            ]
+            if part
+        ) or "No expanded personality fields yet.",
+        "relationship": "\n".join(
+            part
+            for part in [
+                character.get("relationship_style", ""),
+                state.get("relationship_summary", ""),
+                f"Trust {state.get('trust', 0):.2f} / affection {state.get('affection', 0):.2f}",
+            ]
+            if part
+        ),
+        "scene": "\n".join(
+            part
+            for part in [
+                character.get("scenario", ""),
+                f"Mood: {state.get('mood', 'neutral')} / energy {state.get('energy', 0):.2f}",
+                f"Active look: {visual_state.get('outfit_name') or visual_state.get('category') or 'not set'}",
+            ]
+            if part
+        ),
+        "memory": sections.get("memory_prompt") or "No relevant memory block for this preview query.",
+        "voice_style": "\n".join(
+            part
+            for part in [
+                f"Voice: {character.get('voice', 'not set')}",
+                character.get("voice_notes", ""),
+            ]
+            if part
+        ),
+        "safety_boundary": character.get("boundaries", "") or "No character-specific boundaries saved.",
+    }
     return {
-        "id": character["id"],
-        "name": character["name"],
-        "live2d_model": character["live2d_model"],
-        "voice": character["voice"],
-        "default_emotion": character["default_emotion"],
+        "character_id": character["id"],
+        "blocks": blocks,
+        "debug": {
+            "private_creator_notes_injected": False,
+            "history_messages": len(sections.get("history") or []),
+            "relevant_memory_count": len(sections.get("relevant_memories") or []),
+        },
     }
 
 
@@ -95,6 +190,22 @@ class UpdateLive2DModelRequest(BaseModel):
     live2d_model: str
 
 
+class UpdateCharacterDossierRequest(BaseModel):
+    name: Optional[str] = None
+    tags: Optional[list[str]] = None
+    short_summary: Optional[str] = None
+    adult_confirmed: Optional[bool] = None
+    personality: Optional[str] = None
+    speech_style: Optional[str] = None
+    relationship_style: Optional[str] = None
+    backstory: Optional[str] = None
+    scenario: Optional[str] = None
+    boundaries: Optional[str] = None
+    visual_notes: Optional[str] = None
+    voice_notes: Optional[str] = None
+    private_creator_notes: Optional[str] = None
+
+
 @router.post("/api/characters/create")
 def create_new_character(body: CreateCharacterRequest):
     char_id = create_character(
@@ -122,14 +233,7 @@ def create_config_character_endpoint(body: CreateConfigCharacterRequest):
         voice=body.voice,
         default_emotion=body.default_emotion,
     )
-    return {
-        "id": character["id"],
-        "name": character["name"],
-        "live2d_model": character["live2d_model"],
-        "voice": character["voice"],
-        "default_emotion": character["default_emotion"],
-        "source_type": character["source_type"],
-    }
+    return _public_character(character)
 
 
 @router.post("/api/characters/{character_id}/activate")
@@ -155,6 +259,30 @@ def update_character_live2d_model_endpoint(character_id: str, body: UpdateLive2D
         "default_emotion": character["default_emotion"],
         "source_type": character["source_type"],
     }
+
+
+@router.patch("/api/characters/{character_id}/dossier")
+def update_character_dossier_endpoint(character_id: str, body: UpdateCharacterDossierRequest):
+    try:
+        character = update_config_character_dossier(
+            character_id,
+            name=body.name,
+            tags=body.tags,
+            short_summary=body.short_summary,
+            adult_confirmed=body.adult_confirmed,
+            personality=body.personality,
+            speech_style=body.speech_style,
+            relationship_style=body.relationship_style,
+            backstory=body.backstory,
+            scenario=body.scenario,
+            boundaries=body.boundaries,
+            visual_notes=body.visual_notes,
+            voice_notes=body.voice_notes,
+            private_creator_notes=body.private_creator_notes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _public_character(character)
 
 
 @router.delete("/api/characters/{character_id}")
