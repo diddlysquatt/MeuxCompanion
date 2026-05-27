@@ -78,6 +78,30 @@ class ProviderServiceTests(unittest.TestCase):
             )
             self.assertIn("local_record", result)
 
+    def test_runpod_submit_blocks_workflow_missing_endpoint_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(
+                runpod_image,
+                "load_config",
+                return_value={
+                    "runpod": {
+                        "api_key": "rpa_secret",
+                        "endpoint_id": "endpoint_123",
+                        "base_url": "https://api.runpod.ai/v2",
+                        "default_workflow": "lilly_sdxl_lora_portrait",
+                        "result_dir": tmpdir,
+                        "installed_checkpoints": ["sd_xl_base_1.0.safetensors"],
+                    }
+                },
+            ), patch.object(runpod_image.requests, "post") as post:
+                with self.assertRaisesRegex(ValueError, "realvisxl_v5_fp16.safetensors"):
+                    runpod_image.submit_comfy_job(
+                        prompt="portrait",
+                        workflow_id="lilly_sdxl_realvisxl_private",
+                    )
+
+        post.assert_not_called()
+
     def test_runpod_status_persists_completed_outputs(self):
         status_response = Mock()
         status_response.raise_for_status.return_value = None
@@ -103,10 +127,14 @@ class ProviderServiceTests(unittest.TestCase):
             ), patch.object(runpod_image.requests, "get", return_value=status_response):
                 result = runpod_image.get_job_status("job_456")
                 self.assertTrue(Path(result["local_record"]["assets"][0]["path"]).exists())
+                saved_record = Path(result["local_record"]["path"]).read_text(encoding="utf-8")
+                self.assertNotIn(status_response.json.return_value["output"]["image_base64"], saved_record)
 
         self.assertEqual(result["status"], "COMPLETED")
         assets = result["local_record"]["assets"]
         self.assertEqual(len(assets), 1)
+        self.assertNotIn(status_response.json.return_value["output"]["image_base64"], str(result))
+        self.assertIn("base64 image omitted", str(result))
 
     def test_runpod_missing_remote_job_is_persisted_as_expired(self):
         missing_response = Mock()

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AvatarAsset, LillySettings, RepairQueueItem } from "../../types";
 import {
   IMAGE_PROVIDER_PRESETS,
+  isPirateEndpoint,
   isRunPodEndpoint,
   loadLoraLibrary,
   loadLoraSelection,
@@ -122,7 +123,9 @@ export function SettingsModal({
   const [draftSfwEdit, setDraftSfwEdit] = useState(sfwEditPreset.endpoint);
   const [draftNsfwEdit, setDraftNsfwEdit] = useState(nsfwEditPreset.endpoint);
   const [draftFalKey, setDraftFalKey] = useState("");
+  const [draftGraydientKey, setDraftGraydientKey] = useState("");
   const [showFalKey, setShowFalKey] = useState(false);
+  const [showGraydientKey, setShowGraydientKey] = useState(false);
 
   const [loraLibrary, setLoraLibrary] = useState<NsfwLoraPreset[]>(() => loadLoraLibrary());
   const [loraSelection, setLoraSelection] = useState<SelectedLora[]>(() => loadLoraSelection());
@@ -145,13 +148,15 @@ export function SettingsModal({
   const [runpodError, setRunpodError] = useState("");
 
   const savedFalKey = settings?.avatar?.fal_api_key ?? settings?.avatar?.api_key ?? null;
+  const savedGraydientKey = settings?.graydient?.api_key ?? null;
 
   const providerDirty =
     draftSfwBase !== (settings?.avatar?.default_model || sfwBasePreset.endpoint) ||
     draftNsfwBase !== (settings?.avatar?.nsfw_default_model || nsfwBasePreset.endpoint) ||
     draftSfwEdit !== (settings?.avatar?.edit_model || sfwEditPreset.endpoint) ||
     draftNsfwEdit !== (settings?.avatar?.nsfw_edit_model || nsfwEditPreset.endpoint) ||
-    Boolean(draftFalKey.trim());
+    Boolean(draftFalKey.trim()) ||
+    Boolean(draftGraydientKey.trim());
 
   const activeBaseEndpoint = nsfwOn ? draftNsfwBase : draftSfwBase;
   const activeBasePreset = findPresetByEndpoint(activeBaseEndpoint, "base");
@@ -432,7 +437,11 @@ export function SettingsModal({
   const saveProviderConfig = useCallback(async () => {
     const selectedEndpoints = [draftSfwBase, draftNsfwBase, draftSfwEdit, draftNsfwEdit];
     const patch: Partial<LillySettings["avatar"]> = {
-      provider: selectedEndpoints.some((endpoint) => isRunPodEndpoint(endpoint)) ? "runpod" : "fal",
+      provider: selectedEndpoints.some((endpoint) => isRunPodEndpoint(endpoint))
+        ? "runpod"
+        : selectedEndpoints.some((endpoint) => isPirateEndpoint(endpoint))
+          ? "graydient"
+          : "fal",
       default_model: draftSfwBase || "fal-ai/ideogram/character",
       nsfw_default_model: draftNsfwBase || "fal-ai/flux-lora",
       edit_model: draftSfwEdit || "fal-ai/flux-pro/kontext",
@@ -443,8 +452,23 @@ export function SettingsModal({
       patch.api_key = draftFalKey.trim();
     }
     await onSaveAvatarSettings(patch);
+    if (draftGraydientKey.trim()) {
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          graydient: {
+            enabled: true,
+            api_key: draftGraydientKey.trim(),
+            base_url: settings?.graydient?.base_url || "https://app.graydient.ai/api/v3",
+            mode: settings?.graydient?.mode || "api",
+          },
+        }),
+      });
+    }
     setDraftFalKey("");
-  }, [draftFalKey, draftNsfwBase, draftNsfwEdit, draftSfwBase, draftSfwEdit, onSaveAvatarSettings]);
+    setDraftGraydientKey("");
+  }, [draftFalKey, draftGraydientKey, draftNsfwBase, draftNsfwEdit, draftSfwBase, draftSfwEdit, onSaveAvatarSettings, settings?.graydient?.base_url, settings?.graydient?.mode]);
 
   const sortedHealthAssets = useMemo(() => avatarHealthAssets.slice(0, 12), [avatarHealthAssets]);
   const visibleRepairQueue = useMemo(() => repairQueue.slice(0, 18), [repairQueue]);
@@ -610,6 +634,31 @@ export function SettingsModal({
                 RunPod is now configured as the controlled backend lane; FAL stays here for cheap drafts and GPT Image 2 low tests.
               </p>
             </div>
+            <section className="rounded-2xl border border-cyan-300/20 bg-cyan-400/[0.06] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-cyan-100/80">Pirate Diffusion / Graydient</div>
+                  <div className="mt-0.5 text-[11px] text-white/55">
+                    Official Graydient API route plus a Telegram command fallback. Character image requests are stored as Pirate drafts before import.
+                  </div>
+                </div>
+                <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] ${
+                  savedGraydientKey
+                    ? "border-emerald-300/35 bg-emerald-400/10 text-emerald-100"
+                    : "border-amber-300/35 bg-amber-400/10 text-amber-100"
+                }`}>
+                  {savedGraydientKey ? "api set" : "command only"}
+                </span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-1.5">
+                <RunPodMiniFact label="API" value={savedGraydientKey ? "set" : "missing"} />
+                <RunPodMiniFact label="Mode" value={settings?.graydient?.mode || "api"} />
+                <RunPodMiniFact label="Size" value={settings?.graydient?.default_size || "1024x1024"} />
+              </div>
+              <p className="mt-2 rounded-xl border border-white/8 bg-black/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-white/55">
+                Use the Pirate provider presets below to route new looks, remixes, and chat image requests through Graydient. If the token is missing, LillyCompanion still builds the exact Telegram command to paste into @piratediffusion_bot.
+              </p>
+            </section>
             <section className="rounded-2xl border border-cyan-300/20 bg-cyan-400/[0.06] p-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -779,6 +828,7 @@ export function SettingsModal({
                 kind="base"
                 tones={["sfw", "either"]}
                 runpodWorkflows={runpodWorkflows}
+                installedCheckpoints={runpodStatus?.installed_checkpoints}
                 runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
               />
               <ProviderSelect
@@ -788,6 +838,7 @@ export function SettingsModal({
                 kind="base"
                 tones={["nsfw", "either"]}
                 runpodWorkflows={runpodWorkflows}
+                installedCheckpoints={runpodStatus?.installed_checkpoints}
                 runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
                 highlight
               />
@@ -798,6 +849,7 @@ export function SettingsModal({
                 kind="edit"
                 tones={["sfw", "either"]}
                 runpodWorkflows={runpodWorkflows}
+                installedCheckpoints={runpodStatus?.installed_checkpoints}
                 runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
               />
               <ProviderSelect
@@ -807,6 +859,7 @@ export function SettingsModal({
                 kind="edit"
                 tones={["nsfw", "either"]}
                 runpodWorkflows={runpodWorkflows}
+                installedCheckpoints={runpodStatus?.installed_checkpoints}
                 runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
                 highlight
               />
@@ -818,7 +871,7 @@ export function SettingsModal({
               <summary className="flex items-center justify-between gap-2 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/55 hover:text-white">
                 <span>Provider token</span>
                 <span className="text-[9px] text-white/35">
-                  FAL {savedFalKey ? "set" : "needed"}
+                  FAL {savedFalKey ? "set" : "needed"} · Pirate {savedGraydientKey ? "set" : "optional"}
                 </span>
               </summary>
               <div className="grid gap-2 px-3 pb-3">
@@ -840,6 +893,26 @@ export function SettingsModal({
                     className="lilly-btn lilly-btn-ghost !px-2.5 !py-1.5 !text-[10px] !tracking-[0.18em]"
                   >
                     {showFalKey ? "hide" : "show"}
+                  </button>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type={showGraydientKey ? "text" : "password"}
+                    value={draftGraydientKey}
+                    onChange={(event) => setDraftGraydientKey(event.target.value)}
+                    placeholder={savedGraydientKey ? "Graydient key set — paste to replace" : "Graydient / Pirate API token"}
+                    aria-label="Graydient API token"
+                    title={savedGraydientKey ? "Graydient API token is already saved. Paste a new token here only to replace it." : "Paste the Graydient API token used for Pirate Diffusion render jobs."}
+                    className="lilly-input !rounded-xl !py-2 !text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGraydientKey((value) => !value)}
+                    aria-label={showGraydientKey ? "Hide Graydient API token" : "Show Graydient API token"}
+                    title={showGraydientKey ? "Hide the Graydient token field." : "Show the Graydient token field."}
+                    className="lilly-btn lilly-btn-ghost !px-2.5 !py-1.5 !text-[10px] !tracking-[0.18em]"
+                  >
+                    {showGraydientKey ? "hide" : "show"}
                   </button>
                 </div>
               </div>
@@ -866,7 +939,7 @@ export function SettingsModal({
                     : "Save Provider"}
             </button>
             <p className="text-[11px] leading-relaxed text-white/55">
-              Ideogram is SFW only. FAL LoRA endpoints can use the stack below but may still refuse adult prompts. GPT Image 2 Low is included for cheap identity-preserving drafts, while RunPod owns the heavier private ComfyUI path.
+              Ideogram is SFW only. FAL LoRA endpoints can use the stack below but may still refuse adult prompts. Pirate Diffusion/Graydient is available as an API provider or command fallback; RunPod owns the heavier private ComfyUI path.
             </p>
           </section>
 
@@ -1270,6 +1343,7 @@ interface ProviderSelectProps {
   kind: "base" | "edit";
   tones: ImageProviderPreset["tone"][];
   runpodWorkflows: RunPodWorkflow[];
+  installedCheckpoints?: string[];
   runpodConfigured: boolean;
   highlight?: boolean;
 }
@@ -1376,16 +1450,37 @@ function workflowRecommendedForKind(workflow: RunPodWorkflow, kind: "base" | "ed
   );
 }
 
-function ProviderSelect({ label, value, onChange, kind, tones, runpodWorkflows, runpodConfigured, highlight }: ProviderSelectProps) {
+function workflowCheckpointName(workflow: RunPodWorkflow) {
+  const storagePath = String(workflow.storage_path || "").trim();
+  const storageFile = storagePath.split(/[\\/]/).pop() || "";
+  if (/\.(safetensors|ckpt|pt)$/i.test(storageFile)) return storageFile;
+  const family = String(workflow.model_family || "").toLowerCase();
+  if (family === "sdxl") return "sd_xl_base_1.0.safetensors";
+  if (family === "flux") return "flux1-dev-fp8.safetensors";
+  return "";
+}
+
+function workflowInstalledOnEndpoint(workflow: RunPodWorkflow, installedCheckpoints: string[] | undefined) {
+  const installed = new Set((installedCheckpoints ?? []).map((item) => String(item).trim()).filter(Boolean));
+  if (installed.size === 0) return true;
+  const checkpointName = workflowCheckpointName(workflow);
+  return Boolean(checkpointName && installed.has(checkpointName));
+}
+
+function ProviderSelect({ label, value, onChange, kind, tones, runpodWorkflows, installedCheckpoints, runpodConfigured, highlight }: ProviderSelectProps) {
   const options = IMAGE_PROVIDER_PRESETS.filter(
     (preset) => preset.recommendedFor.includes(kind) && tones.includes(preset.tone)
   );
-  const runpodOptions = runpodWorkflows.filter((workflow) => workflowRecommendedForKind(workflow, kind));
+  const runpodOptions = runpodWorkflows.filter(
+    (workflow) => workflowRecommendedForKind(workflow, kind) && workflowInstalledOnEndpoint(workflow, installedCheckpoints)
+  );
   const active = IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === value);
   const activeRunpod = runPodWorkflowIdFromEndpoint(value);
   const customValue = value && !active && !activeRunpod ? value : "";
   const providerFamily = isRunPodEndpoint(value)
       ? "RunPod"
+      : isPirateEndpoint(value)
+        ? "Pirate"
       : value.startsWith("fal-ai/")
       ? "FAL"
       : value.startsWith("openai/")
@@ -1455,15 +1550,15 @@ function ProviderSelect({ label, value, onChange, kind, tones, runpodWorkflows, 
             value={value}
             onChange={(event) => onChange(event.target.value.trim())}
             className="lilly-input !rounded-xl !py-1.5 !text-[11px]"
-            placeholder="fal-ai/model-endpoint"
+            placeholder="fal-ai/model-endpoint or graydient:render"
             spellCheck={false}
             aria-label={`${label} custom endpoint`}
-            title={`Custom endpoint override for ${label}. Use a fal-ai/model-endpoint value.`}
+            title={`Custom endpoint override for ${label}. Use a fal-ai/model-endpoint, runpod:workflow, or graydient:render value.`}
           />
         </div>
       </details>
       <span className="text-[10px] leading-relaxed text-white/55">
-        {active?.blurb ?? "Custom endpoint. Use a fal-ai/model-endpoint value."}
+        {active?.blurb ?? "Custom endpoint. Use a fal-ai/model-endpoint, runpod:workflow, or graydient:render value."}
       </span>
     </label>
   );

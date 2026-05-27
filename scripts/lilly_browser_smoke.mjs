@@ -434,7 +434,10 @@ async function runWardrobeSmoke(page, mockCalls) {
     "Look Studio should not show Lilly's canonical prompt while another character is active.",
   );
   if (bodyText.toLowerCase().includes("look library") || bodyText.toLowerCase().includes("look packs")) {
-    await page.getByText("Look Packs", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+    await page.waitForFunction(
+      () => /(?:^|\n)\s*(?:Saved\s+)?Look Packs\s*(?:\n|$)/i.test(document.body?.innerText || ""),
+      { timeout: 10000 },
+    );
     await page.getByText("Generation Setup", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
     const useButtons = page.getByRole("button", { name: "Use" });
     const useCount = await useButtons.count();

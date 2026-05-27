@@ -1260,6 +1260,11 @@ def _is_runpod_model(model_id: str | None) -> bool:
     return str(model_id or "").strip().startswith("runpod:")
 
 
+def _is_graydient_model(model_id: str | None) -> bool:
+    cleaned = str(model_id or "").strip().lower()
+    return cleaned.startswith("graydient:") or cleaned.startswith("pirate:")
+
+
 def _runpod_workflow_id_from_model(model_id: str | None) -> str:
     cleaned = str(model_id or "").strip()
     return cleaned.replace("runpod:", "", 1).strip() if cleaned.startswith("runpod:") else ""
@@ -1344,8 +1349,11 @@ def resolve_generation_route(
     model_id = str(base_model or configured_model).strip() or configured_model
     runpod_workflow_id = _runpod_workflow_id_from_model(model_id)
     is_runpod_route = bool(runpod_workflow_id)
+    is_graydient_route = _is_graydient_model(model_id)
     if is_runpod_route:
         provider = "runpod"
+    elif is_graydient_route:
+        provider = "graydient"
     elif model_id.startswith(("fal-ai/", "openai/")):
         provider = "fal"
     else:
@@ -1362,15 +1370,27 @@ def resolve_generation_route(
         except Exception:
             runpod_ready = False
 
-    lora_supported = bool(runpod_profile.get("supports_loras")) if runpod_profile else _model_accepts_loras(model_id)
+    lora_supported = False if is_graydient_route else bool(runpod_profile.get("supports_loras")) if runpod_profile else _model_accepts_loras(model_id)
     sent_loras, ignored_loras = _route_lora_entries(loras, model_id=model_id, supports_loras=lora_supported)
     reference_image, reference_warnings = _route_reference_summary(input_asset_id, normalized_character_id)
-    provider_key_configured = (provider == "fal" and bool(_get_fal_key())) or (provider == "runpod" and runpod_ready)
+    graydient = load_config().get("graydient", {})
+    graydient_key = (
+        os.getenv("GRAYDIENT_API_TOKEN")
+        or os.getenv("GRAYDIENT_API_KEY")
+        or os.getenv("PIRATE_DIFFUSION_API_TOKEN")
+        or os.getenv("PIRATE_DIFFUSION_API_KEY")
+        or graydient.get("api_key")
+    )
+    provider_key_configured = (
+        (provider == "fal" and bool(_get_fal_key()))
+        or (provider == "runpod" and runpod_ready)
+        or (provider == "graydient" and bool(graydient_key))
+    )
 
     warnings: list[str] = []
-    if provider not in {"fal", "runpod"}:
+    if provider not in {"fal", "runpod", "graydient"}:
         warnings.append("unsupported_provider")
-    if provider in {"fal", "runpod"} and not provider_key_configured:
+    if provider in {"fal", "runpod", "graydient"} and not provider_key_configured:
         warnings.append("missing_provider_key")
     warnings.extend(reference_warnings)
     if nsfw and provider == "fal":
@@ -1396,13 +1416,15 @@ def resolve_generation_route(
     adult_support = "sfw-only"
     if provider == "runpod":
         adult_support = "adult-private" if bool((runpod_profile or {}).get("adult_private_capable")) else "sfw-or-custom"
+    elif provider == "graydient":
+        adult_support = "third-party-adult-route" if nsfw else "third-party-sfw-route"
     elif nsfw and provider == "fal":
         adult_support = "adult-capable-stopgap" if _model_accepts_loras(model_id) else "adult-risk-stopgap"
     elif _model_accepts_loras(model_id):
         adult_support = "sfw-lora"
 
-    route_ready = provider in {"fal", "runpod"} and provider_key_configured and "missing_reference_image" not in warnings and "unknown_runpod_workflow" not in warnings
-    route_destination = "RunPod Results" if provider == "runpod" else destination or "Drafts"
+    route_ready = provider in {"fal", "runpod", "graydient"} and provider_key_configured and "missing_reference_image" not in warnings and "unknown_runpod_workflow" not in warnings
+    route_destination = "RunPod Results" if provider == "runpod" else "Pirate Drafts" if provider == "graydient" else destination or "Drafts"
 
     return {
         "job_type": normalized_job_type,
@@ -1661,6 +1683,8 @@ def generate_base_avatar(
     model_id = str(base_model or configured_model).strip() or configured_model
     if _is_runpod_model(model_id):
         raise RuntimeError("RunPod generation uses /api/image/runpod/jobs so the job can stay queued and volume-backed.")
+    if _is_graydient_model(model_id):
+        raise RuntimeError("Pirate Diffusion generation uses /api/image/pirate/jobs so it can be tracked and imported as a draft.")
     provider = "fal"
 
     normalized_tags = tags or ["default"]
@@ -1745,6 +1769,8 @@ def edit_avatar_asset(
     selected_model = str(base_model or model_id or configured_edit_model).strip() or configured_edit_model
     if _is_runpod_model(selected_model):
         raise RuntimeError("RunPod edits use /api/image/runpod/jobs so the job can stay queued and volume-backed.")
+    if _is_graydient_model(selected_model):
+        raise RuntimeError("Pirate Diffusion edits use /api/image/pirate/jobs so they can be tracked and imported as drafts.")
     provider = "fal"
     image_url = source.get("source_url")
     if not image_url:

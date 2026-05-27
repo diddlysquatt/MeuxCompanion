@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AvatarAsset, LillySettings, ResolvedGenerationRoute, RunPodEndpointHealth, RunPodJobNotice } from "../../types";
+import type { AvatarAsset, LillySettings, PirateJobNotice, ResolvedGenerationRoute, RunPodEndpointHealth, RunPodJobNotice } from "../../types";
 import { NSFW_VIBE_CHIPS } from "../../data/lookData";
 import {
   EXPRESSION_PACKS,
@@ -10,6 +10,7 @@ import {
 import {
   IMAGE_PROVIDER_PRESETS,
   isRunPodEndpoint,
+  isPirateEndpoint,
   runPodEndpointForWorkflow,
   runPodWorkflowIdFromEndpoint,
   type ImageProviderPreset,
@@ -42,6 +43,23 @@ const ASSET_CATEGORIES = ["canonical", "casual", "office", "teasing", "soft", "b
 
 export type WorkshopMode = "new_base" | "edit_selected" | "expression_pack";
 
+function workflowCheckpointName(workflow: RunPodWorkflow) {
+  const storagePath = String(workflow.storage_path || "").trim();
+  const storageFile = storagePath.split(/[\\/]/).pop() || "";
+  if (/\.(safetensors|ckpt|pt)$/i.test(storageFile)) return storageFile;
+  const family = String(workflow.model_family || "").toLowerCase();
+  if (family === "sdxl") return "sd_xl_base_1.0.safetensors";
+  if (family === "flux") return "flux1-dev-fp8.safetensors";
+  return "";
+}
+
+function workflowInstalledOnEndpoint(workflow: RunPodWorkflow, installedCheckpoints: string[] | undefined) {
+  const installed = new Set((installedCheckpoints ?? []).map((item) => String(item).trim()).filter(Boolean));
+  if (installed.size === 0) return true;
+  const checkpointName = workflowCheckpointName(workflow);
+  return Boolean(checkpointName && installed.has(checkpointName));
+}
+
 function defaultGeneratePrompt(characterName: string) {
   const name = characterName.trim() || "This character";
   return `${name}'s canonical portrait: elegant, warm, confident, soft cinematic light, neutral expression, bust-length framing.`;
@@ -59,6 +77,7 @@ interface WorkshopColumnProps {
   routeError: string | null;
   runPodJobs: RunPodJobNotice[];
   runPodHealth: RunPodEndpointHealth | null;
+  pirateJobs: PirateJobNotice[];
   selectedAsset: AvatarAsset | null;
   expressionRootAsset: AvatarAsset | null;
   selectedExpressionKey: string;
@@ -97,6 +116,9 @@ interface WorkshopColumnProps {
   onBuildFullSet: (options?: { includeTalking?: boolean }) => void;
   onRefreshRunPodJob: (jobId: string) => Promise<void>;
   onImportRunPodJob: (job: RunPodJobNotice) => Promise<void>;
+  onPurgeRunPodQueue: () => Promise<void>;
+  onRefreshPirateJob: (jobId: string) => Promise<void>;
+  onImportPirateJob: (job: PirateJobNotice) => Promise<void>;
   onRetryFailedJob: (job: FailedExpressionJob) => void;
   onDismissFailedJobs: () => void;
 }
@@ -113,6 +135,7 @@ export function WorkshopColumn({
   routeError,
   runPodJobs,
   runPodHealth,
+  pirateJobs,
   selectedAsset,
   expressionRootAsset,
   selectedExpressionKey,
@@ -137,6 +160,9 @@ export function WorkshopColumn({
   onBuildFullSet,
   onRefreshRunPodJob,
   onImportRunPodJob,
+  onPurgeRunPodQueue,
+  onRefreshPirateJob,
+  onImportPirateJob,
   onRetryFailedJob,
   onDismissFailedJobs,
 }: WorkshopColumnProps) {
@@ -164,6 +190,7 @@ export function WorkshopColumn({
   }, [characterDefaultPrompt]);
 
   const runpodWorkflows = settings?.runpod?.workflows ?? {};
+  const installedRunpodCheckpoints = settings?.runpod?.installed_checkpoints ?? [];
   const runpodWorkflowList = useMemo(
     () =>
       Object.entries(runpodWorkflows)
@@ -172,8 +199,9 @@ export function WorkshopColumn({
           id: workflow.id || workflowId,
           engine: workflow.engine || "comfyui",
         }))
-        .filter((workflow) => workflow && workflow.id && workflow.engine === "comfyui"),
-    [runpodWorkflows]
+        .filter((workflow) => workflow && workflow.id && workflow.engine === "comfyui")
+        .filter((workflow) => workflowInstalledOnEndpoint(workflow, installedRunpodCheckpoints)),
+    [installedRunpodCheckpoints, runpodWorkflows]
   );
 
   const workflowRecommendedForKind = useCallback((workflow: RunPodWorkflow, kind: "base" | "edit") => {
@@ -197,7 +225,7 @@ export function WorkshopColumn({
     (endpoint: string | undefined, kind: "base" | "edit"): ImageProviderPreset | null => {
       const workflowId = runPodWorkflowIdFromEndpoint(endpoint);
       const workflow = workflowId ? runpodWorkflows[workflowId] : null;
-      if (!workflow || !workflowRecommendedForKind(workflow, kind)) return null;
+      if (!workflow || !workflowRecommendedForKind(workflow, kind) || !workflowInstalledOnEndpoint(workflow, installedRunpodCheckpoints)) return null;
       return {
         id: `runpod_${workflowId}`,
         label: `RunPod · ${workflow.label}`,
@@ -208,7 +236,7 @@ export function WorkshopColumn({
         recommendedFor: [kind],
       };
     },
-    [runpodWorkflows, workflowRecommendedForKind]
+    [installedRunpodCheckpoints, runpodWorkflows, workflowRecommendedForKind]
   );
 
   const findPresetByEndpoint = useCallback(
@@ -322,6 +350,8 @@ export function WorkshopColumn({
       : "";
   const activeProviderName = isRunPodEndpoint(currentModelEndpoint)
       ? "RunPod"
+      : isPirateEndpoint(currentModelEndpoint)
+        ? "Pirate"
       : currentModelEndpoint.startsWith("fal-ai/")
       ? "FAL"
       : currentModelEndpoint.startsWith("openai/")
@@ -471,6 +501,12 @@ export function WorkshopColumn({
           health={runPodHealth}
           onRefresh={onRefreshRunPodJob}
           onImport={onImportRunPodJob}
+          onPurgeQueue={onPurgeRunPodQueue}
+        />
+        <PirateJobsCard
+          jobs={pirateJobs}
+          onRefresh={onRefreshPirateJob}
+          onImport={onImportPirateJob}
         />
         {mode === "new_base" ? (
           <InlineModelRow
@@ -1008,13 +1044,18 @@ function NextJobWillSendCard({
   fallbackInputSource,
   fallbackAdult,
 }: NextJobWillSendCardProps) {
-  const providerLabel = route?.provider?.toLowerCase() === "fal" ? "FAL" : fallbackProviderLabel;
+  const providerLabel = route?.provider?.toLowerCase() === "fal"
+    ? "FAL"
+    : route?.provider?.toLowerCase() === "graydient"
+      ? "Pirate"
+      : fallbackProviderLabel;
   const endpoint = route?.endpoint ?? fallbackEndpoint;
   const destination = route?.destination ?? "Drafts";
   const sentCount = route?.loras_sent.length ?? 0;
   const ignoredCount = route?.loras_ignored.length ?? 0;
   const warnings = route?.warnings ?? [];
   const isRunPodRoute = route?.provider?.toLowerCase() === "runpod" || fallbackEndpoint.startsWith("runpod:");
+  const isPirateRoute = route?.provider?.toLowerCase() === "graydient" || isPirateEndpoint(fallbackEndpoint);
   const readyWorkers = runPodHealth?.workers?.ready ?? 0;
   const runningWorkers = runPodHealth?.workers?.running ?? 0;
   const initializingWorkers = runPodHealth?.workers?.initializing ?? 0;
@@ -1055,6 +1096,11 @@ function NextJobWillSendCard({
             : ""}
         </div>
       )}
+      {isPirateRoute && (
+        <div className="mt-1.5 text-[10px] leading-relaxed opacity-80">
+          Pirate Diffusion route: sends a Graydient render job when the API token is set; otherwise the app stores a Telegram-ready command as a draft.
+        </div>
+      )}
       {route?.loras_ignored && route.loras_ignored.length > 0 && (
         <div className="mt-1.5 text-[10px] leading-relaxed opacity-80">
           Ignored LoRAs: {route.loras_ignored.map((lora) => `${lora.label} (${lora.reason ?? "not sent"})`).join(", ")}
@@ -1084,11 +1130,13 @@ function RunPodJobsCard({
   health,
   onRefresh,
   onImport,
+  onPurgeQueue,
 }: {
   jobs: RunPodJobNotice[];
   health: RunPodEndpointHealth | null;
   onRefresh: (jobId: string) => Promise<void>;
   onImport: (job: RunPodJobNotice) => Promise<void>;
+  onPurgeQueue: () => Promise<void>;
 }) {
   const visibleJobs = jobs.slice(0, 4);
   if (visibleJobs.length === 0) return null;
@@ -1110,9 +1158,21 @@ function RunPodJobsCard({
     }`}>
       <div className="flex items-center justify-between gap-2">
         <div className="text-[9px] font-semibold uppercase tracking-[0.22em] opacity-70">RunPod Jobs</div>
-        <span className="rounded-full border border-current/20 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em]">
-          {activeJobs} active · {expiredJobs} stale · {jobs.length} tracked
-        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          {queuedJobs > 0 && (
+            <button
+              type="button"
+              onClick={() => void onPurgeQueue()}
+              className="rounded-full border border-amber-200/35 bg-amber-300/10 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-amber-50 transition hover:bg-amber-300/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-200/60"
+              title="Clear queued RunPod jobs that are not allocating a worker."
+            >
+              Purge
+            </button>
+          )}
+          <span className="rounded-full border border-current/20 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em]">
+            {activeJobs} active · {expiredJobs} stale · {jobs.length} tracked
+          </span>
+        </div>
       </div>
       <div className="mt-1 grid grid-cols-4 gap-1 text-[9px] text-white/70">
         <span className="rounded-lg border border-current/10 bg-black/10 px-1.5 py-1">Ready {readyWorkers}</span>
@@ -1174,6 +1234,97 @@ function RunPodJobsCard({
                 <span className="truncate">Workflow {job.workflow_id || "default"}</span>
                 <span className="truncate">Assets {assets.length}</span>
                 <span className="truncate">{job.import_payload?.expression_key || job.import_payload?.slot || "draft"}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function PirateJobsCard({
+  jobs,
+  onRefresh,
+  onImport,
+}: {
+  jobs: PirateJobNotice[];
+  onRefresh: (jobId: string) => Promise<void>;
+  onImport: (job: PirateJobNotice) => Promise<void>;
+}) {
+  const visibleJobs = jobs.slice(0, 4);
+  if (visibleJobs.length === 0) return null;
+  const copyCommand = (command: string | undefined) => {
+    if (!command) return;
+    void navigator.clipboard?.writeText(command).catch(() => undefined);
+  };
+
+  return (
+    <div className="rounded-xl border border-cyan-300/25 bg-cyan-400/8 px-2.5 py-2 text-cyan-50">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[9px] font-semibold uppercase tracking-[0.22em] opacity-70">Pirate Jobs</div>
+        <span className="rounded-full border border-current/20 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em]">
+          {jobs.length} tracked
+        </span>
+      </div>
+      <div className="mt-1.5 space-y-1.5">
+        {visibleJobs.map((job) => {
+          const status = String(job.status || "SUBMITTED").toUpperCase();
+          const command = job.request?.telegram_command;
+          const assets = job.local_record?.assets?.filter((asset) => asset.path && !asset.error) ?? [];
+          const canImport = assets.length > 0 && !job.imported_asset_id;
+          return (
+            <div key={job.id} className="rounded-lg border border-current/10 bg-black/10 p-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-[11px] font-semibold text-white">
+                    {job.kind === "edit" ? "Pirate remix" : "Pirate look"} · {status}
+                  </div>
+                  <div className="mt-0.5 truncate text-[9px] text-white/50" title={job.id}>Job {job.id}</div>
+                  {job.warning && <div className="mt-1 line-clamp-2 text-[10px] text-amber-100">{job.warning}</div>}
+                  {job.error && <div className="mt-1 line-clamp-2 text-[10px] text-rose-100">{job.error}</div>}
+                </div>
+                <div className="flex shrink-0 flex-col gap-1">
+                  {command && (
+                    <button
+                      type="button"
+                      onClick={() => copyCommand(command)}
+                      className="rounded-full border border-cyan-200/35 bg-cyan-300/10 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-cyan-50 transition hover:bg-cyan-300/20"
+                      title="Copy the Telegram-ready Pirate Diffusion command."
+                    >
+                      Copy
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void onRefresh(job.id)}
+                    className="rounded-full border border-white/15 bg-white/[0.04] px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-white/70 transition hover:text-white"
+                    title="Refresh this Pirate Diffusion job."
+                  >
+                    Refresh
+                  </button>
+                  {canImport && (
+                    <button
+                      type="button"
+                      disabled={job.importing}
+                      onClick={() => void onImport(job)}
+                      className="rounded-full border border-emerald-200/35 bg-emerald-300/10 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-emerald-50 transition hover:bg-emerald-300/20 disabled:opacity-40"
+                      title="Import this completed Pirate Diffusion output into the Look Library as a draft."
+                    >
+                      {job.importing ? "Importing" : "Import"}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {command && (
+                <div className="mt-1.5 line-clamp-2 rounded-lg border border-current/10 bg-black/10 px-2 py-1 text-[9px] leading-relaxed text-white/55" title={command}>
+                  {command}
+                </div>
+              )}
+              <div className="mt-1 grid grid-cols-3 gap-1 text-[9px] text-white/55">
+                <span className="truncate">Assets {assets.length}</span>
+                <span className="truncate">{job.imported_asset_id ? "imported" : "draft"}</span>
+                <span className="truncate">{job.import_payload?.slot || "fullbody"}</span>
               </div>
             </div>
           );

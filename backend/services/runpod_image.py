@@ -39,6 +39,7 @@ def resolve_runpod_settings() -> dict[str, Any]:
         "base_url": base_url,
         "default_workflow": config.get("default_workflow") or "lilly_flux_lora_portrait",
         "result_dir": config.get("result_dir") or "data/runpod_results",
+        "installed_checkpoints": config.get("installed_checkpoints") if isinstance(config.get("installed_checkpoints"), list) else [],
         "workflows": list_workflow_profile_summaries(),
         "lora_registry": list_lora_registry(),
         "model_catalog": list_runpod_model_catalog(),
@@ -57,6 +58,7 @@ def runpod_status() -> dict[str, Any]:
         "base_url": settings["base_url"],
         "default_workflow": settings["default_workflow"],
         "result_dir": settings["result_dir"],
+        "installed_checkpoints": settings["installed_checkpoints"],
         "workflows": settings["workflows"],
         "lora_registry": settings["lora_registry"],
         "model_catalog": settings["model_catalog"],
@@ -291,6 +293,60 @@ def _extract_outputs(value: Any) -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(urls)), list(dict.fromkeys(base64_items))
 
 
+def _sanitize_runpod_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        sanitized: dict[str, Any] = {}
+        for key, nested in value.items():
+            key_lower = str(key).lower()
+            if isinstance(nested, str) and any(marker in key_lower for marker in ("base64", "image", "data")) and _looks_like_base64(nested):
+                sanitized[key] = "<base64 image omitted; saved to local result asset>"
+            else:
+                sanitized[key] = _sanitize_runpod_value(nested)
+        return sanitized
+    if isinstance(value, list):
+        return [_sanitize_runpod_value(item) for item in value]
+    if isinstance(value, str) and _looks_like_base64(value):
+        return "<base64 image omitted; saved to local result asset>"
+    return value
+
+
+def _sanitize_runpod_status_response(status_response: dict[str, Any]) -> dict[str, Any]:
+    return _sanitize_runpod_value(status_response) if isinstance(status_response, dict) else {}
+
+
+def _checkpoint_name_from_payload(payload: dict[str, Any]) -> str:
+    input_payload = payload.get("input", {}) if isinstance(payload, dict) else {}
+    workflow = input_payload.get("workflow") if isinstance(input_payload, dict) else {}
+    if not isinstance(workflow, dict):
+        return ""
+    for node in workflow.values():
+        if not isinstance(node, dict) or node.get("class_type") != "CheckpointLoaderSimple":
+            continue
+        inputs = node.get("inputs")
+        if isinstance(inputs, dict):
+            return str(inputs.get("ckpt_name") or "").strip()
+    return ""
+
+
+def _validate_payload_against_installed_checkpoints(payload: dict[str, Any], settings: dict[str, Any]) -> None:
+    installed = {
+        str(item or "").strip()
+        for item in settings.get("installed_checkpoints", [])
+        if str(item or "").strip()
+    }
+    if not installed:
+        return
+    requested = _checkpoint_name_from_payload(payload)
+    if requested and requested not in installed:
+        input_payload = payload.get("input", {}) if isinstance(payload, dict) else {}
+        workflow_id = str(input_payload.get("workflow_id") or settings.get("default_workflow") or "selected").strip()
+        raise ValueError(
+            f"RunPod workflow '{workflow_id}' needs checkpoint '{requested}', but the configured endpoint only has "
+            f"{', '.join(sorted(installed))}. Switch to SDXL LoRA portrait on this bundled endpoint, or use a "
+            "model-volume endpoint/image that actually contains that checkpoint."
+        )
+
+
 def _extension_from_response(response: requests.Response, fallback: str = ".png") -> str:
     content_type = str(response.headers.get("content-type") or "").lower()
     if "jpeg" in content_type or "jpg" in content_type:
@@ -358,6 +414,7 @@ def submit_comfy_job(
         reference_image_urls=reference_image_urls,
         client_metadata=client_metadata,
     )
+    _validate_payload_against_installed_checkpoints(payload, settings)
     response = requests.post(
         _endpoint_url(settings, "run"),
         headers=_headers(settings["_api_key"]),
@@ -399,7 +456,8 @@ def get_job_status(job_id: str) -> dict[str, Any]:
     record = _read_job_record(job_id, settings)
     record["id"] = job_id
     record["status"] = status_response.get("status", record.get("status"))
-    record["runpod_status_response"] = status_response
+    sanitized_status_response = _sanitize_runpod_status_response(status_response)
+    record["runpod_status_response"] = sanitized_status_response
     completed_states = {"COMPLETED", "SUCCEEDED", "SUCCESS"}
     assets = record.get("assets") if isinstance(record.get("assets"), list) else []
     if str(record.get("status") or "").upper() in completed_states and not assets:
@@ -407,7 +465,7 @@ def get_job_status(job_id: str) -> dict[str, Any]:
         record["assets"] = assets
     persisted = _write_job_record(record, settings)
     return {
-        **status_response,
+        **sanitized_status_response,
         "id": job_id,
         "status": record.get("status"),
         "created_at": record.get("created_at"),

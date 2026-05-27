@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AvatarAsset, AvatarOutfit, LillySettings, ResolvedGenerationRoute, RunPodEndpointHealth, RunPodJobImportPayload, RunPodJobNotice } from "../../types";
+import type { AvatarAsset, AvatarOutfit, LillySettings, PirateJobNotice, ResolvedGenerationRoute, RunPodEndpointHealth, RunPodJobImportPayload, RunPodJobNotice } from "../../types";
 import {
   EXPRESSION_PACKS,
   EXPRESSION_PACK_BY_ID,
@@ -41,6 +41,7 @@ interface LookStudioWorkspaceProps {
   editing: boolean;
   runPodJobs: RunPodJobNotice[];
   runPodHealth: RunPodEndpointHealth | null;
+  pirateJobs: PirateJobNotice[];
   previewExpression: string | null;
   previewTalkingVariant: boolean;
   onClose: () => void;
@@ -70,6 +71,9 @@ interface LookStudioWorkspaceProps {
   ) => Promise<void>;
   onRefreshRunPodJob: (jobId: string) => Promise<void>;
   onImportRunPodJob: (job: RunPodJobNotice) => Promise<void>;
+  onPurgeRunPodQueue: () => Promise<void>;
+  onRefreshPirateJob: (jobId: string) => Promise<void>;
+  onImportPirateJob: (job: PirateJobNotice) => Promise<void>;
   onSaveAvatarSettings: (patch: Partial<LillySettings["avatar"]>) => Promise<void>;
   onPreviewStageExpression: (expression: string | null, options?: { talkVariant?: boolean }) => void;
   onRefreshData: () => Promise<void>;
@@ -117,6 +121,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   editing,
   runPodJobs,
   runPodHealth,
+  pirateJobs,
   previewExpression,
   previewTalkingVariant,
   onClose,
@@ -128,6 +133,9 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   onEditAsset,
   onRefreshRunPodJob,
   onImportRunPodJob,
+  onPurgeRunPodQueue,
+  onRefreshPirateJob,
+  onImportPirateJob,
   onSaveAvatarSettings,
   onPreviewStageExpression,
   onRefreshData,
@@ -1141,6 +1149,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       routeError={routeError}
       runPodJobs={runPodJobs}
       runPodHealth={runPodHealth}
+      pirateJobs={pirateJobs}
       selectedAsset={activeAsset}
       expressionRootAsset={expressionRootAsset}
       selectedExpressionKey={selectedExpressionKey}
@@ -1162,6 +1171,9 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       onEditAsset={(assetId, prompt, tags, slot, options) => onEditAsset(assetId, prompt, tags, slot, options)}
       onRefreshRunPodJob={onRefreshRunPodJob}
       onImportRunPodJob={onImportRunPodJob}
+      onPurgeRunPodQueue={onPurgeRunPodQueue}
+      onRefreshPirateJob={onRefreshPirateJob}
+      onImportPirateJob={onImportPirateJob}
       onUpdateAssetMeta={updateAssetMeta}
       onSelectExpressionPack={setSelectedExpressionPackId}
       onChangeExpressionPromptSuffix={setExpressionPromptSuffix}

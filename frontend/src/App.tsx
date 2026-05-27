@@ -13,6 +13,8 @@ import type {
   ChatMessage,
   LillySettings,
   ModelInfo,
+  PirateJobImportPayload,
+  PirateJobNotice,
   RunPodEndpointHealth,
   RunPodJobImportPayload,
   RunPodJobNotice,
@@ -20,7 +22,7 @@ import type {
   WardrobeAction,
 } from "./types";
 import { LOOK_PACK_REQUIRED_EXPRESSIONS } from "./data/expressionPalette";
-import { isRunPodEndpoint, runPodWorkflowIdFromEndpoint, type SelectedLora } from "./data/imageProviders";
+import { isPirateEndpoint, isRunPodEndpoint, runPodWorkflowIdFromEndpoint, type SelectedLora } from "./data/imageProviders";
 
 const LookStudioWorkspace = lazy(() =>
   import("./components/lookstudio/LookStudioWorkspace").then((m) => ({ default: m.LookStudioWorkspace }))
@@ -241,6 +243,43 @@ function normalizeRunPodJob(
   };
 }
 
+function normalizePirateJob(
+  data: Record<string, unknown>,
+  fallback: {
+    kind: PirateJobNotice["kind"];
+    prompt?: string;
+    importPayload?: PirateJobImportPayload;
+  },
+): PirateJobNotice {
+  const request = typeof data.request === "object" && data.request !== null
+    ? data.request as PirateJobNotice["request"]
+    : undefined;
+  const localRecord = typeof data.local_record === "object" && data.local_record !== null
+    ? data.local_record as PirateJobNotice["local_record"]
+    : undefined;
+  const id = String(data.id || data.job_id || "").trim();
+  return {
+    id: id || "pirate-draft",
+    status: String(data.status || "SUBMITTED"),
+    kind: fallback.kind,
+    prompt: String(data.prompt || request?.prompt || fallback.prompt || "").trim(),
+    created_at: typeof data.created_at === "string" ? data.created_at : new Date().toISOString(),
+    updated_at: typeof data.updated_at === "string" ? data.updated_at : new Date().toISOString(),
+    error: typeof data.error === "string" ? data.error : null,
+    warning: typeof data.warning === "string" ? data.warning : null,
+    imported_asset_id: typeof data.imported_asset_id === "string" ? data.imported_asset_id : null,
+    import_payload: fallback.importPayload,
+    request,
+    local_record: localRecord,
+    graydient_response: typeof data.graydient_response === "object" && data.graydient_response !== null
+      ? data.graydient_response as Record<string, unknown>
+      : undefined,
+    graydient_status: typeof data.graydient_status === "object" && data.graydient_status !== null
+      ? data.graydient_status as Record<string, unknown>
+      : undefined,
+  };
+}
+
 function App() {
   const [characters, setCharacters] = useState<Character[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
@@ -262,6 +301,7 @@ function App() {
   const [editingAsset, setEditingAsset] = useState(false);
   const [runPodJobs, setRunPodJobs] = useState<RunPodJobNotice[]>([]);
   const [runPodHealth, setRunPodHealth] = useState<RunPodEndpointHealth | null>(null);
+  const [pirateJobs, setPirateJobs] = useState<PirateJobNotice[]>([]);
   const [statusNotice, setStatusNotice] = useState<{ kind: "success" | "error" | "info"; message: string } | null>(null);
   const [visualNotice, setVisualNotice] = useState<string | null>(null);
   const [rightColumnOpen, setRightColumnOpen] = useState<boolean>(() => {
@@ -334,11 +374,54 @@ function App() {
     }
   }, []);
 
+  const refreshPirateJobs = useCallback(async () => {
+    try {
+      const response = await fetch("/api/image/pirate/jobs?limit=12");
+      const data = await response.json().catch(() => ({}));
+      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+      setPirateJobs((prev) => {
+        const previousById = new Map(prev.map((job) => [job.id, job]));
+        return jobs.map((job: Record<string, unknown>) => {
+          const id = String(job.id || job.job_id || "").trim();
+          const previous = previousById.get(id);
+          const request = job.request as Record<string, unknown> | undefined;
+          const client = (request?.metadata as Record<string, unknown> | undefined)?.client as Record<string, unknown> | undefined;
+          const prompt = previous?.prompt ?? String(request?.prompt || "");
+          const tags = Array.isArray(request?.tags)
+            ? request.tags.map((tag) => String(tag)).filter(Boolean)
+            : Array.isArray(client?.tags)
+              ? client.tags.map((tag) => String(tag)).filter(Boolean)
+              : ["pirate", "draft"];
+          const importPayload = previous?.import_payload ?? {
+            character_id: String(request?.character_id || client?.character_id || selectedCharId || "lilly"),
+            prompt,
+            tags,
+            slot: typeof request?.slot === "string" ? request.slot : typeof client?.slot === "string" ? client.slot : "fullbody",
+            kind: typeof request?.kind === "string" ? request.kind : typeof client?.kind === "string" ? client.kind : "base",
+          };
+          const normalized = normalizePirateJob(job, {
+            kind: previous?.kind ?? String(importPayload.kind || "base"),
+            prompt,
+            importPayload,
+          });
+          return {
+            ...normalized,
+            import_payload: previous?.import_payload ?? normalized.import_payload ?? importPayload,
+            imported_asset_id: previous?.imported_asset_id ?? normalized.imported_asset_id ?? null,
+          };
+        });
+      });
+    } catch {
+      // Pirate history is optional; the app can still chat and use other providers.
+    }
+  }, [selectedCharId]);
+
   useEffect(() => {
     if (!lookStudioOpen) return;
     void refreshRunPodJobs();
     void refreshRunPodHealth();
-  }, [lookStudioOpen, refreshRunPodHealth, refreshRunPodJobs]);
+    void refreshPirateJobs();
+  }, [lookStudioOpen, refreshPirateJobs, refreshRunPodHealth, refreshRunPodJobs]);
 
   useEffect(() => {
     if (!lookStudioOpen || runPodJobs.length === 0) return;
@@ -819,9 +902,78 @@ function App() {
     [settings]
   );
 
+  const parseImageRequest = useCallback((text: string): string | null => {
+    const trimmed = text.trim();
+    const explicit = trimmed.match(/^\/(?:image|img|pic|picture|pirate|render)\s+(.+)/i);
+    if (explicit?.[1]) return explicit[1].trim();
+    const natural = trimmed.match(/^(?:generate|make|create|draw|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|portrait|look)\s+(?:of\s+|for\s+)?(.+)/i);
+    return natural?.[1]?.trim() || null;
+  }, []);
+
+  const requestPirateImageFromChat = useCallback(
+    async (requestText: string) => {
+      if (!selectedCharId) return false;
+      const prompt = requestText.trim();
+      if (!prompt) return false;
+      setGeneratingAsset(true);
+      resetIdleTimer();
+      try {
+        const response = await fetch("/api/image/pirate/jobs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt,
+            character_id: selectedCharId,
+            nsfw: nsfwOn,
+            tags: ["chat-request", "pirate", "draft"],
+            slot: "fullbody",
+            kind: "base",
+            route: "render",
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Pirate Diffusion job failed: ${response.status}`);
+        const jobId = data.id || data.job_id || "pirate-draft";
+        setPirateJobs((prev) => [
+          normalizePirateJob(data as Record<string, unknown>, {
+            kind: "base",
+            prompt,
+            importPayload: {
+              character_id: selectedCharId,
+              prompt,
+              tags: ["chat-request", "pirate", "draft"],
+              slot: "fullbody",
+              kind: "base",
+            },
+          }),
+          ...prev.filter((job) => job.id !== jobId),
+        ]);
+        setVisualNotice(
+          String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim()
+            ? "Pirate image command drafted. Open Look Studio to copy it or add a Graydient API token to submit directly."
+            : `Pirate Diffusion image job queued (${jobId}). Open Look Studio to refresh/import the draft.`
+        );
+        showStatus("success", "Pirate Diffusion image request captured.");
+        return true;
+      } catch (error) {
+        showStatus("error", error instanceof Error ? error.message : "Pirate Diffusion image request failed.");
+        return false;
+      } finally {
+        setGeneratingAsset(false);
+        startIdleTimer();
+      }
+    },
+    [nsfwOn, resetIdleTimer, selectedCharId, showStatus, startIdleTimer]
+  );
+
   const handleSend = useCallback(
     (text: string, options: { inputSource?: InputSource; visibleUserMessage?: boolean } = {}) => {
       if (!selectedCharId || loading || hiddenTurnInFlightRef.current || userTurnInFlightRef.current) return false;
+      const imageRequest = parseImageRequest(text);
+      if (imageRequest) {
+        void requestPirateImageFromChat(imageRequest);
+        return true;
+      }
       userTurnInFlightRef.current = true;
       const characterId = selectedCharId;
       currentTurnVoiceEnabledRef.current = shouldEnableVoiceForInput(options.inputSource ?? "text");
@@ -847,7 +999,7 @@ function App() {
       })();
       return true;
     },
-    [applyStagePreviewState, clearQueue, clearTextReplyTalking, loading, refreshCharacterState, resetIdleTimer, selectedCharId, sendMessage, shouldEnableVoiceForInput, showStatus, startIdleTimer]
+    [applyStagePreviewState, clearQueue, clearTextReplyTalking, loading, parseImageRequest, refreshCharacterState, requestPirateImageFromChat, resetIdleTimer, selectedCharId, sendMessage, shouldEnableVoiceForInput, showStatus, startIdleTimer]
   );
 
   const handleRetry = useCallback(async () => {
@@ -1295,6 +1447,47 @@ function App() {
         if (options?.loras && options.loras.length > 0) {
           body.loras = options.loras.map(({ path, scale }) => ({ path, scale }));
         }
+        if (options?.baseModel && isPirateEndpoint(options.baseModel)) {
+          const pirateRoute = options.baseModel.replace(/^graydient:/, "").replace(/^pirate:/, "") || "render";
+          const response = await fetch("/api/image/pirate/jobs", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt,
+              character_id: selectedCharId,
+              nsfw: nsfwOn,
+              tags: [...tags, "pirate", "draft"],
+              slot: slot ?? "fullbody",
+              kind: "base",
+              route: pirateRoute,
+            }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.detail || `Pirate Diffusion job failed: ${response.status}`);
+          const jobId = data.id || data.job_id || "pirate-draft";
+          setPirateJobs((prev) => [
+            normalizePirateJob(data as Record<string, unknown>, {
+              kind: "base",
+              prompt,
+              importPayload: {
+                character_id: selectedCharId,
+                prompt,
+                tags: [...tags, "pirate", "draft"],
+                slot: slot ?? "fullbody",
+                kind: "base",
+              },
+            }),
+            ...prev.filter((job) => job.id !== jobId),
+          ]);
+          const command = String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim();
+          showStatus(
+            "success",
+            command
+              ? "Pirate Diffusion command drafted. Copy it from the Pirate jobs panel or add a Graydient API token to submit directly."
+              : `Pirate Diffusion job queued (${jobId}). Outputs import into the Look Library as drafts.`
+          );
+          return;
+        }
         if (options?.baseModel && isRunPodEndpoint(options.baseModel)) {
           const workflowId = runPodWorkflowIdFromEndpoint(options.baseModel);
           const response = await fetch("/api/image/runpod/jobs", {
@@ -1393,6 +1586,49 @@ function App() {
         if (options?.baseModel) body.base_model = options.baseModel;
         if (options?.loras && options.loras.length > 0) {
           body.loras = options.loras.map(({ path, scale }) => ({ path, scale }));
+        }
+        if (options?.baseModel && isPirateEndpoint(options.baseModel)) {
+          const sourceAsset = avatarAssets.find((asset) => asset.id === assetId);
+          const pirateRoute = options.baseModel.replace(/^graydient:/, "").replace(/^pirate:/, "") || "render";
+          const response = await fetch("/api/image/pirate/jobs", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt,
+              character_id: selectedCharId,
+              nsfw: nsfwOn,
+              tags: [...tags, "pirate", "draft"],
+              slot: slot ?? sourceAsset?.slot ?? "fullbody",
+              kind: "edit",
+              reference_asset_id: assetId,
+              route: pirateRoute,
+            }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.detail || `Pirate Diffusion job failed: ${response.status}`);
+          const jobId = data.id || data.job_id || "pirate-draft";
+          setPirateJobs((prev) => [
+            normalizePirateJob(data as Record<string, unknown>, {
+              kind: "edit",
+              prompt,
+              importPayload: {
+                character_id: selectedCharId,
+                prompt,
+                tags: [...tags, "pirate", "draft"],
+                slot: slot ?? sourceAsset?.slot ?? "fullbody",
+                kind: "edit",
+              },
+            }),
+            ...prev.filter((job) => job.id !== jobId),
+          ]);
+          const command = String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim();
+          showStatus(
+            "success",
+            command
+              ? "Pirate Diffusion edit command drafted. Copy it from the Pirate jobs panel or add a Graydient API token to submit directly."
+              : `Pirate Diffusion edit queued (${jobId}). Outputs import into the Look Library as drafts.`
+          );
+          return;
         }
         if (options?.baseModel && isRunPodEndpoint(options.baseModel)) {
           const sourceAsset = avatarAssets.find((asset) => asset.id === assetId);
@@ -1547,6 +1783,81 @@ function App() {
     },
     [refreshDesktopData, selectedCharId, showStatus]
   );
+
+  const handleRefreshPirateJob = useCallback(
+    async (jobId: string) => {
+      if (!jobId || jobId === "pirate-draft") return;
+      try {
+        const response = await fetch(`/api/image/pirate/jobs/${encodeURIComponent(jobId)}`);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Pirate status failed: ${response.status}`);
+        setPirateJobs((prev) =>
+          prev.map((job) =>
+            job.id === jobId
+              ? {
+                  ...job,
+                  ...normalizePirateJob(data as Record<string, unknown>, {
+                    kind: job.kind,
+                    prompt: job.prompt,
+                    importPayload: job.import_payload,
+                  }),
+                  import_payload: job.import_payload,
+                  imported_asset_id: job.imported_asset_id ?? null,
+                }
+              : job
+          )
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Pirate Diffusion status refresh failed.";
+        setPirateJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, error: message } : job)));
+        showStatus("error", message);
+      }
+    },
+    [showStatus]
+  );
+
+  const handleImportPirateJob = useCallback(
+    async (job: PirateJobNotice) => {
+      if (!job.id || !job.import_payload) return;
+      setPirateJobs((prev) => prev.map((entry) => (entry.id === job.id ? { ...entry, importing: true, error: null } : entry)));
+      try {
+        const response = await fetch(`/api/image/pirate/jobs/${encodeURIComponent(job.id)}/import`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(job.import_payload),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.asset) throw new Error(data.detail || `Pirate import failed: ${response.status}`);
+        const asset = data.asset as AvatarAsset;
+        setPirateJobs((prev) =>
+          prev.map((entry) =>
+            entry.id === job.id
+              ? { ...entry, importing: false, imported_asset_id: asset.id, status: entry.status || "IMPORTED" }
+              : entry
+          )
+        );
+        await refreshDesktopData(selectedCharId);
+        showStatus("success", "Pirate Diffusion result imported into the Look Library.");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Pirate Diffusion result import failed.";
+        setPirateJobs((prev) => prev.map((entry) => (entry.id === job.id ? { ...entry, importing: false, error: message } : entry)));
+        showStatus("error", message);
+      }
+    },
+    [refreshDesktopData, selectedCharId, showStatus]
+  );
+
+  const handlePurgeRunPodQueue = useCallback(async () => {
+    try {
+      const response = await fetch("/api/image/runpod/purge-queue", { method: "POST" });
+      const data = (await response.json().catch(() => ({}))) as { removed?: number; detail?: string };
+      if (!response.ok) throw new Error(data.detail || `RunPod queue purge failed: ${response.status}`);
+      await Promise.all([refreshRunPodJobs(), refreshRunPodHealth()]);
+      showStatus("success", `Purged RunPod queue${typeof data.removed === "number" ? ` (${data.removed} removed)` : ""}.`);
+    } catch (error) {
+      showStatus("error", error instanceof Error ? error.message : "RunPod queue purge failed.");
+    }
+  }, [refreshRunPodHealth, refreshRunPodJobs, showStatus]);
 
   const handleApplyOutfit = useCallback(
     async (outfit: AvatarOutfit) => {
@@ -2083,6 +2394,7 @@ function App() {
             editing={editingAsset}
             runPodJobs={currentRunPodJobs}
             runPodHealth={runPodHealth}
+            pirateJobs={pirateJobs}
             previewExpression={stageExpressionPreview}
             previewTalkingVariant={stageTalkingPreview}
             onClose={closeLookStudio}
@@ -2094,6 +2406,9 @@ function App() {
             onEditAsset={handleEditAsset}
             onRefreshRunPodJob={handleRefreshRunPodJob}
             onImportRunPodJob={handleImportRunPodJob}
+            onPurgeRunPodQueue={handlePurgeRunPodQueue}
+            onRefreshPirateJob={handleRefreshPirateJob}
+            onImportPirateJob={handleImportPirateJob}
             onSaveAvatarSettings={saveAvatarSettings}
             onPreviewStageExpression={handleStageExpressionPreview}
             onRefreshData={refreshDesktopData}

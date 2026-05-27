@@ -276,6 +276,49 @@ export interface RunPodJobNotice {
   runpod_response?: Record<string, unknown>;
 }
 
+export interface PirateJobImportPayload {
+  character_id: string;
+  prompt?: string;
+  tags?: string[];
+  slot?: string | null;
+  kind?: "base" | "edit" | string;
+}
+
+export interface PirateJobNotice {
+  id: string;
+  status: string;
+  kind: "base" | "edit" | string;
+  prompt?: string;
+  created_at?: string;
+  updated_at?: string;
+  error?: string | null;
+  warning?: string | null;
+  importing?: boolean;
+  imported_asset_id?: string | null;
+  import_payload?: PirateJobImportPayload;
+  request?: {
+    prompt?: string;
+    telegram_command?: string;
+    character_id?: string;
+    tags?: string[];
+    slot?: string;
+    kind?: string;
+    metadata?: Record<string, unknown>;
+  };
+  local_record?: {
+    path?: string;
+    assets?: Array<{
+      path?: string;
+      url?: string;
+      bytes?: number;
+      source?: string;
+      error?: string;
+    }>;
+  };
+  graydient_response?: Record<string, unknown>;
+  graydient_status?: Record<string, unknown>;
+}
+
 export interface RunPodEndpointHealth {
   jobs?: {
     completed?: number;
@@ -426,6 +469,7 @@ export interface LillySettings {
     base_url: string;
     default_workflow: string;
     result_dir: string;
+    installed_checkpoints?: string[];
     workflows: Record<
       string,
       {
@@ -499,6 +543,19 @@ export interface LillySettings {
       recommended_scale?: string;
       notes?: string;
     }>;
+  };
+  graydient?: {
+    enabled: boolean;
+    configured?: boolean;
+    has_api_key?: boolean;
+    api_key?: string | null;
+    base_url: string;
+    mode: "api" | "command" | string;
+    default_route: "render" | "skill" | string;
+    default_size: string;
+    default_steps: number;
+    default_guidance: number;
+    result_dir: string;
   };
   avatar: {
     provider?: string;

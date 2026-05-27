@@ -6,6 +6,14 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.services.avatar_assets import import_runpod_result_asset
+from backend.services.graydient_image import (
+    build_pirate_prompt,
+    graydient_status,
+    import_pirate_result_asset,
+    list_pirate_jobs,
+    refresh_pirate_job,
+    submit_pirate_render,
+)
 from backend.services.runpod_image import (
     cancel_job,
     get_endpoint_health,
@@ -62,9 +70,111 @@ class RunPodImportRequest(BaseModel):
     asset_index: int = 0
 
 
+class PiratePromptRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    character_id: str = "lilly"
+    nsfw: bool = False
+    reference_asset_id: Optional[str] = None
+    route: Optional[str] = None
+    size: Optional[str] = None
+    steps: Optional[int] = None
+    guidance: Optional[float] = None
+
+
+class PirateJobRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    character_id: str = "lilly"
+    nsfw: bool = False
+    tags: list[str] = Field(default_factory=list)
+    slot: Optional[str] = None
+    kind: str = "base"
+    reference_asset_id: Optional[str] = None
+    route: Optional[str] = None
+
+
+class PirateImportRequest(BaseModel):
+    character_id: str = "lilly"
+    prompt: str = ""
+    tags: list[str] = Field(default_factory=list)
+    slot: Optional[str] = None
+    kind: str = "base"
+    asset_index: int = 0
+
+
 @router.get("/api/image/runpod/status")
 def get_runpod_status():
     return runpod_status()
+
+
+@router.get("/api/image/pirate/status")
+def get_pirate_status():
+    return graydient_status()
+
+
+@router.post("/api/image/pirate/prompt")
+def create_pirate_prompt(body: PiratePromptRequest):
+    try:
+        return {
+            "prompt": build_pirate_prompt(
+                character_id=body.character_id,
+                request=body.prompt,
+                nsfw=body.nsfw,
+                route=body.route,
+                size=body.size,
+                steps=body.steps,
+                guidance=body.guidance,
+                reference_asset_id=body.reference_asset_id,
+            )
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/image/pirate/jobs")
+def list_pirate_render_jobs(limit: int = 12):
+    return {"jobs": list_pirate_jobs(limit=limit)}
+
+
+@router.post("/api/image/pirate/jobs")
+def create_pirate_render_job(body: PirateJobRequest):
+    try:
+        return submit_pirate_render(
+            prompt=body.prompt,
+            character_id=body.character_id,
+            nsfw=body.nsfw,
+            tags=body.tags,
+            slot=body.slot,
+            kind=body.kind,
+            reference_asset_id=body.reference_asset_id,
+            route=body.route,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/api/image/pirate/jobs/{job_id}")
+def read_pirate_render_job(job_id: str):
+    try:
+        return refresh_pirate_job(job_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Pirate Diffusion status failed: {exc}") from exc
+
+
+@router.post("/api/image/pirate/jobs/{job_id}/import")
+def import_pirate_render_job(job_id: str, body: PirateImportRequest):
+    try:
+        asset = import_pirate_result_asset(
+            job_id=job_id,
+            character_id=body.character_id,
+            prompt=body.prompt,
+            tags=body.tags,
+            slot=body.slot,
+            kind=body.kind,
+            asset_index=body.asset_index,
+        )
+        return {"asset": asset, "job_id": job_id}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Pirate Diffusion import failed: {exc}") from exc
 
 
 @router.get("/api/image/runpod/setup-summary")

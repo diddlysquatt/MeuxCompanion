@@ -31,6 +31,7 @@ class ConfigUpdate(BaseModel):
     mempalace: Optional[dict] = None
     voice_realtime: Optional[dict] = None
     runpod: Optional[dict] = None
+    graydient: Optional[dict] = None
     avatar: Optional[dict] = None
 
 

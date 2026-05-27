@@ -153,6 +153,7 @@ TTS_ENV_KEYS = {
 FAL_ENV_KEYS = ("FAL_KEY", "FAL_API_KEY", "LILLY_FAL_API_KEY")
 RUNPOD_ENV_KEYS = ("RUNPOD_API_KEY", "RUNPOD_KEY", "RUNPOD_TOKEN", "LILLY_RUNPOD_API_KEY")
 RUNPOD_ENDPOINT_ENV_KEYS = ("RUNPOD_ENDPOINT_ID", "LILLY_RUNPOD_ENDPOINT_ID")
+GRAYDIENT_ENV_KEYS = ("GRAYDIENT_API_TOKEN", "GRAYDIENT_API_KEY", "PIRATE_DIFFUSION_API_TOKEN", "PIRATE_DIFFUSION_API_KEY")
 XAI_ENV_KEYS = ("XAI_API_KEY", "LILLY_XAI_API_KEY")
 
 DEFAULT_CONFIG = {
@@ -509,6 +510,17 @@ DEFAULT_CONFIG = {
         },
         "lora_registry": [],
     },
+    "graydient": {
+        "enabled": False,
+        "api_key": None,
+        "base_url": "https://app.graydient.ai/api/v3",
+        "mode": "api",
+        "default_route": "render",
+        "default_size": "1024x1024",
+        "default_steps": 30,
+        "default_guidance": 6,
+        "result_dir": "data/pirate_results",
+    },
     "avatar": {
         "provider": "fal",
         "api_key": None,
@@ -607,6 +619,11 @@ def _apply_env_provider_fallbacks(config: dict[str, Any]) -> dict[str, Any]:
         runpod["api_key"] = runpod_key
     if runpod_endpoint and not runpod.get("endpoint_id"):
         runpod["endpoint_id"] = runpod_endpoint
+
+    graydient_key = _first_env_value(GRAYDIENT_ENV_KEYS)
+    graydient = config.setdefault("graydient", {})
+    if graydient_key and not graydient.get("api_key"):
+        graydient["api_key"] = graydient_key
 
     xai_key = _first_env_value(XAI_ENV_KEYS)
     voice_realtime = config.setdefault("voice_realtime", {})
@@ -726,6 +743,7 @@ def mask_config(config: dict) -> dict:
         ("avatar", "fal_api_key"),
         ("voice_realtime", "api_key"),
         ("runpod", "api_key"),
+        ("graydient", "api_key"),
     ):
         value = masked.get(section, {}).get(key_name)
         if value and isinstance(value, str) and len(value) > 8:

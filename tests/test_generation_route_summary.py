@@ -140,6 +140,32 @@ class GenerationRouteSummaryTests(unittest.TestCase):
         self.assertTrue(route["route_ready"])
         self.assertNotIn("fal_adult_stopgap", route["warnings"])
 
+    def test_graydient_route_reports_pirate_destination_and_sanitized_lora_ignores(self):
+        config = {
+            "avatar": {"provider": "graydient"},
+            "graydient": {"api_key": "gray_secret"},
+        }
+
+        with patch.object(avatar_service, "load_config", return_value=config), patch.object(
+            avatar_service, "_get_fal_key", return_value=""
+        ):
+            route = avatar_service.resolve_generation_route(
+                job_type="new_base",
+                character_id="jane",
+                nsfw=True,
+                base_model="graydient:render",
+                loras=[{"id": "identity", "label": "Identity", "path": "C:/secret/identity.safetensors", "scale": 0.7}],
+            )
+
+        self.assertEqual(route["provider"], "graydient")
+        self.assertEqual(route["endpoint"], "graydient:render")
+        self.assertEqual(route["destination"], "Pirate Drafts")
+        self.assertFalse(route["lora_support"])
+        self.assertEqual(route["loras_ignored"][0]["reason"], "endpoint_unsupported")
+        self.assertEqual(route["adult_support"], "third-party-adult-route")
+        self.assertTrue(route["provider_key_configured"])
+        self.assertNotIn("gray_secret", str(route))
+
     def test_gpt_image_2_image_to_image_payload_keeps_source_urls(self):
         edit_payload = avatar_service._payload_for_model(
             "openai/gpt-image-2/edit",
