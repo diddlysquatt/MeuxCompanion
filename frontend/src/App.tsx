@@ -1021,7 +1021,9 @@ function App() {
         setPirateJobs((prev) => [
           normalizePirateJob(data as Record<string, unknown>, {
             kind: "base",
-            prompt,
+            // Show the user's natural request in the chat card, not the engineered
+            // prompt full of weights/anchors/concept tokens.
+            prompt: subjectPrompt,
             importPayload: {
               character_id: selectedCharId,
               prompt: subjectPrompt,
