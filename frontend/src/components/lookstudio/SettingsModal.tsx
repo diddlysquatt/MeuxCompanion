@@ -146,6 +146,17 @@ export function SettingsModal({
   const [runpodSetup, setRunpodSetup] = useState<RunPodSetupSummary | null>(null);
   const [runpodLoading, setRunpodLoading] = useState(false);
   const [runpodError, setRunpodError] = useState("");
+  const [pirateTelegramStatus, setPirateTelegramStatus] = useState<NonNullable<LillySettings["graydient"]>["telegram"] | null>(settings?.graydient?.telegram ?? null);
+  const [pirateTelegramNotice, setPirateTelegramNotice] = useState<{ kind: "info" | "success" | "error"; message: string } | null>(null);
+  const [draftPirateTelegramEnabled, setDraftPirateTelegramEnabled] = useState(Boolean(settings?.graydient?.telegram?.enabled));
+  const [draftPirateTelegramAutoSend, setDraftPirateTelegramAutoSend] = useState(Boolean(settings?.graydient?.telegram?.auto_send));
+  const [draftPirateTelegramBot, setDraftPirateTelegramBot] = useState(settings?.graydient?.telegram?.bot_username || "piratediffusion_bot");
+  const [draftPirateTelegramApiId, setDraftPirateTelegramApiId] = useState("");
+  const [draftPirateTelegramApiHash, setDraftPirateTelegramApiHash] = useState("");
+  const [draftPirateTelegramPhone, setDraftPirateTelegramPhone] = useState("");
+  const [draftPirateTelegramCode, setDraftPirateTelegramCode] = useState("");
+  const [draftPirateTelegramPassword, setDraftPirateTelegramPassword] = useState("");
+  const [pirateTelegramBusy, setPirateTelegramBusy] = useState<"idle" | "saving" | "code" | "login">("idle");
 
   const savedFalKey = settings?.avatar?.fal_api_key ?? settings?.avatar?.api_key ?? null;
   const savedGraydientKey = settings?.graydient?.api_key ?? null;
@@ -170,6 +181,10 @@ export function SettingsModal({
       setDraftNsfwBase(settings?.avatar?.nsfw_default_model || nsfwBasePreset.endpoint);
       setDraftSfwEdit(settings?.avatar?.edit_model || sfwEditPreset.endpoint);
       setDraftNsfwEdit(settings?.avatar?.nsfw_edit_model || nsfwEditPreset.endpoint);
+      setPirateTelegramStatus(settings?.graydient?.telegram ?? null);
+      setDraftPirateTelegramEnabled(Boolean(settings?.graydient?.telegram?.enabled));
+      setDraftPirateTelegramAutoSend(Boolean(settings?.graydient?.telegram?.auto_send));
+      setDraftPirateTelegramBot(settings?.graydient?.telegram?.bot_username || "piratediffusion_bot");
     }, 0);
     return () => window.clearTimeout(syncTimer);
   }, [
@@ -177,6 +192,7 @@ export function SettingsModal({
     settings?.avatar?.edit_model,
     settings?.avatar?.nsfw_default_model,
     settings?.avatar?.nsfw_edit_model,
+    settings?.graydient?.telegram,
     sfwBasePreset.endpoint,
     nsfwBasePreset.endpoint,
     sfwEditPreset.endpoint,
@@ -293,6 +309,25 @@ export function SettingsModal({
       previousFocusRef.current?.focus();
     };
   }, [open]);
+
+  const refreshPirateTelegramStatus = useCallback(async () => {
+    try {
+      const response = await fetch("/api/image/pirate/telegram/status");
+      const data = (await response.json().catch(() => ({}))) as NonNullable<LillySettings["graydient"]>["telegram"] & { detail?: string };
+      if (!response.ok) throw new Error(data.detail || "Telegram status unavailable.");
+      setPirateTelegramStatus(data);
+      return data;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Telegram status unavailable.";
+      setPirateTelegramStatus((current) => ({ ...(current || {}), error: message }));
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshPirateTelegramStatus();
+  }, [open, refreshPirateTelegramStatus]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -469,6 +504,103 @@ export function SettingsModal({
     setDraftFalKey("");
     setDraftGraydientKey("");
   }, [draftFalKey, draftGraydientKey, draftNsfwBase, draftNsfwEdit, draftSfwBase, draftSfwEdit, onSaveAvatarSettings, settings?.graydient?.base_url, settings?.graydient?.mode]);
+
+  const savePirateTelegramConfig = useCallback(async () => {
+    if (pirateTelegramBusy !== "idle") return;
+    setPirateTelegramBusy("saving");
+    setPirateTelegramNotice(null);
+    const telegramPatch: Record<string, unknown> = {
+      enabled: draftPirateTelegramEnabled,
+      auto_send: draftPirateTelegramAutoSend,
+      bot_username: draftPirateTelegramBot.trim().replace(/^@/, "") || "piratediffusion_bot",
+    };
+    if (draftPirateTelegramApiId.trim()) telegramPatch.api_id = Number(draftPirateTelegramApiId.trim());
+    if (draftPirateTelegramApiHash.trim()) telegramPatch.api_hash = draftPirateTelegramApiHash.trim();
+    if (draftPirateTelegramPhone.trim()) telegramPatch.phone = draftPirateTelegramPhone.trim();
+    try {
+      const response = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          graydient: {
+            enabled: true,
+            telegram: telegramPatch,
+          },
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { detail?: string };
+      if (!response.ok) throw new Error(data.detail || "Telegram bridge settings failed to save.");
+      setDraftPirateTelegramApiId("");
+      setDraftPirateTelegramApiHash("");
+      setDraftPirateTelegramPhone("");
+      await refreshPirateTelegramStatus();
+      setPirateTelegramNotice({ kind: "success", message: "Telegram bridge settings saved." });
+    } catch (error) {
+      setPirateTelegramNotice({ kind: "error", message: error instanceof Error ? error.message : "Telegram bridge settings failed to save." });
+    } finally {
+      setPirateTelegramBusy("idle");
+    }
+  }, [
+    draftPirateTelegramApiHash,
+    draftPirateTelegramApiId,
+    draftPirateTelegramAutoSend,
+    draftPirateTelegramBot,
+    draftPirateTelegramEnabled,
+    draftPirateTelegramPhone,
+    pirateTelegramBusy,
+    refreshPirateTelegramStatus,
+  ]);
+
+  const requestPirateTelegramCode = useCallback(async () => {
+    if (pirateTelegramBusy !== "idle") return;
+    setPirateTelegramBusy("code");
+    setPirateTelegramNotice(null);
+    try {
+      const response = await fetch("/api/image/pirate/telegram/login-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          api_id: draftPirateTelegramApiId.trim() ? Number(draftPirateTelegramApiId.trim()) : undefined,
+          api_hash: draftPirateTelegramApiHash.trim() || undefined,
+          phone: draftPirateTelegramPhone.trim() || undefined,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { detail?: string };
+      if (!response.ok) throw new Error(data.detail || "Telegram login code failed.");
+      setPirateTelegramNotice({ kind: "success", message: "Telegram sent a login code. Enter it here to authorize the local session." });
+    } catch (error) {
+      setPirateTelegramNotice({ kind: "error", message: error instanceof Error ? error.message : "Telegram login code failed." });
+    } finally {
+      setPirateTelegramBusy("idle");
+    }
+  }, [draftPirateTelegramApiHash, draftPirateTelegramApiId, draftPirateTelegramPhone, pirateTelegramBusy]);
+
+  const completePirateTelegramLogin = useCallback(async () => {
+    if (pirateTelegramBusy !== "idle" || !draftPirateTelegramCode.trim()) return;
+    setPirateTelegramBusy("login");
+    setPirateTelegramNotice(null);
+    try {
+      const response = await fetch("/api/image/pirate/telegram/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: draftPirateTelegramCode.trim(),
+          password: draftPirateTelegramPassword.trim() || undefined,
+          phone: draftPirateTelegramPhone.trim() || undefined,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { detail?: string };
+      if (!response.ok) throw new Error(data.detail || "Telegram login failed.");
+      setDraftPirateTelegramCode("");
+      setDraftPirateTelegramPassword("");
+      await refreshPirateTelegramStatus();
+      setPirateTelegramNotice({ kind: "success", message: "Telegram session authorized. Pirate image requests can now be sent from chat." });
+    } catch (error) {
+      setPirateTelegramNotice({ kind: "error", message: error instanceof Error ? error.message : "Telegram login failed." });
+    } finally {
+      setPirateTelegramBusy("idle");
+    }
+  }, [draftPirateTelegramCode, draftPirateTelegramPassword, draftPirateTelegramPhone, pirateTelegramBusy, refreshPirateTelegramStatus]);
 
   const sortedHealthAssets = useMemo(() => avatarHealthAssets.slice(0, 12), [avatarHealthAssets]);
   const visibleRepairQueue = useMemo(() => repairQueue.slice(0, 18), [repairQueue]);
@@ -658,6 +790,149 @@ export function SettingsModal({
               <p className="mt-2 rounded-xl border border-white/8 bg-black/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-white/55">
                 Use the Pirate provider presets below to route new looks, remixes, and chat image requests through Graydient. If the token is missing, LillyCompanion still builds the exact Telegram command to paste into @piratediffusion_bot.
               </p>
+              <div className="mt-2 rounded-xl border border-cyan-300/15 bg-black/15 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-100/75">Telegram bot bridge</div>
+                    <div className="mt-0.5 text-[10px] text-white/50">
+                      Sends commands to your Hybrid/Pirate bot chat and imports returned images as drafts.
+                    </div>
+                    <a
+                      href="https://my.telegram.org/apps"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 inline-flex text-[10px] font-semibold text-cyan-100 underline decoration-cyan-100/35 underline-offset-4"
+                      title="Open Telegram's app page to create or view the API ID and API hash for this bridge."
+                    >
+                      Get Telegram API ID/hash
+                    </a>
+                  </div>
+                  <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] ${
+                    pirateTelegramStatus?.authorized
+                      ? "border-emerald-300/35 bg-emerald-400/10 text-emerald-100"
+                      : "border-amber-300/35 bg-amber-400/10 text-amber-100"
+                  }`}>
+                    {pirateTelegramStatus?.authorized ? "authorized" : "login needed"}
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <label className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/[0.03] px-2 py-1.5 text-[10px] text-white/65">
+                    <input
+                      type="checkbox"
+                      checked={draftPirateTelegramEnabled}
+                      onChange={(event) => setDraftPirateTelegramEnabled(event.target.checked)}
+                    />
+                    Enable Telegram bridge
+                  </label>
+                  <label className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/[0.03] px-2 py-1.5 text-[10px] text-white/65">
+                    <input
+                      type="checkbox"
+                      checked={draftPirateTelegramAutoSend}
+                      onChange={(event) => setDraftPirateTelegramAutoSend(event.target.checked)}
+                    />
+                    Auto-send image requests
+                  </label>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <input
+                    value={draftPirateTelegramBot}
+                    onChange={(event) => setDraftPirateTelegramBot(event.target.value)}
+                    className="min-w-0 rounded-lg border border-white/10 bg-black/20 px-2 py-1.5 text-[11px] text-white outline-none"
+                    placeholder="piratediffusion_bot"
+                    title="Telegram bot username."
+                  />
+                  <input
+                    value={draftPirateTelegramApiId}
+                    onChange={(event) => setDraftPirateTelegramApiId(event.target.value)}
+                    className="min-w-0 rounded-lg border border-white/10 bg-black/20 px-2 py-1.5 text-[11px] text-white outline-none"
+                    placeholder={pirateTelegramStatus?.has_api_id ? "API ID saved" : "Telegram API ID"}
+                    title="Telegram API ID from my.telegram.org/apps."
+                  />
+                  <input
+                    value={draftPirateTelegramApiHash}
+                    onChange={(event) => setDraftPirateTelegramApiHash(event.target.value)}
+                    className="min-w-0 rounded-lg border border-white/10 bg-black/20 px-2 py-1.5 text-[11px] text-white outline-none"
+                    placeholder={pirateTelegramStatus?.has_api_hash ? "API hash saved" : "Telegram API hash"}
+                    type="password"
+                    title="Telegram API hash from my.telegram.org/apps."
+                  />
+                  <input
+                    value={draftPirateTelegramPhone}
+                    onChange={(event) => setDraftPirateTelegramPhone(event.target.value)}
+                    className="min-w-0 rounded-lg border border-white/10 bg-black/20 px-2 py-1.5 text-[11px] text-white outline-none"
+                    placeholder={pirateTelegramStatus?.has_phone ? "Phone saved" : "+15551234567"}
+                    title="Telegram account phone number for the user session."
+                  />
+                  <input
+                    value={draftPirateTelegramCode}
+                    onChange={(event) => setDraftPirateTelegramCode(event.target.value)}
+                    className="min-w-0 rounded-lg border border-white/10 bg-black/20 px-2 py-1.5 text-[11px] text-white outline-none"
+                    placeholder="Telegram login code"
+                    title="Code sent by Telegram."
+                  />
+                  <input
+                    value={draftPirateTelegramPassword}
+                    onChange={(event) => setDraftPirateTelegramPassword(event.target.value)}
+                    className="min-w-0 rounded-lg border border-white/10 bg-black/20 px-2 py-1.5 text-[11px] text-white outline-none"
+                    placeholder="2FA password if needed"
+                    type="password"
+                    title="Telegram two-step password, only if your account asks for it."
+                  />
+                </div>
+                <div className="mt-2 rounded-lg border border-cyan-300/20 bg-cyan-300/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-cyan-50/75">
+                  Use your Telegram user API ID/hash from my.telegram.org/apps, not a Telegram bot token. The bridge logs in as your Telegram account so it can talk to the Hybrid/Pirate bot and read the images it sends back.
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={savePirateTelegramConfig}
+                    disabled={pirateTelegramBusy !== "idle"}
+                    className="rounded-full border border-cyan-300/25 bg-cyan-300/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-50 disabled:opacity-40"
+                  >
+                    Save bridge
+                  </button>
+                  <button
+                    type="button"
+                    onClick={requestPirateTelegramCode}
+                    disabled={pirateTelegramBusy !== "idle"}
+                    className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/70 disabled:opacity-40"
+                  >
+                    Send code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={completePirateTelegramLogin}
+                    disabled={pirateTelegramBusy !== "idle" || !draftPirateTelegramCode.trim()}
+                    className="rounded-full border border-emerald-300/25 bg-emerald-300/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-50 disabled:opacity-40"
+                  >
+                    Authorize
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void refreshPirateTelegramStatus()}
+                    disabled={pirateTelegramBusy !== "idle"}
+                    className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/70 disabled:opacity-40"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                {pirateTelegramNotice && (
+                  <div className={`mt-2 rounded-lg border px-2.5 py-1.5 text-[10px] ${
+                    pirateTelegramNotice.kind === "error"
+                      ? "border-rose-300/30 bg-rose-400/10 text-rose-50"
+                      : pirateTelegramNotice.kind === "success"
+                        ? "border-emerald-300/30 bg-emerald-400/10 text-emerald-50"
+                        : "border-cyan-300/30 bg-cyan-400/10 text-cyan-50"
+                  }`}>
+                    {pirateTelegramNotice.message}
+                  </div>
+                )}
+                {pirateTelegramStatus?.error && (
+                  <div className="mt-2 rounded-lg border border-amber-300/25 bg-amber-400/10 px-2.5 py-1.5 text-[10px] text-amber-50/80">
+                    {pirateTelegramStatus.error}
+                  </div>
+                )}
+              </div>
             </section>
             <section className="rounded-2xl border border-cyan-300/20 bg-cyan-400/[0.06] p-3">
               <div className="flex items-center justify-between gap-2">

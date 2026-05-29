@@ -61,6 +61,9 @@ frontend_dist = Path(__file__).parent / "frontend" / "dist"
 generated_avatar_dir = Path(__file__).parent / "data" / "avatar_assets"
 generated_avatar_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/generated/avatar", StaticFiles(directory=str(generated_avatar_dir)), name="generated-avatar")
+pirate_result_dir = Path(__file__).parent / "data" / "pirate_results" / "assets"
+pirate_result_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/generated/pirate", StaticFiles(directory=str(pirate_result_dir)), name="generated-pirate")
 
 if frontend_dist.exists():
     def _frontend_file_response(path: Path, *, html: bool = False) -> FileResponse:

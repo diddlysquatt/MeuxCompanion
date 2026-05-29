@@ -73,6 +73,7 @@ interface LookStudioWorkspaceProps {
   onImportRunPodJob: (job: RunPodJobNotice) => Promise<void>;
   onPurgeRunPodQueue: () => Promise<void>;
   onRefreshPirateJob: (jobId: string) => Promise<void>;
+  onSendPirateJob: (jobId: string) => Promise<void>;
   onImportPirateJob: (job: PirateJobNotice) => Promise<void>;
   onSaveAvatarSettings: (patch: Partial<LillySettings["avatar"]>) => Promise<void>;
   onPreviewStageExpression: (expression: string | null, options?: { talkVariant?: boolean }) => void;
@@ -135,6 +136,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   onImportRunPodJob,
   onPurgeRunPodQueue,
   onRefreshPirateJob,
+  onSendPirateJob,
   onImportPirateJob,
   onSaveAvatarSettings,
   onPreviewStageExpression,
@@ -1173,6 +1175,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       onImportRunPodJob={onImportRunPodJob}
       onPurgeRunPodQueue={onPurgeRunPodQueue}
       onRefreshPirateJob={onRefreshPirateJob}
+      onSendPirateJob={onSendPirateJob}
       onImportPirateJob={onImportPirateJob}
       onUpdateAssetMeta={updateAssetMeta}
       onSelectExpressionPack={setSelectedExpressionPackId}

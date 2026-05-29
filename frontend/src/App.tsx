@@ -23,6 +23,8 @@ import type {
 } from "./types";
 import { LOOK_PACK_REQUIRED_EXPRESSIONS } from "./data/expressionPalette";
 import { isPirateEndpoint, isRunPodEndpoint, runPodWorkflowIdFromEndpoint, type SelectedLora } from "./data/imageProviders";
+import { PIRATE_FRAMING_PROMPTS, styleById, type PirateImageRequestPayload, type PiratePromptDraftPayload } from "./data/pirateDiffusionPresets";
+import { conceptPresetById, renderDefaultsForConcept } from "./data/pirateConceptCatalog";
 
 const LookStudioWorkspace = lazy(() =>
   import("./components/lookstudio/LookStudioWorkspace").then((m) => ({ default: m.LookStudioWorkspace }))
@@ -126,6 +128,31 @@ function computeTextReplyPulseMs(text: string): number {
       420 + words * 55 + sentenceCount * 140 + emphasisBoost,
     ),
   );
+}
+
+function extractPirateImageRequest(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  const imageNoun = "(?:image|picture|pic|photo|portrait|look|selfie|shot)";
+  const imageVerb = "(?:generate|make|create|draw|render|take|show|send)";
+  const patterns = [
+    new RegExp(`^\\/(?:image|img|pic|picture|pirate|render)\\s+(.+)`, "i"),
+    new RegExp(`^(?:please\\s+)?${imageVerb}\\s+(?:me\\s+|us\\s+)?(?:an?\\s+)?${imageNoun}\\s*(?:of\\s+|for\\s+|with\\s+)?(.+)`, "i"),
+    new RegExp(`^(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?${imageVerb}\\s+(?:me\\s+|us\\s+)?(?:an?\\s+)?${imageNoun}\\s*(?:of\\s+|for\\s+|with\\s+)?(.+)`, "i"),
+    new RegExp(`^(?:can|could)\\s+i\\s+(?:get|have|see)\\s+(?:an?\\s+)?${imageNoun}\\s*(?:of\\s+|with\\s+)?(.+)`, "i"),
+    new RegExp(`^i\\s+(?:want|need|would\\s+like)\\s+(?:you\\s+to\\s+)?${imageVerb}\\s+(?:me\\s+|us\\s+)?(?:an?\\s+)?${imageNoun}\\s*(?:of\\s+|for\\s+|with\\s+)?(.+)`, "i"),
+  ];
+
+  for (const pattern of patterns) {
+    const match = trimmed.match(pattern);
+    const request = match?.[1]
+      ?.replace(/\bplease[.!?]*$/i, "")
+      .replace(/[.!?]+$/g, "")
+      .trim();
+    if (request) return request;
+  }
+  return null;
 }
 
 function computeExtendedTextReplyPulseDeadline(
@@ -256,6 +283,14 @@ function normalizePirateJob(
     : undefined;
   const localRecord = typeof data.local_record === "object" && data.local_record !== null
     ? data.local_record as PirateJobNotice["local_record"]
+    : Array.isArray(data.assets)
+      ? { assets: data.assets as NonNullable<PirateJobNotice["local_record"]>["assets"] }
+    : undefined;
+  const telegram = typeof data.telegram === "object" && data.telegram !== null
+    ? data.telegram as PirateJobNotice["telegram"]
+    : undefined;
+  const postprocess = Array.isArray(data.postprocess)
+    ? data.postprocess as PirateJobNotice["postprocess"]
     : undefined;
   const id = String(data.id || data.job_id || "").trim();
   return {
@@ -271,6 +306,8 @@ function normalizePirateJob(
     import_payload: fallback.importPayload,
     request,
     local_record: localRecord,
+    telegram,
+    postprocess,
     graydient_response: typeof data.graydient_response === "object" && data.graydient_response !== null
       ? data.graydient_response as Record<string, unknown>
       : undefined,
@@ -278,6 +315,20 @@ function normalizePirateJob(
       ? data.graydient_status as Record<string, unknown>
       : undefined,
   };
+}
+
+function shouldPollPirateJob(job: PirateJobNotice): boolean {
+  const status = String(job.status || "").toUpperCase();
+  if (
+    status === "SUBMITTED" ||
+    status === "TELEGRAM_SENT" ||
+    status === "TELEGRAM_READY" ||
+    status === "TELEGRAM_QUEUED" ||
+    status === "TELEGRAM_WAITING"
+  ) {
+    return true;
+  }
+  return Boolean(job.postprocess?.some((entry) => String(entry.status || "").toUpperCase() === "TELEGRAM_SENT"));
 }
 
 function App() {
@@ -302,6 +353,7 @@ function App() {
   const [runPodJobs, setRunPodJobs] = useState<RunPodJobNotice[]>([]);
   const [runPodHealth, setRunPodHealth] = useState<RunPodEndpointHealth | null>(null);
   const [pirateJobs, setPirateJobs] = useState<PirateJobNotice[]>([]);
+  const [pirateSeedRequest, setPirateSeedRequest] = useState<{ id: number; text: string } | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ kind: "success" | "error" | "info"; message: string } | null>(null);
   const [visualNotice, setVisualNotice] = useState<string | null>(null);
   const [rightColumnOpen, setRightColumnOpen] = useState<boolean>(() => {
@@ -375,8 +427,9 @@ function App() {
   }, []);
 
   const refreshPirateJobs = useCallback(async () => {
+    if (!selectedCharId) return;
     try {
-      const response = await fetch("/api/image/pirate/jobs?limit=12");
+      const response = await fetch(`/api/image/pirate/jobs?limit=12&character_id=${encodeURIComponent(selectedCharId)}`);
       const data = await response.json().catch(() => ({}));
       const jobs = Array.isArray(data.jobs) ? data.jobs : [];
       setPirateJobs((prev) => {
@@ -415,6 +468,11 @@ function App() {
       // Pirate history is optional; the app can still chat and use other providers.
     }
   }, [selectedCharId]);
+
+  useEffect(() => {
+    if (!selectedCharId) return;
+    void refreshPirateJobs();
+  }, [refreshPirateJobs, selectedCharId]);
 
   useEffect(() => {
     if (!lookStudioOpen) return;
@@ -493,6 +551,7 @@ function App() {
   const userTurnInFlightRef = useRef(false);
   const wasUserTypingRef = useRef(false);
   const stageExpressionPreviewRef = useRef<string | null>(null);
+  const autoPiratePostprocessRef = useRef(new Set<string>());
   const textReplyTalkingTimeoutRef = useRef<number | null>(null);
   const textReplyTalkingDeadlineRef = useRef<number>(0);
   const applyStagePreviewState = useCallback((expression: string | null, options?: { talkVariant?: boolean }) => {
@@ -546,6 +605,7 @@ function App() {
     () => characters.find((c) => c.id === selectedCharId),
     [characters, selectedCharId]
   );
+  const charName = selectedChar?.name || "Companion";
 
   const selectedModel = useMemo(() => {
     if (!selectedChar?.live2d_model) return null;
@@ -903,18 +963,34 @@ function App() {
   );
 
   const parseImageRequest = useCallback((text: string): string | null => {
-    const trimmed = text.trim();
-    const explicit = trimmed.match(/^\/(?:image|img|pic|picture|pirate|render)\s+(.+)/i);
-    if (explicit?.[1]) return explicit[1].trim();
-    const natural = trimmed.match(/^(?:generate|make|create|draw|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|portrait|look)\s+(?:of\s+|for\s+)?(.+)/i);
-    return natural?.[1]?.trim() || null;
+    return extractPirateImageRequest(text);
   }, []);
 
   const requestPirateImageFromChat = useCallback(
-    async (requestText: string) => {
+    async (requestText: string, menuOptions?: Partial<PirateImageRequestPayload>) => {
       if (!selectedCharId) return false;
-      const prompt = requestText.trim();
-      if (!prompt) return false;
+      const rawPrompt = requestText.trim();
+      if (!rawPrompt) return false;
+      const subjectPrompt = rawPrompt.replace(/\b(?:you|yourself)\b/gi, charName);
+      const fallbackStyle = styleById("sdxl_character");
+      const fallbackConcept = conceptPresetById("sdxl_base");
+      const fallbackDefaults = renderDefaultsForConcept(fallbackConcept);
+      const resolvedReferenceAssetId = chooseDisplayAssetId(avatarAssets, activeAssetId);
+      const shouldUseReference = Boolean(menuOptions?.useReferenceImage);
+      const referenceAssetId = shouldUseReference && menuOptions?.intent !== "upscale"
+        ? resolvedReferenceAssetId || undefined
+        : undefined;
+      // Plain chat "/image …" fallback: use a strong realistic SDXL concept
+      // (RealVis 5) instead of the weak generic <sdxl> base, and don't force a
+      // framing — let the user's wording and the server's composition guidance
+      // decide (so "full body"/"close-up" in the request is respected).
+      const prompt = menuOptions
+        ? rawPrompt
+        : [
+            fallbackStyle.promptPrefix,
+            "<realvis5-xl>",
+            subjectPrompt,
+          ].join(", ");
       setGeneratingAsset(true);
       resetIdleTimer();
       try {
@@ -928,7 +1004,15 @@ function App() {
             tags: ["chat-request", "pirate", "draft"],
             slot: "fullbody",
             kind: "base",
-            route: "render",
+            reference_asset_id: referenceAssetId,
+            route: menuOptions?.route || fallbackStyle.route,
+            images: menuOptions?.imageCount,
+            postprocess_command: menuOptions?.postprocessCommand ?? "/download",
+            sampler: menuOptions?.sampler ?? fallbackDefaults.sampler,
+            steps: menuOptions?.steps ?? fallbackDefaults.steps,
+            guidance: menuOptions?.guidance ?? fallbackDefaults.guidance,
+            karras: menuOptions?.karras ?? fallbackDefaults.karras,
+            clipskip: menuOptions?.clipskip ?? fallbackDefaults.clipskip,
           }),
         });
         const data = await response.json().catch(() => ({}));
@@ -940,7 +1024,7 @@ function App() {
             prompt,
             importPayload: {
               character_id: selectedCharId,
-              prompt,
+              prompt: subjectPrompt,
               tags: ["chat-request", "pirate", "draft"],
               slot: "fullbody",
               kind: "base",
@@ -949,9 +1033,11 @@ function App() {
           ...prev.filter((job) => job.id !== jobId),
         ]);
         setVisualNotice(
-          String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim()
-            ? "Pirate image command drafted. Open Look Studio to copy it or add a Graydient API token to submit directly."
-            : `Pirate Diffusion image job queued (${jobId}). Open Look Studio to refresh/import the draft.`
+          String(data.status || "").toUpperCase().startsWith("TELEGRAM")
+            ? `Pirate image sent to Telegram (${jobId}). It will appear here after refresh.`
+            : String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim()
+              ? "Pirate image command drafted. Open Look Studio to copy/send it or finish Telegram bridge setup."
+              : `Pirate Diffusion image job queued (${jobId}). Open Look Studio to refresh/import the draft.`
         );
         showStatus("success", "Pirate Diffusion image request captured.");
         return true;
@@ -963,7 +1049,91 @@ function App() {
         startIdleTimer();
       }
     },
-    [nsfwOn, resetIdleTimer, selectedCharId, showStatus, startIdleTimer]
+    [activeAssetId, avatarAssets, charName, nsfwOn, resetIdleTimer, selectedCharId, showStatus, startIdleTimer]
+  );
+
+  const handlePirateMenuRequest = useCallback(
+    async (payload: PirateImageRequestPayload) => requestPirateImageFromChat(payload.prompt, payload),
+    [requestPirateImageFromChat]
+  );
+
+  const handlePiratePromptDraft = useCallback(
+    async (payload: PiratePromptDraftPayload) => {
+      if (!selectedCharId) return null;
+      try {
+        const response = await fetch("/api/image/pirate/draft-prompt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            character_id: selectedCharId,
+            user_request: payload.userRequest,
+            nsfw: nsfwOn,
+            intent: payload.intent,
+            style_label: payload.styleLabel,
+            concept_tokens: payload.conceptTokens,
+            lora_tokens: payload.loraTokens,
+            custom_loras: payload.customLoras,
+            framing_prompt: payload.framingPrompt || PIRATE_FRAMING_PROMPTS[payload.framing],
+            recent_messages: messages
+              .filter((message) => !message.failed && !message.streaming)
+              .slice(-6)
+              .map((message) => ({
+                role: message.role,
+                text: message.text.slice(0, 500),
+              })),
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Pirate prompt draft failed: ${response.status}`);
+        const prompt = typeof data.prompt === "string" ? data.prompt.trim() : "";
+        if (!prompt) throw new Error("Pirate prompt draft came back empty.");
+        showStatus(data.source === "fallback" ? "info" : "success", data.source === "fallback" ? "Used local fallback prompt draft." : "Companion prompt draft ready to edit.");
+        return prompt;
+      } catch (error) {
+        showStatus("error", error instanceof Error ? error.message : "Pirate prompt draft failed.");
+        return null;
+      }
+    },
+    [messages, nsfwOn, selectedCharId, showStatus]
+  );
+
+  const handlePirateReplyCommand = useCallback(
+    async (jobId: string, command: string, assetIndex: number) => {
+      if (!jobId || jobId === "pirate-draft") return false;
+      try {
+        const response = await fetch(`/api/image/pirate/jobs/${encodeURIComponent(jobId)}/telegram-reply-command`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ command, asset_index: assetIndex }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Pirate reply command failed: ${response.status}`);
+        setPirateJobs((prev) =>
+          prev.map((job) =>
+            job.id === jobId
+              ? {
+                  ...job,
+                  ...normalizePirateJob(data as Record<string, unknown>, {
+                    kind: job.kind,
+                    prompt: job.prompt,
+                    importPayload: job.import_payload,
+                  }),
+                  import_payload: job.import_payload,
+                  imported_asset_id: job.imported_asset_id ?? null,
+                }
+              : job
+          )
+        );
+        showStatus("success", `Sent ${command} to Pirate Diffusion.`);
+        return true;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Pirate reply command failed.";
+        setPirateJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, error: message } : job)));
+        showStatus("error", message);
+        return false;
+      }
+    },
+    [showStatus]
   );
 
   const handleSend = useCallback(
@@ -971,7 +1141,9 @@ function App() {
       if (!selectedCharId || loading || hiddenTurnInFlightRef.current || userTurnInFlightRef.current) return false;
       const imageRequest = parseImageRequest(text);
       if (imageRequest) {
-        void requestPirateImageFromChat(imageRequest);
+        setPirateSeedRequest({ id: Date.now(), text: imageRequest });
+        setVisualNotice("Pirate image request opened for review. Draft or edit the prompt, then generate.");
+        showStatus("info", "Pirate image menu opened. Review the prompt before sending.");
         return true;
       }
       userTurnInFlightRef.current = true;
@@ -999,7 +1171,7 @@ function App() {
       })();
       return true;
     },
-    [applyStagePreviewState, clearQueue, clearTextReplyTalking, loading, parseImageRequest, refreshCharacterState, requestPirateImageFromChat, resetIdleTimer, selectedCharId, sendMessage, shouldEnableVoiceForInput, showStatus, startIdleTimer]
+    [applyStagePreviewState, clearQueue, clearTextReplyTalking, loading, parseImageRequest, refreshCharacterState, resetIdleTimer, selectedCharId, sendMessage, shouldEnableVoiceForInput, showStatus, startIdleTimer]
   );
 
   const handleRetry = useCallback(async () => {
@@ -1168,7 +1340,6 @@ function App() {
     startIdleTimer,
   ]);
 
-  const charName = selectedChar?.name || "Companion";
   const stateMoodLabel = characterState?.mood ? characterState.mood : "neutral";
 
   const activeAsset = useMemo(
@@ -1816,6 +1987,73 @@ function App() {
     [showStatus]
   );
 
+  useEffect(() => {
+    const needsRefresh = pirateJobs.some(shouldPollPirateJob);
+    if (!needsRefresh) return undefined;
+    const timer = window.setInterval(() => {
+      pirateJobs.slice(0, 4).forEach((job) => {
+        if (shouldPollPirateJob(job)) {
+          void handleRefreshPirateJob(job.id);
+        }
+      });
+    }, 12000);
+    return () => window.clearInterval(timer);
+  }, [handleRefreshPirateJob, pirateJobs]);
+
+  useEffect(() => {
+    pirateJobs.slice(0, 4).forEach((job) => {
+      const command = String(job.request?.postprocess_command || "").trim();
+      if (!command) return;
+      const status = String(job.status || "").toUpperCase();
+      if (status !== "TELEGRAM_COMPLETE") return;
+      const assets = job.local_record?.assets?.filter((asset) => asset.local_url && !asset.error) ?? [];
+      if (!assets.length) return;
+      const hasPreviewAsset = assets.some((asset) => String(asset.quality_status || "").toLowerCase() === "preview");
+      const hasUsableAsset = assets.some((asset) => String(asset.quality_status || "").toLowerCase() === "usable");
+      if (!hasPreviewAsset || hasUsableAsset) return;
+      const alreadySent = job.postprocess?.some((entry) => String(entry.command || "").trim() === command);
+      const key = `${job.id}:${command}`;
+      if (alreadySent || autoPiratePostprocessRef.current.has(key)) return;
+      autoPiratePostprocessRef.current.add(key);
+      void handlePirateReplyCommand(job.id, command, 0);
+    });
+  }, [handlePirateReplyCommand, pirateJobs]);
+
+  const handleSendPirateJob = useCallback(
+    async (jobId: string) => {
+      if (!jobId || jobId === "pirate-draft") return;
+      try {
+        const response = await fetch(`/api/image/pirate/jobs/${encodeURIComponent(jobId)}/telegram-send`, {
+          method: "POST",
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Pirate Telegram send failed: ${response.status}`);
+        setPirateJobs((prev) =>
+          prev.map((job) =>
+            job.id === jobId
+              ? {
+                  ...job,
+                  ...normalizePirateJob(data as Record<string, unknown>, {
+                    kind: job.kind,
+                    prompt: job.prompt,
+                    importPayload: job.import_payload,
+                  }),
+                  import_payload: job.import_payload,
+                  imported_asset_id: job.imported_asset_id ?? null,
+                }
+              : job
+          )
+        );
+        showStatus("success", "Sent to the Telegram Hybrid/Pirate Diffusion bot.");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Pirate Telegram send failed.";
+        setPirateJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, error: message } : job)));
+        showStatus("error", message);
+      }
+    },
+    [showStatus]
+  );
+
   const handleImportPirateJob = useCallback(
     async (job: PirateJobNotice) => {
       if (!job.id || !job.import_payload) return;
@@ -1845,6 +2083,41 @@ function App() {
       }
     },
     [refreshDesktopData, selectedCharId, showStatus]
+  );
+
+  const handleImportPirateImageFromChat = useCallback(
+    async (jobId: string, assetIndex: number) => {
+      const job = pirateJobs.find((entry) => entry.id === jobId);
+      if (!job?.id || !job.import_payload) return false;
+      const payload = { ...job.import_payload, asset_index: assetIndex, prefer_best: false, allow_preview: false };
+      setPirateJobs((prev) => prev.map((entry) => (entry.id === job.id ? { ...entry, importing: true, error: null } : entry)));
+      try {
+        const response = await fetch(`/api/image/pirate/jobs/${encodeURIComponent(job.id)}/import`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.asset) throw new Error(data.detail || `Pirate import failed: ${response.status}`);
+        const asset = data.asset as AvatarAsset;
+        setPirateJobs((prev) =>
+          prev.map((entry) =>
+            entry.id === job.id
+              ? { ...entry, importing: false, imported_asset_id: asset.id, status: entry.status || "IMPORTED" }
+              : entry
+          )
+        );
+        await refreshDesktopData(selectedCharId);
+        showStatus("success", "Pirate result imported into the Look Library as a draft.");
+        return true;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Pirate Diffusion result import failed.";
+        setPirateJobs((prev) => prev.map((entry) => (entry.id === job.id ? { ...entry, importing: false, error: message } : entry)));
+        showStatus("error", message);
+        return false;
+      }
+    },
+    [pirateJobs, refreshDesktopData, selectedCharId, showStatus]
   );
 
   const handlePurgeRunPodQueue = useCallback(async () => {
@@ -2089,21 +2362,92 @@ function App() {
   }, [showStatus]);
   const handleMessageAction = useCallback(
     (action: "edit" | "regenerate" | "branch" | "delete", index: number, message: ChatMessage) => {
+      if (!selectedCharId) return;
       if (action === "regenerate" && index === messages.length - 1 && message.role === "assistant") {
         void handleRetry();
         return;
       }
-      const actionLabel =
-        action === "edit"
-          ? "Edit-as-branch"
-          : action === "regenerate"
-            ? "Regenerate alternative"
-            : action === "branch"
-              ? "Branch from message"
-              : "Delete message";
-      showStatus("info", `${actionLabel} controls are visible. Data-safe branch editing is the next wiring step.`);
+      void (async () => {
+        try {
+          if (action === "delete") {
+            const response = await fetch("/api/chat/message/delete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ character_id: selectedCharId, index, visible_limit: 24 }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.detail || "Delete failed");
+            await loadHistory(selectedCharId);
+            showStatus("success", "Deleted that chat message.");
+            return;
+          }
+
+          if (action === "branch") {
+            const response = await fetch("/api/chat/message/truncate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ character_id: selectedCharId, index, visible_limit: 24 }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.detail || "Branch point failed");
+            await loadHistory(selectedCharId);
+            showStatus("success", "Branched from that point by trimming later turns.");
+            return;
+          }
+
+          if (action === "edit" && message.role === "user") {
+            const edited = window.prompt("Edit your message and branch from here:", message.text);
+            if (edited === null) return;
+            const nextText = edited.trim();
+            if (!nextText) {
+              showStatus("error", "Edited message cannot be empty.");
+              return;
+            }
+            const response = await fetch("/api/chat/message/edit", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ character_id: selectedCharId, index, content: nextText, truncate_after: true, visible_limit: 24 }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.detail || "Edit failed");
+            await loadHistory(selectedCharId);
+            await sendMessage(selectedCharId, nextText, {
+              visibleUserMessage: false,
+              isRetry: true,
+              wantsVoice: shouldEnableVoiceForInput("text"),
+            });
+            await refreshCharacterState(selectedCharId);
+            showStatus("success", "Edited that message and regenerated from there.");
+            return;
+          }
+
+          if (action === "regenerate") {
+            const trimIndex = message.role === "assistant" ? Math.max(0, index - 1) : index;
+            const response = await fetch("/api/chat/message/truncate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ character_id: selectedCharId, index: trimIndex, visible_limit: 24 }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.detail || "Regenerate branch failed");
+            const restored = await loadHistory(selectedCharId);
+            const lastUser = [...restored].reverse().find((entry) => entry.role === "user");
+            if (lastUser?.text) {
+              await sendMessage(selectedCharId, lastUser.text, {
+                visibleUserMessage: false,
+                isRetry: true,
+                wantsVoice: shouldEnableVoiceForInput("text"),
+              });
+              await refreshCharacterState(selectedCharId);
+            }
+            showStatus("success", "Regenerated from that earlier point.");
+          }
+        } catch (error) {
+          showStatus("error", error instanceof Error ? error.message : "Chat message action failed.");
+        }
+      })();
     },
-    [handleRetry, messages.length, showStatus]
+    [handleRetry, loadHistory, messages.length, refreshCharacterState, selectedCharId, sendMessage, shouldEnableVoiceForInput, showStatus]
   );
   const handleRailStateChanged = useCallback(() => {
     if (selectedCharId) void refreshCharacterState(selectedCharId);
@@ -2301,6 +2645,13 @@ function App() {
             pendingSpeech={pendingSpeech}
             userTyping={userTyping}
             visualNotice={visualNotice}
+            pirateJobs={pirateJobs}
+            pirateReferenceLabel={activeAssetId ? `active stage image (${activeAssetId})` : "no active stage image"}
+            pirateSeedRequest={pirateSeedRequest}
+            onRequestPirateImage={handlePirateMenuRequest}
+            onDraftPiratePrompt={handlePiratePromptDraft}
+            onPirateReplyCommand={handlePirateReplyCommand}
+            onPirateImportImage={handleImportPirateImageFromChat}
             toneMode={settings?.experience.tone_mode ?? "adaptive"}
             replyMode={settings?.experience.reply_mode ?? "text"}
             mood={stateMoodLabel}
@@ -2408,6 +2759,7 @@ function App() {
             onImportRunPodJob={handleImportRunPodJob}
             onPurgeRunPodQueue={handlePurgeRunPodQueue}
             onRefreshPirateJob={handleRefreshPirateJob}
+            onSendPirateJob={handleSendPirateJob}
             onImportPirateJob={handleImportPirateJob}
             onSaveAvatarSettings={saveAvatarSettings}
             onPreviewStageExpression={handleStageExpressionPreview}

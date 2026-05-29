@@ -131,6 +131,8 @@ const LLM_PROVIDERS: LlmProvider[] = [
       "openrouter/owl-alpha",
       "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
       "poolside/laguna-xs.2:free",
+      "anthropic/claude-opus-4.8",
+      "anthropic/claude-opus-4.8-fast",
       "anthropic/claude-opus-4.6",
       "anthropic/claude-opus-4.6-fast",
       "anthropic/claude-opus-4.5",

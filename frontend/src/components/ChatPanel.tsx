@@ -1,7 +1,20 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import type { ChatMessage } from "../types";
+import type { ChatMessage, PirateJobNotice } from "../types";
 import { MicButton } from "./MicButton";
 import { QuickPrompts } from "./QuickPrompts";
+import { PirateJobCard } from "./chat/PirateJobCard";
+import {
+  PIRATE_FRAMING_PROMPTS,
+  PIRATE_STYLE_PRESETS,
+  PIRATE_UPSCALE_PRESETS,
+  type PirateFraming,
+  type PirateImageIntent,
+  type PirateImageRequestPayload,
+  type PiratePromptDraftPayload,
+  type PirateRoute,
+  styleById,
+} from "../data/pirateDiffusionPresets";
+import { PIRATE_CONCEPT_PRESETS, PIRATE_LORA_PRESETS, conceptPresetById, loraPresetById, renderDefaultsForConcept, type PirateConceptCategory } from "../data/pirateConceptCatalog";
 
 /**
  * Parses a message for *stage directions*, **bold emphasis**, and `inline code`.
@@ -80,9 +93,27 @@ interface Props {
   branchCount?: number;
   onOpenBranches?: () => void;
   onMessageAction?: (action: "edit" | "regenerate" | "branch" | "delete", index: number, message: ChatMessage) => void;
+  pirateJobs?: PirateJobNotice[];
+  pirateReferenceLabel?: string;
+  pirateSeedRequest?: { id: number; text: string } | null;
+  onRequestPirateImage?: (payload: PirateImageRequestPayload) => Promise<boolean | void> | boolean | void;
+  onDraftPiratePrompt?: (payload: PiratePromptDraftPayload) => Promise<string | null | undefined> | string | null | undefined;
+  onPirateReplyCommand?: (jobId: string, command: string, assetIndex: number) => Promise<boolean | void> | boolean | void;
+  onPirateImportImage?: (jobId: string, assetIndex: number) => Promise<boolean | void> | boolean | void;
 }
 
 const REACTION_EMOJIS = ["❤️", "😘", "✨", "😊", "😳", "👍"];
+const PIRATE_CONCEPT_GROUPS: Array<{ id: PirateConceptCategory; label: string }> = [
+  { id: "sdxl", label: "SDXL base" },
+  { id: "illustrious", label: "Illustrious" },
+  { id: "animagine", label: "Animagine" },
+  { id: "noobai", label: "NoobAI" },
+  { id: "pony", label: "Pony / hybrid" },
+  { id: "realistic", label: "Realistic SDXL" },
+  { id: "semi_real", label: "Semi-real" },
+  { id: "detailer", label: "Detail helpers" },
+  { id: "legacy", label: "Older fallback" },
+];
 
 export const ChatPanel = memo(function ChatPanel({
   messages,
@@ -116,6 +147,13 @@ export const ChatPanel = memo(function ChatPanel({
   branchCount = 1,
   onOpenBranches,
   onMessageAction,
+  pirateJobs = [],
+  pirateReferenceLabel = "No active reference image",
+  pirateSeedRequest = null,
+  onRequestPirateImage,
+  onDraftPiratePrompt,
+  onPirateReplyCommand,
+  onPirateImportImage,
 }: Props) {
   const [input, setInput] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -123,6 +161,31 @@ export const ChatPanel = memo(function ChatPanel({
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [composerFocused, setComposerFocused] = useState(false);
+  const [imageMenuOpen, setImageMenuOpen] = useState(false);
+  const [imageIntent, setImageIntent] = useState<PirateImageIntent>("moment");
+  const [imageStyleId, setImageStyleId] = useState("sdxl_character");
+  const [imageConceptId, setImageConceptId] = useState("sdxl_base");
+  const [imageLoraId, setImageLoraId] = useState("none");
+  const [customImageLoras, setCustomImageLoras] = useState("");
+  const [imageCount, setImageCount] = useState(1);
+  const [imageFraming, setImageFraming] = useState<PirateFraming>("three-quarter");
+  const [imageUpscaleId, setImageUpscaleId] = useState("download");
+  const [imageUseReference, setImageUseReference] = useState(false);
+  const [imagePromptDraft, setImagePromptDraft] = useState("");
+  const [imagePromptDirty, setImagePromptDirty] = useState(false);
+  const [imagePromptDrafting, setImagePromptDrafting] = useState(false);
+  const [pirateReplyBusy, setPirateReplyBusy] = useState<string | null>(null);
+  const [pirateImportBusy, setPirateImportBusy] = useState<string | null>(null);
+  const [selectedPirateImage, setSelectedPirateImage] = useState<{
+    url: string;
+    jobId: string;
+    index: number;
+    prompt?: string;
+    width?: number;
+    height?: number;
+    qualityStatus?: string;
+    qualityWarnings?: string[];
+  } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<number | null>(null);
@@ -201,6 +264,51 @@ export const ChatPanel = memo(function ChatPanel({
 
   const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   const actionTargetLabel = (msg: ChatMessage) => (msg.role === "user" ? "your message" : `${characterName}'s reply`);
+  const visiblePirateJobs = pirateJobs.slice(0, 3);
+  const imageStyle = styleById(imageStyleId);
+  const imageConcept = conceptPresetById(imageConceptId);
+  const imageLora = loraPresetById(imageLoraId);
+  const imageUpscale = PIRATE_UPSCALE_PRESETS.find((preset) => preset.id === imageUpscaleId) || PIRATE_UPSCALE_PRESETS[0];
+  const imageDefaults = renderDefaultsForConcept(imageConcept);
+  const selectedConceptIsAnime = ["illustrious", "animagine", "noobai", "pony", "legacy"].includes(imageConcept.category);
+  const imageStyleUsesWorkflow = imageStyle.route.startsWith("workflow:");
+  const promptStyle =
+    imageStyleUsesWorkflow
+      ? imageStyle
+      : selectedConceptIsAnime
+      ? styleById("anime_sdxl")
+      : imageConcept.category === "semi_real"
+        ? styleById("semi_real")
+        : imageStyle;
+  const selectedConceptDefaults = imageStyleUsesWorkflow
+    ? "Defaults: workflow route uses Pirate's built-in model stack; the model dropdown is ignored for the base workflow."
+    : `Defaults: ${imageDefaults.note}`;
+  const suggestedImagePrompt = useMemo(() => {
+    const basePrompt = input.trim() || `${characterName} in the current conversation moment`;
+    return [
+      promptStyle.promptPrefix,
+      imageStyleUsesWorkflow ? "" : imageConcept.tokens.join(" "),
+      imageStyleUsesWorkflow ? "" : imageLora.tokens.join(" "),
+      imageStyleUsesWorkflow ? "" : customImageLoras.trim(),
+      PIRATE_FRAMING_PROMPTS[imageFraming],
+      imageIntent === "expression" ? "clear readable facial expression, speaking-friendly mouth shape" : "",
+      imageIntent === "look" ? "new coherent look, outfit and pose suitable for a single-character look preview" : "",
+      imageIntent === "remix" ? "remix the current look while preserving identity" : "",
+      basePrompt,
+    ].filter(Boolean).join(", ");
+  }, [characterName, customImageLoras, imageConcept, imageFraming, imageIntent, imageLora, imageStyleUsesWorkflow, input, promptStyle]);
+
+  useEffect(() => {
+    if (!imageMenuOpen || imagePromptDirty) return;
+    setImagePromptDraft(suggestedImagePrompt);
+  }, [imageMenuOpen, imagePromptDirty, suggestedImagePrompt]);
+
+  useEffect(() => {
+    if (!pirateSeedRequest?.text) return;
+    setInput(pirateSeedRequest.text);
+    setImageMenuOpen(true);
+    setImagePromptDirty(false);
+  }, [pirateSeedRequest?.id, pirateSeedRequest?.text]);
 
   const copyMessage = async (idx: number, text: string) => {
     try {
@@ -263,7 +371,77 @@ export const ChatPanel = memo(function ChatPanel({
     });
   };
 
+  const submitImageMenu = () => {
+    const prompt = imagePromptDraft.trim() || suggestedImagePrompt;
+    const payload: PirateImageRequestPayload = {
+      prompt,
+      intent: imageIntent,
+      route: imageStyle.route as PirateRoute,
+      styleId: imageStyle.id,
+      conceptId: imageConcept.id,
+      loraId: imageLora.id,
+      useReferenceImage: imageUseReference,
+      imageCount,
+      framing: imageFraming,
+      upscaleId: imageUpscale.id,
+      postprocessCommand: imageUpscale.command || undefined,
+      sampler: imageDefaults.sampler,
+      steps: imageDefaults.steps,
+      guidance: imageDefaults.guidance,
+      karras: imageDefaults.karras,
+      clipskip: imageDefaults.clipskip,
+    };
+    const result = onRequestPirateImage?.(payload);
+    void Promise.resolve(result).then((accepted) => {
+      if (accepted !== false) {
+        setInput("");
+        setImageMenuOpen(false);
+        setImagePromptDirty(false);
+      }
+    });
+  };
+
+  const draftImagePromptFromCompanion = () => {
+    if (!onDraftPiratePrompt || imagePromptDrafting) return;
+    setImagePromptDrafting(true);
+    const result = onDraftPiratePrompt({
+      userRequest: input.trim(),
+      intent: imageIntent,
+      styleLabel: `${promptStyle.label} / ${imageConcept.label}`,
+      conceptTokens: imageConcept.tokens,
+      loraTokens: imageLora.tokens,
+      customLoras: customImageLoras,
+      framing: imageFraming,
+      framingPrompt: PIRATE_FRAMING_PROMPTS[imageFraming],
+    });
+    void Promise.resolve(result)
+      .then((draft) => {
+        if (!draft) return;
+        setImagePromptDraft(draft);
+        setImagePromptDirty(true);
+      })
+      .finally(() => setImagePromptDrafting(false));
+  };
+
   const sendDisabled = isProcessing || !input.trim();
+
+  const sendPirateReplyCommand = (command: string) => {
+    if (!selectedPirateImage || !onPirateReplyCommand || pirateReplyBusy) return;
+    const busyKey = `${selectedPirateImage.jobId}:${selectedPirateImage.index}:${command}`;
+    setPirateReplyBusy(busyKey);
+    const result = onPirateReplyCommand(selectedPirateImage.jobId, command, selectedPirateImage.index);
+    void Promise.resolve(result).finally(() => setPirateReplyBusy(null));
+  };
+
+  const importSelectedPirateImage = () => {
+    if (!selectedPirateImage || !onPirateImportImage || pirateImportBusy) return;
+    const busyKey = `${selectedPirateImage.jobId}:${selectedPirateImage.index}`;
+    setPirateImportBusy(busyKey);
+    const result = onPirateImportImage(selectedPirateImage.jobId, selectedPirateImage.index);
+    void Promise.resolve(result).then((accepted) => {
+      if (accepted !== false) setSelectedPirateImage(null);
+    }).finally(() => setPirateImportBusy(null));
+  };
 
   const statusLine = useMemo(() => {
     if (speaking) return { text: "Lilly is speaking", color: "text-rose-300", dot: "bg-rose-400" };
@@ -375,6 +553,110 @@ export const ChatPanel = memo(function ChatPanel({
         {visualNotice && (
           <div className="mb-4 rounded-2xl border border-cyan-300/25 bg-cyan-300/10 px-4 py-2.5 text-center text-[11px] font-medium text-cyan-50/85">
             {visualNotice}
+          </div>
+        )}
+
+        {selectedPirateImage && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
+            <div className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-cyan-200/25 bg-[#08121a] shadow-2xl">
+              <div className="flex items-center justify-between gap-3 border-b border-white/10 px-3 py-2">
+                <div className="min-w-0">
+                  <div className="t-eyebrow" style={{ color: "var(--accent-image)" }}>Generated image</div>
+                  <div className="truncate text-[11px] text-white/45">
+                    Job {selectedPirateImage.jobId} · Image {selectedPirateImage.index + 1}
+                    {selectedPirateImage.width && selectedPirateImage.height ? ` · ${selectedPirateImage.width}x${selectedPirateImage.height}` : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPirateImage(null)}
+                  className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/60 hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="min-h-0 overflow-auto bg-black/25 p-3">
+                {selectedPirateImage.qualityStatus === "preview" && (
+                  <div className="mx-auto mb-3 max-w-2xl rounded-xl border border-amber-300/30 bg-amber-300/10 px-3 py-2 text-[11px] leading-relaxed text-amber-50/90">
+                    This is Telegram preview quality. Use Download for the full file, or HighDef/SUPIR before importing it into Look Studio.
+                    {selectedPirateImage.qualityWarnings?.length ? (
+                      <span className="mt-1 block text-amber-100/70">{selectedPirateImage.qualityWarnings[0]}</span>
+                    ) : null}
+                  </div>
+                )}
+                {selectedPirateImage.qualityStatus === "usable" && (
+                  <div className="mx-auto mb-3 max-w-2xl rounded-xl border border-emerald-300/25 bg-emerald-300/10 px-3 py-2 text-[11px] leading-relaxed text-emerald-50/90">
+                    Full-quality Pirate asset is ready. Import saves it to the Look Library as a draft without changing the active look.
+                  </div>
+                )}
+                <img
+                  src={selectedPirateImage.url}
+                  alt={`Pirate Diffusion result ${selectedPirateImage.index + 1}`}
+                  className="mx-auto max-h-[68vh] max-w-full rounded-xl object-contain ring-1 ring-white/10"
+                />
+              </div>
+              <div className="flex flex-col gap-2.5 border-t border-white/10 px-3 py-2.5">
+                {/* Primary: import + create-more */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={importSelectedPirateImage}
+                    disabled={!onPirateImportImage || Boolean(pirateImportBusy) || selectedPirateImage.qualityStatus === "preview"}
+                    title={selectedPirateImage.qualityStatus === "preview" ? "Get the full file first (Download or HighDef), then import." : "Save this image to the Look Library as a draft."}
+                    className="lilly-btn lilly-btn-primary"
+                  >
+                    {pirateImportBusy ? "Saving…" : "Save to library"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInput(`${characterName}, make another image like this result, same character and mood, one person only, medium-shot framing`);
+                      setImageMenuOpen(true);
+                      setSelectedPirateImage(null);
+                    }}
+                    className="lilly-chip"
+                  >
+                    ✨ More like this
+                  </button>
+                  <a href={selectedPirateImage.url} target="_blank" rel="noreferrer" className="lilly-chip">
+                    Open file
+                  </a>
+                </div>
+
+                {/* Enhance: fetch full file / clean up before saving */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="t-eyebrow text-white/35">Enhance</span>
+                  <button type="button" onClick={() => sendPirateReplyCommand("/download")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} title="Ask the studio for the full-resolution file." className="lilly-chip disabled:opacity-35">
+                    Full file
+                  </button>
+                  <button type="button" onClick={() => sendPirateReplyCommand("/highdef")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} title="HighDef upscale." className="lilly-chip disabled:opacity-35">
+                    HighDef
+                  </button>
+                  <button type="button" onClick={() => sendPirateReplyCommand(selectedConceptIsAnime ? "/facelift /anime" : "/facelift /photo")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} title="Refine the face." className="lilly-chip disabled:opacity-35">
+                    Facelift
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImageIntent("upscale");
+                      setImageMenuOpen(true);
+                      setSelectedPirateImage(null);
+                    }}
+                    className="lilly-chip"
+                  >
+                    Upscale options
+                  </button>
+                  <details className="group relative">
+                    <summary className="lilly-chip list-none [&::-webkit-details-marker]:hidden">Advanced ▾</summary>
+                    <div className="absolute right-0 z-10 mt-1.5 flex w-max flex-col gap-1 rounded-xl border border-white/12 bg-[#0c1018] p-1.5 shadow-xl">
+                      <button type="button" onClick={() => sendPirateReplyCommand("/workflow /run:upscale-supir")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} className="lilly-chip justify-start disabled:opacity-35">SUPIR upscaler</button>
+                      <button type="button" onClick={() => sendPirateReplyCommand("/workflow /run:upscale-remacri")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} className="lilly-chip justify-start disabled:opacity-35">Remacri upscaler</button>
+                      <button type="button" onClick={() => sendPirateReplyCommand("/workflow /run:upscale-srpo")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} className="lilly-chip justify-start disabled:opacity-35">SRPO upscaler</button>
+                    </div>
+                  </details>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -559,6 +841,15 @@ export const ChatPanel = memo(function ChatPanel({
             );
           })}
 
+          {visiblePirateJobs.map((job) => (
+            <PirateJobCard
+              key={`pirate-inline-${job.id}`}
+              job={job}
+              characterName={characterName}
+              onOpenImage={setSelectedPirateImage}
+            />
+          ))}
+
           {streamingText && !latestMessageIsStreaming && (
             <li className="flex justify-start animate-fade-in">
               <div className="flex max-w-[82%] flex-col items-start">
@@ -674,7 +965,208 @@ export const ChatPanel = memo(function ChatPanel({
           </div>
         )}
 
+        {imageMenuOpen && (
+          <div className="mb-3 rounded-2xl border p-3.5 shadow-2xl" style={{ borderColor: "rgba(178,139,255,0.3)", background: "rgba(10,8,20,0.95)" }}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="t-title">Create an image</div>
+                <div className="t-micro mt-0.5">Describe it — {characterName} sends it to the studio and the result appears right here.</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImageMenuOpen(false)}
+                className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-white/55 hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+
+            {/* Tier 1 — the prompt and the few choices that matter */}
+            <label className="mt-3 block t-eyebrow text-white/45">
+              What should we make?
+              <textarea
+                value={imagePromptDraft}
+                onChange={(event) => {
+                  setImagePromptDirty(true);
+                  setImagePromptDraft(event.target.value);
+                }}
+                rows={3}
+                placeholder={`e.g. ${characterName} laughing in a sunlit kitchen, cozy morning light`}
+                className="mt-1.5 min-h-[84px] w-full resize-y rounded-xl border bg-[#0a0714] px-3 py-2 text-[13px] leading-relaxed normal-case tracking-normal text-white outline-none placeholder:text-white/25"
+                style={{ borderColor: "rgba(178,139,255,0.3)" }}
+              />
+            </label>
+
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <label className="t-eyebrow text-white/45">
+                Vibe
+                <select value={imageIntent} onChange={(event) => setImageIntent(event.target.value as PirateImageIntent)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
+                  <option value="moment">Moment shot</option>
+                  <option value="look">New look</option>
+                  <option value="expression">Expression / talking</option>
+                  <option value="remix">Remix current look</option>
+                  <option value="upscale">Upscale / cleanup</option>
+                </select>
+              </label>
+              <label className="t-eyebrow text-white/45">
+                Framing
+                <select value={imageFraming} onChange={(event) => setImageFraming(event.target.value as PirateFraming)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
+                  <option value="waist-up">Waist-up</option>
+                  <option value="cowboy-shot">Cowboy shot</option>
+                  <option value="three-quarter">Three-quarter</option>
+                  <option value="full-body">Full body</option>
+                  <option value="portrait">Portrait</option>
+                </select>
+              </label>
+              <label className="t-eyebrow text-white/45">
+                How many
+                <select value={imageCount} onChange={(event) => setImageCount(Number(event.target.value) || 1)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
+                    <option key={count} value={count}>{count}{count === 1 ? " image" : " images"}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {/* Actions */}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={submitImageMenu}
+                disabled={!onRequestPirateImage || isProcessing}
+                className="lilly-btn lilly-btn-primary"
+                style={{ background: "linear-gradient(135deg, var(--lilac-400), var(--rose-400))" }}
+              >
+                Generate
+              </button>
+              <button
+                type="button"
+                onClick={draftImagePromptFromCompanion}
+                disabled={!onDraftPiratePrompt || imagePromptDrafting}
+                className="lilly-chip"
+              >
+                {imagePromptDrafting ? "Drafting…" : `Let ${characterName} write it`}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setImagePromptDirty(false);
+                  setImagePromptDraft(suggestedImagePrompt);
+                }}
+                className="lilly-chip"
+              >
+                Rebuild from chat
+              </button>
+            </div>
+
+            {/* Tier 2 — advanced controls, collapsed by default */}
+            <details className="group mt-3">
+              <summary className="lilly-chip list-none [&::-webkit-details-marker]:hidden">Advanced options ▾</summary>
+              <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                <label className="t-eyebrow text-white/45">
+                  Style route
+                  <select value={imageStyleId} onChange={(event) => setImageStyleId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
+                    {PIRATE_STYLE_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>{preset.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="t-eyebrow text-white/45">
+                  Finish
+                  <select value={imageUpscaleId} onChange={(event) => setImageUpscaleId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
+                    {PIRATE_UPSCALE_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>{preset.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="t-eyebrow text-white/45 sm:col-span-2">
+                  Model / concept
+                  <select value={imageConceptId} onChange={(event) => setImageConceptId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-cyan-300/25 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-cyan-50 outline-none">
+                    {PIRATE_CONCEPT_GROUPS.map((group) => {
+                      const concepts = PIRATE_CONCEPT_PRESETS.filter((preset) => preset.category === group.id);
+                      if (!concepts.length) return null;
+                      return (
+                        <optgroup key={group.id} label={group.label}>
+                          {concepts.map((preset) => (
+                            <option key={preset.id} value={preset.id}>
+                              {preset.label} - {preset.tokens.join(" ")}
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                  </select>
+                </label>
+                <label className="t-eyebrow text-white/45 sm:col-span-2">
+                  Extra LoRA stack
+                  <select value={imageLoraId} onChange={(event) => setImageLoraId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
+                    {PIRATE_LORA_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.label}{preset.tokens.length ? ` - ${preset.tokens.join(" ")}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="t-eyebrow text-white/45 sm:col-span-2">
+                  Custom LoRAs
+                  <input
+                    value={customImageLoras}
+                    onChange={(event) => setCustomImageLoras(event.target.value)}
+                    placeholder="<concept-name-xl:0.35> <another-lora:0.25>"
+                    className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none placeholder:text-white/25"
+                  />
+                </label>
+                <label className="flex items-start gap-2 rounded-xl border border-white/10 bg-black/20 p-3 text-[11px] normal-case tracking-normal text-white/65 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={imageUseReference}
+                    onChange={(event) => setImageUseReference(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-[color:var(--accent-image)]"
+                  />
+                  <span>
+                    <span className="block t-label">Use current image as reference</span>
+                    <span className="mt-1 block t-micro">Off by default. Turn this on only when you want to edit/preserve the visible stage image.</span>
+                  </span>
+                </label>
+              </div>
+              <div className="mt-2 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 t-micro leading-relaxed">
+                <span className="font-semibold text-white/75">
+                  Reference: {imageUseReference ? pirateReferenceLabel : "off — text-to-image prompt only"}.
+                </span>{" "}
+                {promptStyle.id !== imageStyle.id ? `${promptStyle.label} prompt shape applied for this concept. ` : ""}
+                {imageStyle.note} Selected concept: {imageConcept.tokens.join(" ")}. {selectedConceptDefaults} Extra LoRAs stack as angle-bracket concepts; keep weights low to avoid identity drift. Text-only renders cannot fully lock a face; reference edit jobs still need Full file/HighDef before saving. {imageLora.note} {imageUpscale.note}
+              </div>
+            </details>
+          </div>
+        )}
+
         <div className="flex items-end gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setImageMenuOpen((value) => {
+                const next = !value;
+                if (next) {
+                  setImagePromptDirty(false);
+                  setImagePromptDraft(suggestedImagePrompt);
+                }
+                return next;
+              });
+            }}
+            disabled={!onRequestPirateImage}
+            className={`grid h-10 w-10 shrink-0 place-items-center rounded-full border border-cyan-300/25 bg-cyan-300/10 text-cyan-100 transition hover:bg-cyan-300/18 disabled:opacity-40 ${
+              imageMenuOpen ? "!border-cyan-200/60 !bg-cyan-300/20" : ""
+            }`}
+            aria-label="Create an image"
+            aria-expanded={imageMenuOpen}
+            title="Create an image"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <circle cx="9" cy="9" r="2" />
+              <path d="m21 15-3.5-3.5L9 20" />
+            </svg>
+          </button>
           <button
             type="button"
             onClick={() => setComposerExpanded((v) => !v)}
@@ -725,7 +1217,7 @@ export const ChatPanel = memo(function ChatPanel({
                     : `Say something to ${characterName}...`
               }
               disabled={isProcessing}
-              maxLength={4000}
+              maxLength={20000}
               aria-label={`Message to ${characterName}`}
               className="lilly-input min-h-[48px] !rounded-[22px] !pl-5 !pr-14 !py-3 max-h-32 resize-none scrollbar-thin"
             />
@@ -733,17 +1225,17 @@ export const ChatPanel = memo(function ChatPanel({
               <MicButton listening={listening} onToggle={onMicToggle} />
             </div>
             {/* Character counter — appears only when you're deep into a message */}
-            {input.length > 400 && (
+            {input.length > 2000 && (
               <div
                 className={`pointer-events-none absolute -top-2.5 right-3 rounded-full px-1.5 py-0.5 text-[9px] font-semibold tabular-nums ${
-                  input.length > 3800
+                  input.length > 18000
                     ? "bg-rose-500/80 text-white"
-                    : input.length > 2500
+                    : input.length > 12000
                       ? "bg-amber-400/80 text-black"
                       : "bg-white/10 text-white/70"
                 }`}
               >
-                {input.length} / 4000
+                {input.length} / 20000
               </div>
             )}
           </div>

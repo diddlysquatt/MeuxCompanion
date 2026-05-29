@@ -62,6 +62,8 @@ LLM_PRESETS = {
             "openrouter/owl-alpha",
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
             "poolside/laguna-xs.2:free",
+            "anthropic/claude-opus-4.8",
+            "anthropic/claude-opus-4.8-fast",
             "anthropic/claude-opus-4.6",
             "anthropic/claude-opus-4.6-fast",
             "anthropic/claude-opus-4.5",
@@ -154,6 +156,10 @@ FAL_ENV_KEYS = ("FAL_KEY", "FAL_API_KEY", "LILLY_FAL_API_KEY")
 RUNPOD_ENV_KEYS = ("RUNPOD_API_KEY", "RUNPOD_KEY", "RUNPOD_TOKEN", "LILLY_RUNPOD_API_KEY")
 RUNPOD_ENDPOINT_ENV_KEYS = ("RUNPOD_ENDPOINT_ID", "LILLY_RUNPOD_ENDPOINT_ID")
 GRAYDIENT_ENV_KEYS = ("GRAYDIENT_API_TOKEN", "GRAYDIENT_API_KEY", "PIRATE_DIFFUSION_API_TOKEN", "PIRATE_DIFFUSION_API_KEY")
+TELEGRAM_API_ID_ENV_KEYS = ("TELEGRAM_API_ID", "PIRATE_TELEGRAM_API_ID", "GRAYDIENT_TELEGRAM_API_ID")
+TELEGRAM_API_HASH_ENV_KEYS = ("TELEGRAM_API_HASH", "PIRATE_TELEGRAM_API_HASH", "GRAYDIENT_TELEGRAM_API_HASH")
+TELEGRAM_PHONE_ENV_KEYS = ("TELEGRAM_PHONE", "PIRATE_TELEGRAM_PHONE", "GRAYDIENT_TELEGRAM_PHONE")
+PIRATE_TELEGRAM_BOT_ENV_KEYS = ("PIRATE_TELEGRAM_BOT_USERNAME", "GRAYDIENT_TELEGRAM_BOT_USERNAME")
 XAI_ENV_KEYS = ("XAI_API_KEY", "LILLY_XAI_API_KEY")
 
 DEFAULT_CONFIG = {
@@ -520,6 +526,17 @@ DEFAULT_CONFIG = {
         "default_steps": 30,
         "default_guidance": 6,
         "result_dir": "data/pirate_results",
+        "telegram": {
+            "enabled": False,
+            "auto_send": False,
+            "bot_username": "piratediffusion_bot",
+            "api_id": None,
+            "api_hash": None,
+            "phone": None,
+            "session_path": "data/pirate_results/telegram/pirate_telegram.session",
+            "poll_timeout_seconds": 180,
+            "poll_interval_seconds": 5,
+        },
     },
     "avatar": {
         "provider": "fal",
@@ -624,6 +641,19 @@ def _apply_env_provider_fallbacks(config: dict[str, Any]) -> dict[str, Any]:
     graydient = config.setdefault("graydient", {})
     if graydient_key and not graydient.get("api_key"):
         graydient["api_key"] = graydient_key
+    telegram = graydient.setdefault("telegram", {})
+    telegram_api_id = _first_env_value(TELEGRAM_API_ID_ENV_KEYS)
+    telegram_api_hash = _first_env_value(TELEGRAM_API_HASH_ENV_KEYS)
+    telegram_phone = _first_env_value(TELEGRAM_PHONE_ENV_KEYS)
+    telegram_bot = _first_env_value(PIRATE_TELEGRAM_BOT_ENV_KEYS)
+    if telegram_api_id and not telegram.get("api_id"):
+        telegram["api_id"] = telegram_api_id
+    if telegram_api_hash and not telegram.get("api_hash"):
+        telegram["api_hash"] = telegram_api_hash
+    if telegram_phone and not telegram.get("phone"):
+        telegram["phone"] = telegram_phone
+    if telegram_bot and not telegram.get("bot_username"):
+        telegram["bot_username"] = telegram_bot
 
     xai_key = _first_env_value(XAI_ENV_KEYS)
     voice_realtime = config.setdefault("voice_realtime", {})
@@ -750,6 +780,14 @@ def mask_config(config: dict) -> dict:
             masked[section][key_name] = value[:4] + "..." + value[-4:]
         elif value:
             masked[section][key_name] = "***"
+    telegram = masked.get("graydient", {}).get("telegram")
+    if isinstance(telegram, dict):
+        for key_name in ("api_hash", "phone"):
+            value = telegram.get(key_name)
+            if value and isinstance(value, str) and len(value) > 8:
+                telegram[key_name] = value[:4] + "..." + value[-4:]
+            elif value:
+                telegram[key_name] = "***"
     return masked
 
 

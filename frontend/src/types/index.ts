@@ -262,6 +262,7 @@ export interface RunPodJobNotice {
     path?: string;
     assets?: Array<{
       path?: string;
+      local_url?: string;
       url?: string;
       bytes?: number;
       source?: string;
@@ -282,6 +283,9 @@ export interface PirateJobImportPayload {
   tags?: string[];
   slot?: string | null;
   kind?: "base" | "edit" | string;
+  asset_index?: number;
+  prefer_best?: boolean;
+  allow_preview?: boolean;
 }
 
 export interface PirateJobNotice {
@@ -303,18 +307,50 @@ export interface PirateJobNotice {
     tags?: string[];
     slot?: string;
     kind?: string;
+    reference_asset_id?: string | null;
+    postprocess_command?: string | null;
+    sampler?: string | null;
+    steps?: number | null;
+    guidance?: number | null;
+    karras?: boolean | null;
+    clipskip?: number | null;
     metadata?: Record<string, unknown>;
   };
   local_record?: {
     path?: string;
     assets?: Array<{
       path?: string;
+      local_url?: string;
       url?: string;
       bytes?: number;
+      width?: number;
+      height?: number;
+      quality_status?: "preview" | "usable" | "unknown" | string;
+      quality_warnings?: string[];
       source?: string;
       error?: string;
+      telegram_message_id?: number;
     }>;
   };
+  telegram?: {
+    bot_username?: string;
+    sent_message_id?: number;
+    sent_at?: string;
+    last_refreshed_at?: string;
+    reply_texts?: Array<{
+      telegram_message_id?: number;
+      text?: string;
+      at?: string;
+    }>;
+  };
+  postprocess?: Array<{
+    command?: string;
+    asset_index?: number;
+    reply_to_telegram_message_id?: number;
+    sent_message_id?: number;
+    sent_at?: string;
+    status?: string;
+  }>;
   graydient_response?: Record<string, unknown>;
   graydient_status?: Record<string, unknown>;
 }
@@ -556,6 +592,21 @@ export interface LillySettings {
     default_steps: number;
     default_guidance: number;
     result_dir: string;
+    telegram?: {
+      enabled?: boolean;
+      auto_send?: boolean;
+      bot_username?: string;
+      api_id?: number | string | null;
+      api_hash?: string | null;
+      phone?: string | null;
+      session_path?: string;
+      has_api_id?: boolean;
+      has_api_hash?: boolean;
+      has_phone?: boolean;
+      authorized?: boolean;
+      telethon_installed?: boolean;
+      error?: string;
+    };
   };
   avatar: {
     provider?: string;

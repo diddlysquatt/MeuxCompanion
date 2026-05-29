@@ -171,6 +171,92 @@ def _rewrite_session_file(path: Path, keep_records: list[dict]) -> None:
     tmp.replace(path)
 
 
+def _load_session_records(character_id: str, user_id: str | None = None) -> list[dict]:
+    path = get_session_path(character_id, user_id)
+    if not path.exists():
+        return []
+    records: list[dict] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if record.get("role") and isinstance(record.get("content"), str):
+            records.append(record)
+    return records
+
+
+def _resolve_visible_record_index(records: list[dict], visible_index: int, visible_limit: int = 24) -> int:
+    if visible_index < 0:
+        raise IndexError("Message index cannot be negative.")
+    visible_records = records[-visible_limit:] if visible_limit > 0 else records
+    if visible_index >= len(visible_records):
+        raise IndexError("Message index is outside the visible history window.")
+    return len(records) - len(visible_records) + visible_index
+
+
+def delete_session_message_at_visible_index(
+    character_id: str,
+    visible_index: int,
+    *,
+    visible_limit: int = 24,
+    user_id: str | None = None,
+) -> list[dict]:
+    path = get_session_path(character_id, user_id)
+    with _SESSION_LOCK:
+        records = _load_session_records(character_id, user_id)
+        resolved = _resolve_visible_record_index(records, visible_index, visible_limit)
+        del records[resolved]
+        _rewrite_session_file(path, records)
+        return [{"role": item.get("role"), "content": item.get("content", "")} for item in records[-visible_limit:]]
+
+
+def edit_session_message_at_visible_index(
+    character_id: str,
+    visible_index: int,
+    content: str,
+    *,
+    truncate_after: bool = True,
+    visible_limit: int = 24,
+    user_id: str | None = None,
+) -> list[dict]:
+    path = get_session_path(character_id, user_id)
+    normalized_content = str(content or "").strip()
+    if not normalized_content:
+        raise ValueError("Edited message cannot be empty.")
+    with _SESSION_LOCK:
+        records = _load_session_records(character_id, user_id)
+        resolved = _resolve_visible_record_index(records, visible_index, visible_limit)
+        records[resolved] = {
+            **records[resolved],
+            "content": normalized_content,
+            "edited_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if truncate_after:
+            records = records[: resolved + 1]
+        _rewrite_session_file(path, records)
+        return [{"role": item.get("role"), "content": item.get("content", "")} for item in records[-visible_limit:]]
+
+
+def truncate_session_after_visible_index(
+    character_id: str,
+    visible_index: int,
+    *,
+    visible_limit: int = 24,
+    user_id: str | None = None,
+) -> list[dict]:
+    path = get_session_path(character_id, user_id)
+    with _SESSION_LOCK:
+        records = _load_session_records(character_id, user_id)
+        resolved = _resolve_visible_record_index(records, visible_index, visible_limit)
+        records = records[: resolved + 1]
+        _rewrite_session_file(path, records)
+        return [{"role": item.get("role"), "content": item.get("content", "")} for item in records[-visible_limit:]]
+
+
 def prune_failed_messages(
     character_id: str,
     user_id: str | None = None,

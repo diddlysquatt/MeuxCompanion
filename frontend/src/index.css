@@ -69,6 +69,23 @@
   --r-card-md: 22px;
   --r-card-lg: 28px;
   --r-card-xl: 36px;
+
+  /* Spacing scale (use these instead of ad-hoc px in components) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Semantic accents — alias the active palette so themes carry through.
+     Pick by meaning, not by colour, so the UI reads consistently:
+     chat = rose, image generation = lilac, ok/warn/danger as named. */
+  --accent-chat: var(--rose-400);
+  --accent-image: var(--lilac-400);
+  --accent-ok: #4ade80;
+  --accent-warn: var(--amber-400);
+  --accent-danger: #ff6b6b;
 }
 
 html[data-ui-theme="violet"] {
@@ -366,6 +383,23 @@ select {
   background-image: none;
   appearance: none;
   -webkit-appearance: none;
+}
+
+.pirate-select {
+  color: #e8fbff !important;
+  color-scheme: dark;
+  background-color: #08121a;
+}
+
+.pirate-select option,
+.pirate-select optgroup {
+  color: #e8fbff;
+  background-color: #08121a;
+}
+
+.pirate-select optgroup {
+  color: #8eefff;
+  font-weight: 700;
 }
 
 /* ─── Component primitives ─── */
@@ -819,6 +853,139 @@ input[type="checkbox"].lilly-check:checked::after {
   letter-spacing: 0.28em;
   text-transform: uppercase;
   color: var(--text-muted);
+}
+
+/* ─── Typography scale ───────────────────────────────────────────────
+   One coherent ladder so components stop hand-rolling text-[9px]..[13px]
+   with a dozen different tracking values. */
+.t-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.t-micro {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+.t-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+}
+.t-body {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.t-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+.t-h {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+/* ─── Card / section / chip / empty primitives ───────────────────────
+   Glass-matched to .lilly-card so hand-rolled rounded-xl/bg-white/[0.015]
+   blocks can converge on a shared look. */
+.lilly-card-sm {
+  border-radius: var(--r-card-sm);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.012));
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  padding: var(--space-3);
+  transition: border-color 200ms var(--ease-smooth);
+}
+.lilly-card-sm:hover {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.lilly-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  border-radius: var(--r-card-sm);
+  border: 1px solid var(--border-glass);
+  background: rgba(255, 255, 255, 0.02);
+  padding: var(--space-4);
+}
+
+.lilly-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-glass);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 180ms var(--ease-smooth);
+  white-space: nowrap;
+}
+.lilly-chip:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+.lilly-chip:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.lilly-chip-active {
+  background: linear-gradient(180deg, rgba(255, 94, 143, 0.22), rgba(255, 94, 143, 0.1));
+  border-color: rgba(255, 94, 143, 0.5);
+  color: #fff;
+}
+
+.lilly-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  border-radius: var(--r-card-sm);
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.015);
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* ─── Job progress stepper ───────────────────────────────────────────
+   queued → sending → waiting → done, with a failed variant. */
+.lilly-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lilly-step {
+  flex: 1 1 0;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.1);
+  transition: background 280ms var(--ease-smooth);
+}
+.lilly-step-done {
+  background: var(--accent-image);
+}
+.lilly-step-active {
+  background: linear-gradient(90deg, var(--accent-image), rgba(255, 255, 255, 0.15));
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+.lilly-step-failed {
+  background: var(--accent-danger);
 }
 
 /* Meter ring helper (circular progress — uses CSS var --p as 0..1) */

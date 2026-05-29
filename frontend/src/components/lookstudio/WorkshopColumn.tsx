@@ -118,6 +118,7 @@ interface WorkshopColumnProps {
   onImportRunPodJob: (job: RunPodJobNotice) => Promise<void>;
   onPurgeRunPodQueue: () => Promise<void>;
   onRefreshPirateJob: (jobId: string) => Promise<void>;
+  onSendPirateJob: (jobId: string) => Promise<void>;
   onImportPirateJob: (job: PirateJobNotice) => Promise<void>;
   onRetryFailedJob: (job: FailedExpressionJob) => void;
   onDismissFailedJobs: () => void;
@@ -162,6 +163,7 @@ export function WorkshopColumn({
   onImportRunPodJob,
   onPurgeRunPodQueue,
   onRefreshPirateJob,
+  onSendPirateJob,
   onImportPirateJob,
   onRetryFailedJob,
   onDismissFailedJobs,
@@ -506,6 +508,7 @@ export function WorkshopColumn({
         <PirateJobsCard
           jobs={pirateJobs}
           onRefresh={onRefreshPirateJob}
+          onSend={onSendPirateJob}
           onImport={onImportPirateJob}
         />
         {mode === "new_base" ? (
@@ -1246,13 +1249,24 @@ function RunPodJobsCard({
 function PirateJobsCard({
   jobs,
   onRefresh,
+  onSend,
   onImport,
 }: {
   jobs: PirateJobNotice[];
   onRefresh: (jobId: string) => Promise<void>;
+  onSend: (jobId: string) => Promise<void>;
   onImport: (job: PirateJobNotice) => Promise<void>;
 }) {
   const visibleJobs = jobs.slice(0, 4);
+  const [previewAsset, setPreviewAsset] = useState<{
+    url: string;
+    jobId: string;
+    index: number;
+    width?: number;
+    height?: number;
+    qualityStatus?: string;
+    qualityWarnings?: string[];
+  } | null>(null);
   if (visibleJobs.length === 0) return null;
   const copyCommand = (command: string | undefined) => {
     if (!command) return;
@@ -1260,6 +1274,7 @@ function PirateJobsCard({
   };
 
   return (
+    <>
     <div className="rounded-xl border border-cyan-300/25 bg-cyan-400/8 px-2.5 py-2 text-cyan-50">
       <div className="flex items-center justify-between gap-2">
         <div className="text-[9px] font-semibold uppercase tracking-[0.22em] opacity-70">Pirate Jobs</div>
@@ -1273,6 +1288,7 @@ function PirateJobsCard({
           const command = job.request?.telegram_command;
           const assets = job.local_record?.assets?.filter((asset) => asset.path && !asset.error) ?? [];
           const canImport = assets.length > 0 && !job.imported_asset_id;
+          const canSend = Boolean(command) && ["COMMAND_READY", "DRAFTED", "TELEGRAM_NOT_READY", "TELEGRAM_READY"].includes(status);
           return (
             <div key={job.id} className="rounded-lg border border-current/10 bg-black/10 p-2">
               <div className="flex items-start justify-between gap-2">
@@ -1293,6 +1309,16 @@ function PirateJobsCard({
                       title="Copy the Telegram-ready Pirate Diffusion command."
                     >
                       Copy
+                    </button>
+                  )}
+                  {canSend && (
+                    <button
+                      type="button"
+                      onClick={() => void onSend(job.id)}
+                      className="rounded-full border border-cyan-200/35 bg-cyan-300/10 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-cyan-50 transition hover:bg-cyan-300/20"
+                      title="Send this prompt directly to the configured Telegram Hybrid/Pirate Diffusion bot."
+                    >
+                      Send
                     </button>
                   )}
                   <button
@@ -1321,6 +1347,44 @@ function PirateJobsCard({
                   {command}
                 </div>
               )}
+              {assets.length > 0 && (
+                <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                  {assets.slice(0, 8).map((asset, assetIndex) => {
+                    const url = asset.local_url || asset.url || "";
+                    if (!url) return null;
+                    const quality = String(asset.quality_status || "").toLowerCase();
+                    return (
+                      <button
+                        key={`${job.id}-${url}-${assetIndex}`}
+                        type="button"
+                        onClick={() =>
+                          setPreviewAsset({
+                            url,
+                            jobId: job.id,
+                            index: assetIndex,
+                            width: asset.width,
+                            height: asset.height,
+                            qualityStatus: asset.quality_status,
+                            qualityWarnings: asset.quality_warnings,
+                          })
+                        }
+                        className="group relative aspect-[3/4] overflow-hidden rounded-lg border border-cyan-100/10 bg-black/30 transition hover:border-cyan-100/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70"
+                        title="Open this Pirate Diffusion result."
+                      >
+                        <img src={url} alt={`Pirate Diffusion result ${assetIndex + 1}`} className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]" />
+                        <span className="pointer-events-none absolute inset-x-1 bottom-1 rounded-full bg-black/60 px-1 py-0.5 text-[7px] font-black uppercase tracking-[0.12em] text-white/80 opacity-0 transition group-hover:opacity-100">
+                          Open
+                        </span>
+                        {quality === "preview" && (
+                          <span className="pointer-events-none absolute left-1 top-1 rounded-full bg-amber-300/90 px-1 py-0.5 text-[7px] font-black uppercase tracking-[0.12em] text-black">
+                            Preview
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <div className="mt-1 grid grid-cols-3 gap-1 text-[9px] text-white/55">
                 <span className="truncate">Assets {assets.length}</span>
                 <span className="truncate">{job.imported_asset_id ? "imported" : "draft"}</span>
@@ -1331,6 +1395,41 @@ function PirateJobsCard({
         })}
       </div>
     </div>
+    {previewAsset && (
+      <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md" onClick={() => setPreviewAsset(null)}>
+        <div
+          className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-cyan-200/25 bg-[#08121a] shadow-2xl"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-white/10 px-3 py-2">
+            <div className="min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-100/75">Pirate result</div>
+              <div className="truncate text-[11px] text-white/45">
+                Job {previewAsset.jobId} · Image {previewAsset.index + 1}
+                {previewAsset.width && previewAsset.height ? ` · ${previewAsset.width}x${previewAsset.height}` : ""}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPreviewAsset(null)}
+              className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/60 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+          <div className="min-h-0 overflow-auto bg-black/25 p-3">
+            {previewAsset.qualityStatus === "preview" && (
+              <div className="mx-auto mb-3 max-w-2xl rounded-xl border border-amber-300/30 bg-amber-300/10 px-3 py-2 text-[11px] leading-relaxed text-amber-50/90">
+                Telegram preview quality. Use Download or an upscale before importing it as a look.
+                {previewAsset.qualityWarnings?.[0] ? <span className="mt-1 block text-amber-100/70">{previewAsset.qualityWarnings[0]}</span> : null}
+              </div>
+            )}
+            <img src={previewAsset.url} alt={`Pirate Diffusion result ${previewAsset.index + 1}`} className="mx-auto max-h-[74vh] max-w-full rounded-xl object-contain ring-1 ring-white/10" />
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 }
 

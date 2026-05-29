@@ -20,11 +20,14 @@ from backend.services.prompt_builder import build_chat_prompt
 from backend.services.session_store import (
     append_session_message,
     clear_session_history,
+    delete_session_message_at_visible_index,
     drop_last_assistant_turn,
+    edit_session_message_at_visible_index,
     ensure_initial_greeting,
     load_session_history,
     prune_failed_messages,
     rotate_remote_session,
+    truncate_session_after_visible_index,
 )
 from backend.services.shadow_memory import append_daily_conversation_note
 from backend.services.state_store import (
@@ -63,6 +66,17 @@ class ChatRequest(BaseModel):
     # When True, the user's prompt is already persisted from a prior failed attempt,
     # so don't write it to the session log a second time.
     is_retry: bool = False
+
+
+class ChatMessageIndexRequest(BaseModel):
+    character_id: str
+    index: int
+    visible_limit: int = 24
+
+
+class ChatMessageEditRequest(ChatMessageIndexRequest):
+    content: str
+    truncate_after: bool = True
 
 
 def _extract_completed_sentences(text: str) -> tuple[list[str], str]:
@@ -504,3 +518,53 @@ def drop_last(character_id: str):
         raise HTTPException(status_code=404, detail="Character not found")
     dropped = drop_last_assistant_turn(character_id)
     return {"status": "ok", "dropped": dropped}
+
+
+@router.post("/api/chat/message/delete")
+def delete_message(body: ChatMessageIndexRequest):
+    if not load_character(body.character_id):
+        raise HTTPException(status_code=404, detail="Character not found")
+    try:
+        messages = delete_session_message_at_visible_index(
+            body.character_id,
+            body.index,
+            visible_limit=body.visible_limit,
+        )
+        rotate_remote_session(character_id=body.character_id)
+        return {"status": "ok", "messages": messages}
+    except IndexError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/chat/message/edit")
+def edit_message(body: ChatMessageEditRequest):
+    if not load_character(body.character_id):
+        raise HTTPException(status_code=404, detail="Character not found")
+    try:
+        messages = edit_session_message_at_visible_index(
+            body.character_id,
+            body.index,
+            body.content,
+            truncate_after=body.truncate_after,
+            visible_limit=body.visible_limit,
+        )
+        rotate_remote_session(character_id=body.character_id)
+        return {"status": "ok", "messages": messages}
+    except (IndexError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/chat/message/truncate")
+def truncate_after_message(body: ChatMessageIndexRequest):
+    if not load_character(body.character_id):
+        raise HTTPException(status_code=404, detail="Character not found")
+    try:
+        messages = truncate_session_after_visible_index(
+            body.character_id,
+            body.index,
+            visible_limit=body.visible_limit,
+        )
+        rotate_remote_session(character_id=body.character_id)
+        return {"status": "ok", "messages": messages}
+    except IndexError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

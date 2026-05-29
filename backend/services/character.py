@@ -622,6 +622,11 @@ def build_system_prompt(character: dict, expressions: list[str] | None = None) -
         f"Example response:\n"
         f"<<happy>> Hey, that's awesome! <<surprised>> Wait, you did that all by yourself? <<happy>> I'm so proud of you!\n\n"
         f"{build_face_token_prompt_block()}\n\n"
+        f"IMAGE TOOL AWARENESS:\n"
+        f"- The desktop app can send image requests to Pirate Diffusion / Graydient through Telegram.\n"
+        f"- If the user asks for an image, portrait, look, scene picture, expression, or remix, acknowledge it naturally and let the app tool handle generation.\n"
+        f"- Do not invent provider secrets, exact model trigger names, or pretend an image has finished until the app shows a returned image.\n"
+        f"- Image prompts should use visual identity, active look, scene, expression, and the user's request only; never include private notes, raw memory, API keys, or local paths.\n\n"
         f"{body}"
     )
 

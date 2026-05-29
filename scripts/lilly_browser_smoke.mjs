@@ -425,10 +425,14 @@ async function runWardrobeSmoke(page, mockCalls) {
   await waitForBodyTextPattern(page, "Pack state");
   await waitForBodyTextPattern(page, "Next Job Will Send");
   await waitForBodyTextPattern(page, "Drafts");
-  await waitForBodyTextPattern(page, "Owned by|Owner unknown|Compatible|Review owner");
+  await waitForBodyTextPattern(page, "Owned by|Owner unknown|Compatible|Review owner|No looks in this category yet");
   const ownershipChipCount = await page.getByText(/Owned by|Owner unknown|Copied from|Compatible|Review owner/i).count();
-  assert(ownershipChipCount > 0, "Look Studio should render asset ownership chips.");
   const bodyText = await visibleBodyText(page);
+  const emptyLookLibrary = /No looks in this category yet/i.test(bodyText);
+  assert(
+    emptyLookLibrary || ownershipChipCount > 0,
+    "Look Studio should render asset ownership chips when the active character has look assets.",
+  );
   assert(
     !bodyText.includes("Lilly's canonical portrait") || /Character:\s*Lilly/i.test(bodyText),
     "Look Studio should not show Lilly's canonical prompt while another character is active.",
@@ -658,6 +662,7 @@ async function main() {
       ok: false,
       baseUrl: args.baseUrl,
       error: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : "",
       failedRequests,
       consoleMessages,
       screenshot: screenshotPath,
