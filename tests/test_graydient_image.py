@@ -554,6 +554,75 @@ class GraydientImageTests(unittest.TestCase):
         self.assertIn("extra legs", negative)
         self.assertIn("floating body parts", negative)
 
+    def test_gender_inferred_from_request_when_character_has_no_identity(self):
+        character = {"id": "lilly", "name": "Lilly"}  # empty visual dossier
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="lilly",
+                request="a woman standing in a kitchen, full body",
+                route="render",
+            )
+
+        command = prompt["telegram_command"].lower()
+        # The dossier has no gender, so it is inferred from "a woman" in the request
+        # and leads the prompt for SDXL subject weighting.
+        self.assertIn("female subject", command)
+        self.assertTrue(command.startswith("/render adult woman"))
+
+    def test_sfw_request_without_clothing_defaults_to_clothed(self):
+        character = {"id": "lilly", "name": "Lilly"}
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="lilly",
+                request="a woman in a kitchen",
+                nsfw=False,
+                route="render",
+            )
+
+        command = prompt["telegram_command"].lower()
+        negative = prompt["negative_prompt"].lower()
+        self.assertIn("fully clothed", command)
+        self.assertIn("nude", negative)
+        self.assertIn("naked", negative)
+
+    def test_nsfw_request_does_not_force_clothing(self):
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "adult_confirmed": True}
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="jane",
+                request="a woman in a kitchen",
+                nsfw=True,
+                route="render",
+            )
+
+        self.assertNotIn("fully clothed", prompt["telegram_command"].lower())
+
+    def test_full_body_composition_keeps_subject_large_not_distant(self):
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette"}
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="jane",
+                request="full body, standing in a kitchen",
+                route="render",
+            )
+
+        command = prompt["telegram_command"].lower()
+        self.assertIn("fills most of the frame", command)
+        self.assertNotIn("pulled far back", command)
+        self.assertNotIn("clear silhouette", command)
+
     def test_full_body_command_avoids_camera_object_language(self):
         character = {
             "id": "jane",

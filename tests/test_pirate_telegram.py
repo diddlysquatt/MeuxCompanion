@@ -806,3 +806,16 @@ def test_send_job_uploads_reference_before_initimage_command(tmp_path):
     assert updated["telegram"]["reference_upload_name"] == "lcjanebase001"
     assert updated["telegram"]["reference_upload_message_id"] == 50
     assert updated["telegram"]["sent_message_id"] == 51
+
+
+def test_looks_like_error_reply_ignores_status_messages():
+    # Real bot status/progress chatter must NOT be treated as a failure — this was
+    # marking healthy jobs TELEGRAM_FAILED (e.g. "workflow changed to ...").
+    assert not pirate_telegram._looks_like_error_reply("Updated:\nworkflow changed to kontext-flux (GU37Loa4)")
+    assert not pirate_telegram._looks_like_error_reply("rendering your image, please wait")
+    assert not pirate_telegram._looks_like_error_reply("queued, working on it")
+    assert not pirate_telegram._looks_like_error_reply("")
+    # Genuine Pirate command errors are still detected.
+    assert pirate_telegram._looks_like_error_reply("small mistake in your prompt")
+    assert pirate_telegram._looks_like_error_reply("unknown command")
+    assert pirate_telegram._looks_like_error_reply("that concept doesn't exist")
