@@ -2086,10 +2086,10 @@ function App() {
   );
 
   const handleImportPirateImageFromChat = useCallback(
-    async (jobId: string, assetIndex: number) => {
+    async (jobId: string, assetIndex: number, allowPreview = false) => {
       const job = pirateJobs.find((entry) => entry.id === jobId);
       if (!job?.id || !job.import_payload) return false;
-      const payload = { ...job.import_payload, asset_index: assetIndex, prefer_best: false, allow_preview: false };
+      const payload = { ...job.import_payload, asset_index: assetIndex, prefer_best: false, allow_preview: allowPreview };
       setPirateJobs((prev) => prev.map((entry) => (entry.id === job.id ? { ...entry, importing: true, error: null } : entry)));
       try {
         const response = await fetch(`/api/image/pirate/jobs/${encodeURIComponent(job.id)}/import`, {

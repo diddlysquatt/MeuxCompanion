@@ -99,7 +99,7 @@ interface Props {
   onRequestPirateImage?: (payload: PirateImageRequestPayload) => Promise<boolean | void> | boolean | void;
   onDraftPiratePrompt?: (payload: PiratePromptDraftPayload) => Promise<string | null | undefined> | string | null | undefined;
   onPirateReplyCommand?: (jobId: string, command: string, assetIndex: number) => Promise<boolean | void> | boolean | void;
-  onPirateImportImage?: (jobId: string, assetIndex: number) => Promise<boolean | void> | boolean | void;
+  onPirateImportImage?: (jobId: string, assetIndex: number, allowPreview?: boolean) => Promise<boolean | void> | boolean | void;
   onOpenLookStudio?: () => void;
 }
 
@@ -435,11 +435,11 @@ export const ChatPanel = memo(function ChatPanel({
     void Promise.resolve(result).finally(() => setPirateReplyBusy(null));
   };
 
-  const importSelectedPirateImage = () => {
+  const importSelectedPirateImage = (allowPreview = false) => {
     if (!selectedPirateImage || !onPirateImportImage || pirateImportBusy) return;
     const busyKey = `${selectedPirateImage.jobId}:${selectedPirateImage.index}`;
     setPirateImportBusy(busyKey);
-    const result = onPirateImportImage(selectedPirateImage.jobId, selectedPirateImage.index);
+    const result = onPirateImportImage(selectedPirateImage.jobId, selectedPirateImage.index, allowPreview);
     void Promise.resolve(result).then((accepted) => {
       if (accepted !== false) setSelectedPirateImage(null);
     }).finally(() => setPirateImportBusy(null));
@@ -602,13 +602,24 @@ export const ChatPanel = memo(function ChatPanel({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={importSelectedPirateImage}
+                    onClick={() => importSelectedPirateImage(false)}
                     disabled={!onPirateImportImage || Boolean(pirateImportBusy) || selectedPirateImage.qualityStatus === "preview"}
-                    title={selectedPirateImage.qualityStatus === "preview" ? "Get the full file first (Download or HighDef), then import." : "Save this image to the Look Library as a draft."}
+                    title={selectedPirateImage.qualityStatus === "preview" ? "This is a preview. Get the full file first (Enhance ▸ Full file / HighDef), then save." : "Save this image to the Look Library as a draft."}
                     className="lilly-btn lilly-btn-primary"
                   >
                     {pirateImportBusy ? "Saving…" : "Save to library"}
                   </button>
+                  {selectedPirateImage.qualityStatus === "preview" && (
+                    <button
+                      type="button"
+                      onClick={() => importSelectedPirateImage(true)}
+                      disabled={!onPirateImportImage || Boolean(pirateImportBusy)}
+                      title="Save this lower-resolution preview to the library anyway."
+                      className="lilly-chip"
+                    >
+                      Save preview anyway
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
