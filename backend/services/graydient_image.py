@@ -1055,8 +1055,12 @@ def build_pirate_prompt(
     if style_name == "anime":
         subject_lead = ""
     else:
+        # Weighted emphasis on the single subject markedly reduces SDXL "twinning"
+        # (duplicate subject). Note: weighting full-body framing here re-triggers
+        # twinning (full-body and single-subject are in tension for RealVis), so we
+        # keep the solo emphasis only and let composition handle framing.
         subject_lead = _join_unique_prompt_clauses(
-            [part for part in [gender_anchor, "solo, one person only"] if part]
+            [part for part in [gender_anchor, "(solo:1.3), (one person only:1.2), single subject"] if part]
         )
     api_positive = _join_unique_prompt_clauses([subject_lead, quality_prefix, positive])
     api_prompt = (
