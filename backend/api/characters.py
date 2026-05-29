@@ -32,6 +32,7 @@ DOSSIER_TEXT_FIELDS = (
     "visual_notes",
     "voice_notes",
     "private_creator_notes",
+    "identity_lora",
 )
 
 
@@ -204,6 +205,7 @@ class UpdateCharacterDossierRequest(BaseModel):
     visual_notes: Optional[str] = None
     voice_notes: Optional[str] = None
     private_creator_notes: Optional[str] = None
+    identity_lora: Optional[str] = None
 
 
 @router.post("/api/characters/create")
@@ -279,6 +281,7 @@ def update_character_dossier_endpoint(character_id: str, body: UpdateCharacterDo
             visual_notes=body.visual_notes,
             voice_notes=body.voice_notes,
             private_creator_notes=body.private_creator_notes,
+            identity_lora=body.identity_lora,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

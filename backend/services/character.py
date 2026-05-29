@@ -24,6 +24,7 @@ DOSSIER_TEXT_FIELDS = (
     "visual_notes",
     "voice_notes",
     "private_creator_notes",
+    "identity_lora",
 )
 
 # Standard VRM blend shape expressions
@@ -412,6 +413,7 @@ def update_config_character_dossier(
     visual_notes: str | None = None,
     voice_notes: str | None = None,
     private_creator_notes: str | None = None,
+    identity_lora: str | None = None,
 ) -> dict:
     records = _load_config_character_records()
     normalized_target = _slugify(character_id)
@@ -449,6 +451,7 @@ def update_config_character_dossier(
             "visual_notes": visual_notes,
             "voice_notes": voice_notes,
             "private_creator_notes": private_creator_notes,
+            "identity_lora": identity_lora,
         }
         for field, value in text_updates.items():
             if value is not None:

@@ -15,6 +15,7 @@ export interface Character {
   scenario?: string;
   boundaries?: string;
   visual_notes?: string;
+  identity_lora?: string;
   voice_notes?: string;
   private_creator_notes?: string;
   preview_asset_id?: string;

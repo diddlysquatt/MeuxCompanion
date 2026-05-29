@@ -90,6 +90,7 @@ class CharacterRegistryTests(unittest.TestCase):
                         "visual_notes": "Black lipstick, silver jewelry, warm desk lighting.",
                         "voice_notes": "Low, warm, close mic delivery.",
                         "private_creator_notes": "Keep her gothic but emotionally grounded.",
+                        "identity_lora": "<raven-likeness-xl:0.8>",
                     },
                 )
 
@@ -108,6 +109,7 @@ class CharacterRegistryTests(unittest.TestCase):
                 self.assertEqual(body["visual_notes"], "Black lipstick, silver jewelry, warm desk lighting.")
                 self.assertEqual(body["voice_notes"], "Low, warm, close mic delivery.")
                 self.assertEqual(body["private_creator_notes"], "Keep her gothic but emotionally grounded.")
+                self.assertEqual(body["identity_lora"], "<raven-likeness-xl:0.8>")
 
                 detail_response = client.get(f"/api/characters/{created['id']}")
                 self.assertEqual(detail_response.status_code, 200)
@@ -128,6 +130,7 @@ class CharacterRegistryTests(unittest.TestCase):
         self.assertEqual(detail["visual_notes"], "Black lipstick, silver jewelry, warm desk lighting.")
         self.assertEqual(detail["voice_notes"], "Low, warm, close mic delivery.")
         self.assertEqual(detail["private_creator_notes"], "Keep her gothic but emotionally grounded.")
+        self.assertEqual(detail["identity_lora"], "<raven-likeness-xl:0.8>")
         self.assertEqual(preview["character_id"], "raven")
         self.assertIn("identity", preview["blocks"])
         self.assertIn("personality", preview["blocks"])

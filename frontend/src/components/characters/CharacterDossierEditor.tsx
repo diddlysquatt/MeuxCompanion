@@ -12,6 +12,7 @@ type DossierTextKey =
   | "scenario"
   | "boundaries"
   | "visual_notes"
+  | "identity_lora"
   | "voice_notes"
   | "private_creator_notes";
 
@@ -42,6 +43,7 @@ const EMPTY_DOSSIER_TEXT: Record<DossierTextKey, string> = {
   scenario: "",
   boundaries: "",
   visual_notes: "",
+  identity_lora: "",
   voice_notes: "",
   private_creator_notes: "",
 };
@@ -81,6 +83,7 @@ export function CharacterDossierEditor({
       scenario: character.scenario ?? "",
       boundaries: character.boundaries ?? "",
       visual_notes: character.visual_notes ?? "",
+      identity_lora: character.identity_lora ?? "",
       voice_notes: character.voice_notes ?? "",
       private_creator_notes: character.private_creator_notes ?? "",
     });
@@ -338,6 +341,12 @@ export function CharacterDossierEditor({
                   label: "Visual notes",
                   value: dossierText.visual_notes,
                   placeholder: "Canonical face, body/framing, wardrobe, lighting, environment, and negative visual notes.",
+                },
+                {
+                  key: "identity_lora",
+                  label: "Identity LoRA (optional)",
+                  value: dossierText.identity_lora,
+                  placeholder: "Trained likeness concept for locking this character, e.g. <jane-likeness-xl:0.8>. Best fix for cross-image consistency.",
                 },
               ]}
               onFieldChange={updateDossierText}
