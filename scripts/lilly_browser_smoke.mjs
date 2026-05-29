@@ -418,9 +418,11 @@ async function closeLookStudio(page) {
 async function runWardrobeSmoke(page, mockCalls) {
   const openedFrom = await openLookStudio(page);
   await waitForBodyText(page, "HERO PORTRAIT");
-  await waitForBodyTextPattern(page, "Task:");
-  await waitForBodyTextPattern(page, "Provider:");
-  await waitForBodyTextPattern(page, "Health:");
+  // Look Studio status now lives in the WorkflowMap row (header chip strip was
+  // consolidated away). These labels are the canonical status surface.
+  await waitForBodyTextPattern(page, "Current job");
+  await waitForBodyTextPattern(page, "Provider");
+  await waitForBodyTextPattern(page, "Health");
   await waitForBodyTextPattern(page, "Expression Board");
   await waitForBodyTextPattern(page, "Pack state");
   await waitForBodyTextPattern(page, "Next Job Will Send");

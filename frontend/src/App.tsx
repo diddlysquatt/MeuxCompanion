@@ -2430,7 +2430,7 @@ function App() {
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.detail || "Regenerate branch failed");
-            const restored = await loadHistory(selectedCharId);
+            const restored = (await loadHistory(selectedCharId)) ?? [];
             const lastUser = [...restored].reverse().find((entry) => entry.role === "user");
             if (lastUser?.text) {
               await sendMessage(selectedCharId, lastUser.text, {

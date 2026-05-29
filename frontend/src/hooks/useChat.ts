@@ -110,6 +110,9 @@ export function useChat() {
   const onLiveExpressionRef = useRef<((expression: string) => void) | null>(null);
   const streamingDraftRef = useRef<{ requestId: number } | null>(null);
   const activeTurnKeyRef = useRef<string | null>(null);
+  // Bumped by both loadHistory and sendMessage so a slow startup history-load
+  // never clobbers a message the user already sent while it was in flight.
+  const historyLoadTokenRef = useRef(0);
 
   const sendMessage = useCallback(
     async (characterId: string, text: string, options: SendMessageOptions = {}) => {
@@ -122,6 +125,8 @@ export function useChat() {
         return null;
       }
       activeTurnKeyRef.current = turnKey;
+      // Invalidate any in-flight history load so it can't overwrite this turn.
+      historyLoadTokenRef.current += 1;
       activeAbortControllerRef.current?.abort();
       streamingDraftRef.current = null;
       setMessages((prev) => prev.map((message) => (
@@ -475,6 +480,8 @@ export function useChat() {
   );
 
   const loadHistory = useCallback(async (characterId: string) => {
+    const token = (historyLoadTokenRef.current += 1);
+    const isStale = () => historyLoadTokenRef.current !== token;
     try {
       // One-shot cleanup of any "connection dropped" rows left from previous backend hiccups.
       try {
@@ -488,6 +495,8 @@ export function useChat() {
       const res = await fetch(`/api/chat/history/${characterId}?limit=24`);
       if (!res.ok) throw new Error("Failed to load chat history");
       const data = await res.json();
+      // A send (or newer load) happened while this was in flight — don't clobber it.
+      if (isStale()) return null;
       const restored: ChatMessage[] = (data.messages || [])
         .filter((msg: { role?: string; content?: string }) => msg.role === "user" || msg.role === "assistant")
         .map((msg: { role: "user" | "assistant"; content: string }) => {
@@ -504,6 +513,7 @@ export function useChat() {
       return restored;
     } catch (err) {
       console.error("History load error:", err);
+      if (isStale()) return null;
       setMessages([]);
       setTotalMessageCount(0);
       setStreamingText("");
