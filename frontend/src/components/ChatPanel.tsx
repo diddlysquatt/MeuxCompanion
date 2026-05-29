@@ -580,7 +580,7 @@ export const ChatPanel = memo(function ChatPanel({
               <div className="min-h-0 overflow-auto bg-black/25 p-3">
                 {selectedPirateImage.qualityStatus === "preview" && (
                   <div className="mx-auto mb-3 max-w-2xl rounded-xl border border-amber-300/30 bg-amber-300/10 px-3 py-2 text-[11px] leading-relaxed text-amber-50/90">
-                    This is Telegram preview quality. Use Download for the full file, or HighDef/SUPIR before importing it into Look Studio.
+                    This is a low-resolution preview. Use Enhance ▸ Full file (or HighDef) for the full image before saving — or save the preview anyway below.
                     {selectedPirateImage.qualityWarnings?.length ? (
                       <span className="mt-1 block text-amber-100/70">{selectedPirateImage.qualityWarnings[0]}</span>
                     ) : null}
@@ -588,7 +588,7 @@ export const ChatPanel = memo(function ChatPanel({
                 )}
                 {selectedPirateImage.qualityStatus === "usable" && (
                   <div className="mx-auto mb-3 max-w-2xl rounded-xl border border-emerald-300/25 bg-emerald-300/10 px-3 py-2 text-[11px] leading-relaxed text-emerald-50/90">
-                    Full-quality Pirate asset is ready. Import saves it to the Look Library as a draft without changing the active look.
+                    Full-quality image is ready. Saving adds it to the Look Library as a draft without changing the active look.
                   </div>
                 )}
                 <img
