@@ -747,6 +747,38 @@ def _character_gender_anchor(character: dict[str, Any], identity: str) -> str:
     return ""
 
 
+def _character_identity_lora(character: dict[str, Any]) -> str:
+    """Resolve an optional per-character identity LoRA token for image prompts.
+
+    Accepts `identity_lora` / `avatar_lora` / `lora` as either a Graydient concept
+    string ("<name:0.8>" or "name") or a dict {"name", "weight"}. This is the wired
+    path for locking a trained character likeness; returns "" when unset.
+    """
+    raw = character.get("identity_lora") or character.get("avatar_lora") or character.get("lora")
+    if not raw:
+        return ""
+    name = ""
+    weight: float | None = None
+    if isinstance(raw, dict):
+        name = str(raw.get("name") or raw.get("token") or "").strip()
+        try:
+            weight = float(raw.get("weight")) if raw.get("weight") is not None else None
+        except (TypeError, ValueError):
+            weight = None
+    else:
+        name = str(raw).strip()
+    if not name:
+        return ""
+    if name.startswith("<") and name.endswith(">"):
+        return name  # already a full concept token (may carry its own weight)
+    name = re.sub(r"[^A-Za-z0-9_.:-]", "", name)
+    if not name:
+        return ""
+    if ":" in name:
+        return f"<{name}>"
+    return f"<{name}:{weight if weight is not None else 0.8:g}>"
+
+
 def _character_visual_identity(character_id: str) -> dict[str, str]:
     character = load_character(character_id) or {}
     fields = [
@@ -765,6 +797,7 @@ def _character_visual_identity(character_id: str) -> dict[str, str]:
         "identity": identity,
         "gender_anchor": _character_gender_anchor(character, identity),
         "adult_confirmed": str(bool(character.get("adult_confirmed"))),
+        "identity_lora": _character_identity_lora(character),
     }
 
 
@@ -989,6 +1022,7 @@ def build_pirate_prompt(
         user_request if full_body_requested else "",
         gender_anchor,
         f"one fictional adult character named {character['name']}",
+        str(character.get("identity_lora") or ""),
         visual_identity,
         "same person across images, consistent face, consistent hair, consistent body type",
         _single_subject_guidance(user_request),

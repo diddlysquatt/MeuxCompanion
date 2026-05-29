@@ -623,6 +623,27 @@ class GraydientImageTests(unittest.TestCase):
         self.assertNotIn("pulled far back", command)
         self.assertNotIn("clear silhouette", command)
 
+    def test_character_identity_lora_is_injected_when_configured(self):
+        for raw, expected in [
+            ("jane-likeness-xl", "<jane-likeness-xl:0.8>"),
+            ("<jane-likeness-xl:0.9>", "<jane-likeness-xl:0.9>"),
+            ({"name": "jane-likeness-xl", "weight": 0.65}, "<jane-likeness-xl:0.65>"),
+        ]:
+            character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "identity_lora": raw}
+            with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+                graydient_image, "load_character", return_value=character
+            ):
+                prompt = graydient_image.build_pirate_prompt(character_id="jane", request="in a kitchen", route="render")
+            self.assertIn(expected, prompt["telegram_command"], f"raw={raw!r}")
+
+    def test_character_identity_lora_absent_by_default(self):
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette"}
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(character_id="jane", request="in a kitchen", route="render")
+        self.assertNotIn("<jane", prompt["telegram_command"])
+
     def test_full_body_command_avoids_camera_object_language(self):
         character = {
             "id": "jane",
