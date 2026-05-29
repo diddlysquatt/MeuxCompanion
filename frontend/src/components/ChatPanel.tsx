@@ -100,6 +100,7 @@ interface Props {
   onDraftPiratePrompt?: (payload: PiratePromptDraftPayload) => Promise<string | null | undefined> | string | null | undefined;
   onPirateReplyCommand?: (jobId: string, command: string, assetIndex: number) => Promise<boolean | void> | boolean | void;
   onPirateImportImage?: (jobId: string, assetIndex: number) => Promise<boolean | void> | boolean | void;
+  onOpenLookStudio?: () => void;
 }
 
 const REACTION_EMOJIS = ["❤️", "😘", "✨", "😊", "😳", "👍"];
@@ -154,6 +155,7 @@ export const ChatPanel = memo(function ChatPanel({
   onDraftPiratePrompt,
   onPirateReplyCommand,
   onPirateImportImage,
+  onOpenLookStudio,
 }: Props) {
   const [input, setInput] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -1058,6 +1060,19 @@ export const ChatPanel = memo(function ChatPanel({
                 Rebuild from chat
               </button>
             </div>
+
+            {onOpenLookStudio && (
+              <button
+                type="button"
+                onClick={() => {
+                  setImageMenuOpen(false);
+                  onOpenLookStudio();
+                }}
+                className="mt-2 t-micro text-left text-white/45 underline-offset-2 hover:text-white/75 hover:underline"
+              >
+                Need outfits, expressions, or a full library? Open Look Studio →
+              </button>
+            )}
 
             {/* Tier 2 — advanced controls, collapsed by default */}
             <details className="group mt-3">

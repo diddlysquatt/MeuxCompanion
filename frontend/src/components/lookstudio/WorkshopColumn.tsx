@@ -1031,10 +1031,21 @@ interface NextJobWillSendCardProps {
   fallbackAdult: boolean;
 }
 
+const ROUTE_WARNING_MESSAGES: Record<string, string> = {
+  missing_provider_key: "Add this provider's API key in Settings before generating.",
+  unsupported_provider: "This provider can't run the selected model — pick another in Settings.",
+  missing_reference_image: "Pick a reference image first, or turn off reference mode.",
+  reference_image_broken: "The reference image file is missing or corrupt — choose another.",
+  reference_image_hidden: "The reference image is hidden — unhide it or choose another.",
+  loras_ignored: "Some LoRAs were skipped because this provider doesn't support them.",
+  adult_provider_refusal_risk: "This provider often refuses adult prompts — switch to one that allows them.",
+};
+
 function formatRouteWarning(warning: string) {
-  return warning
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (char) => char.toUpperCase());
+  return (
+    ROUTE_WARNING_MESSAGES[warning] ??
+    warning.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase())
+  );
 }
 
 function NextJobWillSendCard({
@@ -1110,9 +1121,14 @@ function NextJobWillSendCard({
         </div>
       )}
       {warnings.length > 0 && (
-        <div className="mt-1.5 text-[10px] leading-relaxed opacity-80">
-          Warnings: {warnings.slice(0, 3).map(formatRouteWarning).join(", ")}
-        </div>
+        <ul className="mt-1.5 space-y-1 text-[10px] leading-relaxed opacity-85">
+          {warnings.slice(0, 3).map((warning) => (
+            <li key={warning} className="flex gap-1.5">
+              <span aria-hidden>⚠</span>
+              <span>{formatRouteWarning(warning)}</span>
+            </li>
+          ))}
+        </ul>
       )}
       {error && <div className="mt-1.5 text-[10px] leading-relaxed opacity-80">{error}</div>}
     </div>

@@ -1026,11 +1026,6 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     parts.push(`${outfits.length} pack${outfits.length === 1 ? "" : "s"}`);
     return parts.join(" · ");
   }, [outfits.length, renderableAssets.length]);
-  const currentTaskLabel = useMemo(() => {
-    if (workshopMode === "new_base") return "New Look";
-    if (workshopMode === "edit_selected") return "Remix";
-    return "Expression Pack";
-  }, [workshopMode]);
   const activeLookLabel = activeOutfit?.name || activeAsset?.category || activeAsset?.id || "No active look";
   const visualHealthLabel = avatarHealthSummary.total > 0 ? `${avatarHealthSummary.total} need review` : "Visuals clean";
   const activeGenerationBanner = useMemo(() => {
@@ -1198,22 +1193,21 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
             {characterName} &gt; Look Studio &gt; {activeLookLabel}
           </h2>
           <p className="mt-0.5 text-[10px] text-white/50">{headerSummary}</p>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            <LookStudioHeaderChip label="Character" value={characterName} />
-            <LookStudioHeaderChip label="Active look" value={activeLookLabel} />
-            <LookStudioHeaderChip label="Task" value={currentTaskLabel} />
-            <LookStudioHeaderChip label="Provider" value={activeProviderPreset?.label ?? "Custom image endpoint"} />
-            <LookStudioHeaderChip label="Adult" value={nsfwOn ? "On" : "Off"} tone={nsfwOn ? "rose" : "neutral"} />
-            <LookStudioHeaderChip
-              label="Health"
-              value={visualHealthLabel}
-              tone={avatarHealthSummary.total > 0 ? "amber" : "green"}
-              onClick={avatarHealthSummary.total > 0 ? () => {
-                setSettingsInitialSection("repair");
-                setSettingsOpen(true);
-              } : undefined}
-            />
-          </div>
+          {/* The status grid below (WorkflowMap) already shows input/job/provider/
+              health, so the header keeps only the one actionable chip: repair. */}
+          {avatarHealthSummary.total > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <LookStudioHeaderChip
+                label="Health"
+                value={visualHealthLabel}
+                tone="amber"
+                onClick={() => {
+                  setSettingsInitialSection("repair");
+                  setSettingsOpen(true);
+                }}
+              />
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button

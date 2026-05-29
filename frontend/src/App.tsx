@@ -2652,6 +2652,7 @@ function App() {
             onDraftPiratePrompt={handlePiratePromptDraft}
             onPirateReplyCommand={handlePirateReplyCommand}
             onPirateImportImage={handleImportPirateImageFromChat}
+            onOpenLookStudio={openLookStudio}
             toneMode={settings?.experience.tone_mode ?? "adaptive"}
             replyMode={settings?.experience.reply_mode ?? "text"}
             mood={stateMoodLabel}
