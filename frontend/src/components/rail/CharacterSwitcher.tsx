@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import type { AvatarAsset, Character, ModelInfo, ShadowMemoryProfile } from "../../types";
 import { CharacterCard } from "../characters/CharacterCard";
-import { CharacterLibraryModal } from "../characters/CharacterLibraryModal";
+
+// The library modal (+ its dossier editor / base-image picker) is only shown on
+// demand, so keep it out of the initial bundle.
+const CharacterLibraryModal = lazy(() =>
+  import("../characters/CharacterLibraryModal").then((m) => ({ default: m.CharacterLibraryModal }))
+);
 
 interface CharacterSwitcherProps {
   characters: Character[];
@@ -212,18 +217,22 @@ export function CharacterSwitcher({
         </div>
       )}
 
-      <CharacterLibraryModal
-        open={libraryOpen}
-        characters={characters}
-        characterId={characterId}
-        activeAssets={assets}
-        models={models}
-        memoryProfile={memoryProfile}
-        onClose={() => setLibraryOpen(false)}
-        onCharacterSwitch={onCharacterSwitch}
-        onRefreshData={onRefreshData}
-        onOpenLookStudio={onOpenLookStudio}
-      />
+      {libraryOpen && (
+        <Suspense fallback={null}>
+          <CharacterLibraryModal
+            open={libraryOpen}
+            characters={characters}
+            characterId={characterId}
+            activeAssets={assets}
+            models={models}
+            memoryProfile={memoryProfile}
+            onClose={() => setLibraryOpen(false)}
+            onCharacterSwitch={onCharacterSwitch}
+            onRefreshData={onRefreshData}
+            onOpenLookStudio={onOpenLookStudio}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

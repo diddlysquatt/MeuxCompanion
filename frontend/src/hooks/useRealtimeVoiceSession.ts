@@ -1,8 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import {
+import type {
   XaiRealtimeClient,
-  requestXaiRealtimeSessionToken,
-  type XaiRealtimeSessionToken,
+  XaiRealtimeSessionToken,
 } from "../services/realtimeVoice/xaiRealtimeClient";
 
 export type VoiceSessionState =
@@ -115,11 +114,15 @@ export function useRealtimeVoiceSession() {
     characterIdRef.current = options.characterId || "lilly";
     setState("requesting_token");
     try {
+      // Load the realtime client on demand so it stays out of the initial bundle.
+      const { XaiRealtimeClient: XaiRealtimeClientCtor, requestXaiRealtimeSessionToken } = await import(
+        "../services/realtimeVoice/xaiRealtimeClient"
+      );
       const nextToken = await requestXaiRealtimeSessionToken(options.characterId || "lilly");
       setToken(nextToken);
       setState("connecting");
 
-      const client = new XaiRealtimeClient(nextToken, {
+      const client = new XaiRealtimeClientCtor(nextToken, {
         onMicLevel: setMicLevel,
         onOutputAudio: setOutputAudioActive,
         onConnectionProblem: (message) => {
