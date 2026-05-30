@@ -85,6 +85,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="wearing a black evening dress, confident smile C:/Users/timse/secret.txt",
                 nsfw=True,
@@ -144,6 +145,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="non-explicit studio portrait",
                 nsfw=False,
@@ -168,6 +170,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="medium-shot studio portrait, relaxed expression",
                 nsfw=False,
@@ -192,6 +195,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="<noobai135v3-xl> medium-shot anime portrait",
                 sampler="k_euler_a",
@@ -221,6 +225,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="photorealistic SDXL single-subject image, <noobai135v3-xl>, realistic skin texture, medium-shot portrait",
             )
@@ -278,6 +283,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="<sdxl> medium-shot portrait",
             )
@@ -299,6 +305,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="<realvis4light-xl> candid studio photo, three-quarter body",
                 route="render",
@@ -323,6 +330,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="fantasy forest character portrait",
                 nsfw=False,
@@ -349,6 +357,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="PIE/Pony /semi-real /Pony /Honeycomb portrait with soft light /size:1024x1024 /karras",
                 nsfw=False,
@@ -373,6 +382,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="studio character sheet <animagine4-xl> <hyperrealistic-detail-xl:0.25>",
                 nsfw=False,
@@ -393,6 +403,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="<noobai135v3-xl> studio character reference",
                 nsfw=False,
@@ -423,6 +434,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request=(
                     "high quality anime single-character art, one person only, balanced character composition, "
@@ -474,6 +486,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request=(
                     "<noobai135v3-xl>, medium-shot composition, shoulders and upper torso visible, "
@@ -508,6 +521,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="<sdxl>, full body character image, standing pose",
                 route="render",
@@ -534,6 +548,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="<noobai135v3-xl>, full body character image, standing pose",
                 route="render",
@@ -561,6 +576,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="lilly",
                 request="a woman standing in a kitchen, full body",
                 route="render",
@@ -579,6 +595,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="lilly",
                 request="a woman in a kitchen",
                 nsfw=False,
@@ -598,6 +615,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="a woman in a kitchen",
                 nsfw=True,
@@ -613,6 +631,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="full body, standing in a kitchen",
                 route="render",
@@ -633,7 +652,7 @@ class GraydientImageTests(unittest.TestCase):
             with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
                 graydient_image, "load_character", return_value=character
             ):
-                prompt = graydient_image.build_pirate_prompt(character_id="jane", request="in a kitchen", route="render")
+                prompt = graydient_image.build_pirate_prompt(character_id="jane", request="in a kitchen", route="render", append_identity=True)
             self.assertIn(expected, prompt["telegram_command"], f"raw={raw!r}")
 
     def test_character_identity_lora_absent_by_default(self):
@@ -657,6 +676,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="<noobai135v3-xl>, full body character image, standing pose",
                 route="render",
@@ -674,6 +694,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="<sdxl>, full body character image, standing pose",
                 route="render",
@@ -696,6 +717,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="<sdxl>, full body visible, head to toe",
                 route="render",
@@ -1016,6 +1038,7 @@ class GraydientImageTests(unittest.TestCase):
                 graydient_image, "load_character", return_value=character
             ), patch.object(graydient_image, "get_avatar_asset", return_value=reference):
                 prompt = graydient_image.build_pirate_prompt(
+                    append_identity=True,
                     character_id="jane",
                     request="medium shot, black top",
                     reference_asset_id="base_001",
@@ -1039,6 +1062,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="photorealistic editorial photograph, full body visible, garden courtyard, soft daylight",
                 route="workflow:any2real",
@@ -1068,6 +1092,7 @@ class GraydientImageTests(unittest.TestCase):
             graydient_image, "load_character", return_value=character
         ):
             prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
                 character_id="jane",
                 request="casual candid realistic photo, full body, backyard garden, looking at viewer",
                 route="workflow:zimage-turbo",

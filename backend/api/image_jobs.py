@@ -89,6 +89,7 @@ class PiratePromptRequest(BaseModel):
     steps: Optional[int] = None
     guidance: Optional[float] = None
     images: Optional[int] = None
+    append_identity: bool = False
 
 
 class PiratePromptDraftRequest(BaseModel):
@@ -121,6 +122,8 @@ class PirateJobRequest(BaseModel):
     clipskip: Optional[int] = None
     images: Optional[int] = None
     postprocess_command: Optional[str] = None
+    append_identity: bool = False
+    raw_command: Optional[str] = None
 
 
 class PirateImportRequest(BaseModel):
@@ -196,6 +199,7 @@ def create_pirate_prompt(body: PiratePromptRequest):
                 guidance=body.guidance,
                 images=body.images,
                 reference_asset_id=body.reference_asset_id,
+                append_identity=body.append_identity,
             )
         }
     except Exception as exc:

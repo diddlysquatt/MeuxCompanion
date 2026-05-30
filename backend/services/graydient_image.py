@@ -967,6 +967,7 @@ def build_pirate_prompt(
     clipskip: int | None = None,
     images: int | None = None,
     reference_asset_id: str | None = None,
+    append_identity: bool = False,
 ) -> dict[str, Any]:
     settings = resolve_graydient_settings()
     normalized_character_id = _normalize_character_id(character_id)
@@ -1021,10 +1022,14 @@ def build_pirate_prompt(
         composition if style_name == "anime" else "",
         user_request if full_body_requested else "",
         gender_anchor,
-        f"one fictional adult character named {character['name']}",
-        str(character.get("identity_lora") or ""),
-        visual_identity,
-        "same person across images, consistent face, consistent hair, consistent body type",
+        # Character identity ("...named X", identity LoRA, dossier visual notes) is
+        # only appended when explicitly requested. By default the prompt stays the
+        # user's own words + generic quality/composition, so nothing is silently
+        # tacked onto every image.
+        (f"one fictional adult character named {character['name']}" if append_identity else ""),
+        (str(character.get("identity_lora") or "") if append_identity else ""),
+        (visual_identity if append_identity else ""),
+        ("same person across images, consistent face, consistent hair, consistent body type" if append_identity else ""),
         _single_subject_guidance(user_request),
         "" if full_body_requested or style_name == "anime" else composition,
         "not a face-only crop, not an extreme close-up, not a body-part close-up",
@@ -1159,22 +1164,50 @@ def submit_pirate_render(
     clipskip: int | None = None,
     images: int | None = None,
     postprocess_command: str | None = None,
+    append_identity: bool = False,
+    raw_command: str | None = None,
 ) -> dict[str, Any]:
     settings = resolve_graydient_settings()
-    prompt_summary = build_pirate_prompt(
-        character_id=character_id,
-        request=prompt,
-        nsfw=nsfw,
-        route=route,
-        size=size,
-        steps=steps,
-        guidance=guidance,
-        sampler=sampler,
-        karras=karras,
-        clipskip=clipskip,
-        images=images,
-        reference_asset_id=reference_asset_id,
-    )
+    raw_command_clean = _collapse_spaces(str(raw_command or ""))
+    if raw_command_clean:
+        # Send exactly what the user typed/edited — strip secrets, append nothing.
+        # Powers the chat "/render ..." passthrough and the editable command box.
+        safe_command = _strip_sensitive_prompt_bits(raw_command_clean)
+        if not safe_command.lstrip().startswith("/"):
+            safe_command = f"/render {safe_command}"
+        prompt_summary = {
+            "character_id": _normalize_character_id(character_id),
+            "provider": "graydient",
+            "route": "render",
+            "api_prompt": safe_command,
+            "telegram_command": safe_command,
+            "positive_prompt": safe_command,
+            "negative_prompt": "",
+            "size": size or "",
+            "reference_size": "",
+            "images": max(1, min(8, int(images or 1))),
+            "render_profile": {"style": "raw", "sampler": sampler or "", "karras": bool(karras), "nofix": False, "clipskip": clipskip, "steps": steps or 0, "guidance": guidance or 0},
+            "reference_asset": None,
+            "reference_mode": "text_only",
+            "warnings": [] if settings.get("has_api_key") else ["missing_provider_key"],
+            "raw": True,
+        }
+    else:
+        prompt_summary = build_pirate_prompt(
+            character_id=character_id,
+            request=prompt,
+            nsfw=nsfw,
+            route=route,
+            size=size,
+            steps=steps,
+            guidance=guidance,
+            sampler=sampler,
+            karras=karras,
+            clipskip=clipskip,
+            images=images,
+            reference_asset_id=reference_asset_id,
+            append_identity=append_identity,
+        )
     job_id = f"pirate_{uuid.uuid4().hex[:16]}"
     record = {
         "id": job_id,
