@@ -1007,6 +1007,8 @@ function App() {
             reference_asset_id: referenceAssetId,
             route: menuOptions?.route || fallbackStyle.route,
             images: menuOptions?.imageCount,
+            raw_command: rawCommand || undefined,
+            append_identity: menuOptions?.appendIdentity ?? false,
             postprocess_command: menuOptions?.postprocessCommand ?? "/download",
             sampler: menuOptions?.sampler ?? fallbackDefaults.sampler,
             steps: menuOptions?.steps ?? fallbackDefaults.steps,
@@ -1021,12 +1023,12 @@ function App() {
         setPirateJobs((prev) => [
           normalizePirateJob(data as Record<string, unknown>, {
             kind: "base",
-            // Show the user's natural request in the chat card, not the engineered
-            // prompt full of weights/anchors/concept tokens.
-            prompt: subjectPrompt,
+            // Show the raw command (if any) or the user's natural request — never the
+            // engineered prompt full of weights/anchors/concept tokens.
+            prompt: rawCommand || subjectPrompt,
             importPayload: {
               character_id: selectedCharId,
-              prompt: subjectPrompt,
+              prompt: rawCommand || subjectPrompt,
               tags: ["chat-request", "pirate", "draft"],
               slot: "fullbody",
               kind: "base",
@@ -1053,6 +1055,9 @@ function App() {
     },
     [activeAssetId, avatarAssets, charName, nsfwOn, resetIdleTimer, selectedCharId, showStatus, startIdleTimer]
   );
+  // Keep a live ref so handleSend (declared earlier) can trigger a raw "/render"
+  // submit without a declaration-order dependency.
+  requestPirateImageRef.current = requestPirateImageFromChat;
 
   const handlePirateMenuRequest = useCallback(
     async (payload: PirateImageRequestPayload) => requestPirateImageFromChat(payload.prompt, payload),
