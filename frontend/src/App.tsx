@@ -596,6 +596,60 @@ function App() {
     setStatusNotice({ kind, message });
   }, []);
 
+  // Voice replay/regenerate per message. First play synthesizes via /api/tts and
+  // caches the audio by message text; later plays replay from cache instantly.
+  // "regenerate" forces a fresh synthesis. Plays through a standalone <audio>
+  // element so it never disturbs the live sentence queue.
+  const messageVoiceCacheRef = useRef<Map<string, string>>(new Map());
+  const replayAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [voiceBusyKey, setVoiceBusyKey] = useState<string | null>(null);
+  const playBase64Audio = useCallback((base64: string) => {
+    try {
+      replayAudioRef.current?.pause();
+      const binary = atob(base64);
+      const buffer = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) buffer[i] = binary.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([buffer], { type: "audio/mp3" }));
+      const audio = new Audio(url);
+      replayAudioRef.current = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      void audio.play().catch(() => URL.revokeObjectURL(url));
+    } catch {
+      /* ignore decode/playback errors */
+    }
+  }, []);
+  const handlePlayMessageVoice = useCallback(
+    async (_index: number, text: string, regenerate = false) => {
+      const key = text.trim();
+      if (!key) return;
+      const cached = messageVoiceCacheRef.current.get(key);
+      if (cached && !regenerate) {
+        playBase64Audio(cached);
+        return;
+      }
+      setVoiceBusyKey(key);
+      try {
+        const response = await fetch("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: key }),
+        });
+        const data = (await response.json().catch(() => ({}))) as { audio?: string | null };
+        if (!response.ok || !data.audio) {
+          showStatus("error", "Voice is unavailable — set a TTS provider in the Voice panel.");
+          return;
+        }
+        messageVoiceCacheRef.current.set(key, data.audio);
+        playBase64Audio(data.audio);
+      } catch (error) {
+        showStatus("error", error instanceof Error ? error.message : "Voice playback failed.");
+      } finally {
+        setVoiceBusyKey(null);
+      }
+    },
+    [playBase64Audio, showStatus]
+  );
+
   useEffect(() => {
     if (!statusNotice) return;
     const timer = window.setTimeout(() => setStatusNotice(null), 4200);
@@ -2630,6 +2684,8 @@ function App() {
             onPirateReplyCommand={handlePirateReplyCommand}
             onPirateImportImage={handleImportPirateImageFromChat}
             onOpenLookStudio={openLookStudio}
+            onPlayMessageVoice={handlePlayMessageVoice}
+            voiceBusyText={voiceBusyKey}
             toneMode={settings?.experience.tone_mode ?? "adaptive"}
             replyMode={settings?.experience.reply_mode ?? "text"}
             mood={stateMoodLabel}

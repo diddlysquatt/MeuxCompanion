@@ -101,6 +101,10 @@ interface Props {
   onPirateReplyCommand?: (jobId: string, command: string, assetIndex: number) => Promise<boolean | void> | boolean | void;
   onPirateImportImage?: (jobId: string, assetIndex: number, allowPreview?: boolean) => Promise<boolean | void> | boolean | void;
   onOpenLookStudio?: () => void;
+  /** Play (first call synthesizes + caches; later calls replay instantly). regenerate forces fresh synthesis. */
+  onPlayMessageVoice?: (index: number, text: string, regenerate?: boolean) => void;
+  /** Message text currently synthesizing (for a spinner state). */
+  voiceBusyText?: string | null;
 }
 
 const REACTION_EMOJIS = ["❤️", "😘", "✨", "😊", "😳", "👍"];
@@ -156,6 +160,8 @@ export const ChatPanel = memo(function ChatPanel({
   onPirateReplyCommand,
   onPirateImportImage,
   onOpenLookStudio,
+  onPlayMessageVoice,
+  voiceBusyText,
 }: Props) {
   const [input, setInput] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -767,6 +773,30 @@ export const ChatPanel = memo(function ChatPanel({
                           aria-label={`Regenerate from ${actionTargetLabel(msg)}`}
                         >
                           Regen
+                        </button>
+                      )}
+                      {!isUser && onPlayMessageVoice && msg.text.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => onPlayMessageVoice(i, msg.text)}
+                          disabled={voiceBusyText === msg.text}
+                          className="rounded-full border border-white/15 bg-white/[0.04] px-2 py-1 text-[10px] font-medium text-white/70 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
+                          title="Play voice (replays instantly after the first time)"
+                          aria-label={`Play ${actionTargetLabel(msg)} voice`}
+                        >
+                          {voiceBusyText === msg.text ? "Voicing…" : "▶ Voice"}
+                        </button>
+                      )}
+                      {!isUser && onPlayMessageVoice && msg.text.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => onPlayMessageVoice(i, msg.text, true)}
+                          disabled={voiceBusyText === msg.text}
+                          className="rounded-full border border-white/15 bg-white/[0.04] px-2 py-1 text-[10px] font-medium text-white/70 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
+                          title="Re-synthesize this message's voice"
+                          aria-label={`Regenerate ${actionTargetLabel(msg)} voice`}
+                        >
+                          ↻ Audio
                         </button>
                       )}
                       <button
