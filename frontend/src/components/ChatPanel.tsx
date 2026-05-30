@@ -103,6 +103,10 @@ interface Props {
   onOpenLookStudio?: () => void;
   /** Resolve the exact studio command for the current settings so the user can review/edit it. */
   onBuildExactCommand?: (payload: PirateImageRequestPayload) => Promise<string | null | undefined> | string | null | undefined;
+  /** Play (or regenerate) the spoken voice for a message. First play synthesizes; later plays replay from cache. */
+  onPlayMessageVoice?: (index: number, text: string, regenerate?: boolean) => void;
+  /** The message text whose voice is currently synthesizing (for a spinner state). */
+  voiceBusyText?: string | null;
 }
 
 const REACTION_EMOJIS = ["❤️", "😘", "✨", "😊", "😳", "👍"];
@@ -159,6 +163,8 @@ export const ChatPanel = memo(function ChatPanel({
   onPirateImportImage,
   onOpenLookStudio,
   onBuildExactCommand,
+  onPlayMessageVoice,
+  voiceBusyText,
 }: Props) {
   const [input, setInput] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
