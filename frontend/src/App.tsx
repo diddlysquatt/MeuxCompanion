@@ -1080,6 +1080,36 @@ function App() {
     [requestPirateImageFromChat]
   );
 
+  // Resolve the exact studio command for the chat image menu so the user can see
+  // and edit precisely what will be sent (honours the Add-identity toggle + NSFW).
+  const handleBuildExactCommand = useCallback(
+    async (payload: PirateImageRequestPayload): Promise<string | null> => {
+      if (!selectedCharId) return null;
+      try {
+        const response = await fetch("/api/image/pirate/prompt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: payload.prompt,
+            character_id: selectedCharId,
+            nsfw: nsfwOn,
+            route: payload.route,
+            images: payload.imageCount,
+            append_identity: payload.appendIdentity ?? false,
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Build command failed: ${response.status}`);
+        const built = data?.prompt as { telegram_command?: string } | undefined;
+        return built?.telegram_command ?? null;
+      } catch (error) {
+        showStatus("error", error instanceof Error ? error.message : "Could not build the command.");
+        return null;
+      }
+    },
+    [nsfwOn, selectedCharId, showStatus]
+  );
+
   const handlePiratePromptDraft = useCallback(
     async (payload: PiratePromptDraftPayload) => {
       if (!selectedCharId) return null;
@@ -2686,6 +2716,7 @@ function App() {
             onOpenLookStudio={openLookStudio}
             onPlayMessageVoice={handlePlayMessageVoice}
             voiceBusyText={voiceBusyKey}
+            onBuildExactCommand={handleBuildExactCommand}
             toneMode={settings?.experience.tone_mode ?? "adaptive"}
             replyMode={settings?.experience.reply_mode ?? "text"}
             mood={stateMoodLabel}

@@ -105,6 +105,8 @@ interface Props {
   onPlayMessageVoice?: (index: number, text: string, regenerate?: boolean) => void;
   /** Message text currently synthesizing (for a spinner state). */
   voiceBusyText?: string | null;
+  /** Resolve the exact studio command for the current settings so the user can review/edit it. */
+  onBuildExactCommand?: (payload: PirateImageRequestPayload) => Promise<string | null | undefined> | string | null | undefined;
 }
 
 const REACTION_EMOJIS = ["❤️", "😘", "✨", "😊", "😳", "👍"];
@@ -162,6 +164,7 @@ export const ChatPanel = memo(function ChatPanel({
   onOpenLookStudio,
   onPlayMessageVoice,
   voiceBusyText,
+  onBuildExactCommand,
 }: Props) {
   const [input, setInput] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -182,6 +185,11 @@ export const ChatPanel = memo(function ChatPanel({
   const [imagePromptDraft, setImagePromptDraft] = useState("");
   const [imagePromptDirty, setImagePromptDirty] = useState(false);
   const [imagePromptDrafting, setImagePromptDrafting] = useState(false);
+  // Exact-command preview: when enabled, imageRawText is sent to the studio verbatim.
+  const [imageAppendIdentity, setImageAppendIdentity] = useState(false);
+  const [imageRawCommandEnabled, setImageRawCommandEnabled] = useState(false);
+  const [imageRawText, setImageRawText] = useState("");
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [pirateReplyBusy, setPirateReplyBusy] = useState<string | null>(null);
   const [pirateImportBusy, setPirateImportBusy] = useState<string | null>(null);
   const [selectedPirateImage, setSelectedPirateImage] = useState<{
@@ -407,6 +415,35 @@ export const ChatPanel = memo(function ChatPanel({
         setImagePromptDirty(false);
       }
     });
+  };
+
+  // Resolve the exact command the studio will receive, drop it into an editable
+  // box, and switch to "send exactly this" mode — so the user can see and trim
+  // the full prompt (honouring the Add-identity toggle) before anything is sent.
+  const previewExactCommand = async () => {
+    if (!onBuildExactCommand || previewBusy) return;
+    setPreviewBusy(true);
+    try {
+      const command = await onBuildExactCommand({
+        prompt: imagePromptDraft.trim() || suggestedImagePrompt,
+        intent: imageIntent,
+        route: imageStyle.route as PirateRoute,
+        styleId: imageStyle.id,
+        conceptId: imageConcept.id,
+        loraId: imageLora.id,
+        useReferenceImage: imageUseReference,
+        imageCount,
+        framing: imageFraming,
+        upscaleId: imageUpscale.id,
+        appendIdentity: imageAppendIdentity,
+      });
+      if (command) {
+        setImageRawText(command);
+        setImageRawCommandEnabled(true);
+      }
+    } finally {
+      setPreviewBusy(false);
+    }
   };
 
   const draftImagePromptFromCompanion = () => {
@@ -1100,6 +1137,60 @@ export const ChatPanel = memo(function ChatPanel({
               >
                 Rebuild from chat
               </button>
+            </div>
+
+            {/* Exact command — see & edit precisely what goes to the studio */}
+            <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="t-eyebrow text-white/45">Exact command</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setImageAppendIdentity((v) => !v)}
+                    className={`lilly-chip ${imageAppendIdentity ? "lilly-chip-active" : ""}`}
+                    title="When on, the character's saved identity/look is added to the prompt. Off by default."
+                  >
+                    {imageAppendIdentity ? "✓ " : ""}Add character identity
+                  </button>
+                  {onBuildExactCommand && (
+                    <button
+                      type="button"
+                      onClick={previewExactCommand}
+                      disabled={previewBusy}
+                      className="lilly-chip"
+                      title="Build the exact command for these settings so you can review/edit it before sending."
+                    >
+                      {previewBusy ? "Building…" : imageRawCommandEnabled ? "Rebuild from settings" : "Preview & edit"}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {imageRawCommandEnabled ? (
+                <>
+                  <textarea
+                    value={imageRawText}
+                    onChange={(event) => setImageRawText(event.target.value)}
+                    rows={4}
+                    spellCheck={false}
+                    className="mt-2 w-full resize-y rounded-lg border border-lilac-400/30 bg-[#0a0714] px-2.5 py-2 text-[12px] leading-relaxed text-white/90 outline-none"
+                    style={{ fontFamily: "JetBrains Mono, ui-monospace, monospace" }}
+                  />
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    <span className="t-micro text-white/45">This exact text is sent to the studio — edit freely. Generate sends it verbatim.</span>
+                    <button
+                      type="button"
+                      onClick={() => { setImageRawCommandEnabled(false); setImageRawText(""); }}
+                      className="t-micro text-white/40 hover:text-white/70"
+                    >
+                      Use guided settings instead
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="mt-1.5 t-micro text-white/40">
+                  Generate uses the guided settings above. Tap <span className="text-white/60">Preview &amp; edit</span> to see and tweak the precise command first, or type <span className="text-white/60">/render …</span> in chat to send your own.
+                </p>
+              )}
             </div>
 
             {onOpenLookStudio && (
