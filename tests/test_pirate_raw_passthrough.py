@@ -1,4 +1,3 @@
-import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,17 +10,8 @@ def _cfg(tmpdir):
 
 
 class PirateRawPassthroughTests(unittest.TestCase):
-    def setUp(self):
-        # Hermetic: resolve_graydient_settings() reads the Graydient token from env
-        # FIRST, so a dev .env key would otherwise make submit hit the live REST API
-        # (401) instead of the no-key COMMAND_READY path these tests assert on.
-        self._env_patch = patch.dict(
-            os.environ,
-            {key: "" for key in graydient_image.ENV_KEYS},
-            clear=False,
-        )
-        self._env_patch.start()
-        self.addCleanup(self._env_patch.stop)
+    # Provider secret env vars are cleared suite-wide by tests/conftest.py, so
+    # submit_pirate_render() follows the no-key COMMAND_READY path here.
 
     def test_raw_command_is_sent_verbatim_without_identity(self):
         with tempfile.TemporaryDirectory() as tmpdir:
