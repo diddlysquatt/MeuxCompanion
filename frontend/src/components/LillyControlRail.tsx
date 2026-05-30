@@ -417,18 +417,18 @@ export const LillyControlRail = memo(function LillyControlRail({
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.allSettled([
-      fetch("/api/image/runpod/status").then((response) => (response.ok ? response.json() : null)),
-      fetch("/api/voice/realtime/status").then((response) => (response.ok ? response.json() : null)),
-    ]).then(([runpod, realtime]) => {
-      if (cancelled) return;
-      if (runpod.status === "fulfilled") setRunpodStatus(runpod.value as RunPodStatus | null);
-      if (realtime.status === "fulfilled") setRealtimeVoiceStatus(realtime.value as RealtimeVoiceStatus | null);
-    });
+    // RunPod removed — image generation is Pirate Diffusion only. Only poll realtime voice.
+    void setRunpodStatus;
+    void fetch("/api/voice/realtime/status")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((realtime) => {
+        if (!cancelled) setRealtimeVoiceStatus(realtime as RealtimeVoiceStatus | null);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [settings?.runpod?.endpoint_id, settings?.runpod?.api_key, settings?.voice_realtime?.api_key, settings?.voice_realtime?.enabled]);
+  }, [settings?.voice_realtime?.api_key, settings?.voice_realtime?.enabled]);
 
   useEffect(() => {
     let cancelled = false;
