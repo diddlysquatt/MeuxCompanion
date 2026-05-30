@@ -367,63 +367,17 @@ function App() {
   // Do not overwrite backend settings until local state is initialized.
   const [nsfwOn, setNsfwOn] = useState<boolean>(() => readStoredNsfwPreference() === "1");
   const [nsfwConfigReady, setNsfwConfigReady] = useState<boolean>(() => readStoredNsfwPreference() !== null);
+  // RunPod removed — image generation is Pirate Diffusion only. No-op so nothing
+  // hits the deleted /api/image/runpod routes (stops the 404 storm). Dead RunPod
+  // state/UI is cleaned up incrementally.
   const refreshRunPodJobs = useCallback(async () => {
-    try {
-      const response = await fetch("/api/image/runpod/jobs?limit=12");
-      const data = await response.json().catch(() => ({}));
-      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
-      setRunPodJobs((prev) => {
-        const previousById = new Map(prev.map((job) => [job.id, job]));
-        return jobs.map((job: Record<string, unknown>) => {
-          const id = String(job.id || job.job_id || "").trim();
-          const previous = previousById.get(id);
-          const request = job.request as Record<string, unknown> | undefined;
-          const metadata = request?.metadata as Record<string, unknown> | undefined;
-          const client = metadata?.client as Record<string, unknown> | undefined;
-          const prompt = previous?.prompt ?? String(request?.prompt || "");
-          const tags = Array.isArray(client?.tags) ? client.tags.map((tag) => String(tag)).filter(Boolean) : ["runpod", "draft"];
-          const importPayload = previous?.import_payload ?? {
-            character_id: String(client?.character_id || selectedCharId || "lilly"),
-            prompt,
-            tags,
-            slot: typeof client?.slot === "string" ? client.slot : "fullbody",
-            kind: typeof client?.kind === "string" ? client.kind : "base",
-            parent_asset_id: typeof client?.parent_asset_id === "string" ? client.parent_asset_id : null,
-            expression_key: typeof client?.expression_key === "string" ? client.expression_key : null,
-            talk_variant: Boolean(client?.talk_variant),
-          };
-          const normalized = normalizeRunPodJob(job, {
-            kind: previous?.kind ?? String(client?.job_kind || (client?.expression_key ? "expression" : client?.parent_asset_id ? "edit" : "base")),
-            workflowId: previous?.workflow_id ?? String(request?.workflow_id || ""),
-            prompt,
-            importPayload,
-          });
-          return {
-            ...normalized,
-            import_payload: previous?.import_payload ?? normalized.import_payload ?? importPayload,
-            imported_asset_id: previous?.imported_asset_id ?? normalized.imported_asset_id ?? null,
-          };
-        });
-      });
-    } catch {
-      // The main app still works if RunPod history is unavailable.
-    }
+    void normalizeRunPodJob;
+    void selectedCharId;
   }, [selectedCharId]);
 
+  // RunPod removed — Pirate Diffusion only. No-op (see refreshRunPodJobs).
   const refreshRunPodHealth = useCallback(async () => {
-    try {
-      const response = await fetch("/api/image/runpod/health");
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.detail || `RunPod health failed: ${response.status}`);
-      }
-      setRunPodHealth({ ...(data as RunPodEndpointHealth), checked_at: new Date().toISOString(), error: null });
-    } catch (error) {
-      setRunPodHealth({
-        error: error instanceof Error ? error.message : "RunPod health unavailable.",
-        checked_at: new Date().toISOString(),
-      });
-    }
+    void setRunPodHealth;
   }, []);
 
   const refreshPirateJobs = useCallback(async () => {
