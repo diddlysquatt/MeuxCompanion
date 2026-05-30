@@ -39,8 +39,6 @@ interface Props {
   onStageStyleChange: (style: StageStyle) => void;
   onLive2DModelChange: (modelId: string) => Promise<void> | void;
   onOpenLookStudio?: () => void;
-  /** Open the chat image creator (used by the empty-stage CTA). */
-  onCreateLook?: () => void;
 }
 
 const STAGE_STYLES: { id: StageStyle; label: string; hint: string }[] = [
@@ -216,7 +214,6 @@ export const LillyStage = memo(function LillyStage({
   onStageStyleChange,
   onLive2DModelChange,
   onOpenLookStudio,
-  onCreateLook,
 }: Props) {
   const [rigSaving, setRigSaving] = useState(false);
   const [showControls, setShowControls] = useState(false);
