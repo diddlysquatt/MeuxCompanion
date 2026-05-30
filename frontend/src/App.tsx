@@ -1154,6 +1154,14 @@ function App() {
   const handleSend = useCallback(
     (text: string, options: { inputSource?: InputSource; visibleUserMessage?: boolean } = {}) => {
       if (!selectedCharId || loading || hiddenTurnInFlightRef.current || userTurnInFlightRef.current) return false;
+      const trimmed = text.trim();
+      // A typed slash command (/render, /edit, /workflow, //) goes straight to the
+      // studio verbatim — never a chat message, never an auto-appended description.
+      if (/^\/{1,2}\w/.test(trimmed)) {
+        void requestPirateImageRef.current?.(trimmed, { rawCommand: trimmed });
+        setVisualNotice(`Sent your command to the studio: ${trimmed.slice(0, 60)}${trimmed.length > 60 ? "\u2026" : ""}`);
+        return true;
+      }
       const imageRequest = parseImageRequest(text);
       if (imageRequest) {
         setPirateSeedRequest({ id: Date.now(), text: imageRequest });
