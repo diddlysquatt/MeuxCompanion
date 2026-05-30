@@ -602,8 +602,8 @@ export const ChatPanel = memo(function ChatPanel({
         )}
 
         {selectedPirateImage && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-            <div className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-cyan-200/25 bg-[#08121a] shadow-2xl">
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xl animate-fade-in" onClick={() => setSelectedPirateImage(null)}>
+            <div className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-[24px] border border-[color:var(--accent-image)]/35 bg-[var(--ink-850)] shadow-[0_40px_120px_-24px_rgba(0,0,0,0.85)] animate-slide-up" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center justify-between gap-3 border-b border-white/10 px-3 py-2">
                 <div className="min-w-0">
                   <div className="t-eyebrow" style={{ color: "var(--accent-image)" }}>Generated image</div>

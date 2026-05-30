@@ -6,23 +6,24 @@
    ───────────────────────────────────────────────────────────────────── */
 
 :root {
-  /* Color palette — ink, rose, amber, cyan accents */
-  --ink-900: #0b0d14;
-  --ink-850: #0f1320;
-  --ink-800: #131728;
-  --ink-700: #1a1f35;
-  --ink-600: #262c45;
-  --ink-500: #363d5b;
-  --ink-400: #565e7c;
-  --ink-300: #858cac;
+  /* Color palette — ink, rose, amber, cyan accents.
+     Sharpened 2026-05-30: deeper inky base for higher contrast + punchier rose. */
+  --ink-900: #07080f;
+  --ink-850: #0b0e1a;
+  --ink-800: #111527;
+  --ink-700: #191e36;
+  --ink-600: #262c48;
+  --ink-500: #373e60;
+  --ink-400: #586186;
+  --ink-300: #8a92b4;
 
   --rose-50: #fff1f5;
   --rose-100: #ffd9e6;
   --rose-200: #ffb8ce;
   --rose-300: #ff8caf;
-  --rose-400: #ff5e8f;
-  --rose-500: #ff3572;
-  --rose-600: #e21a5a;
+  --rose-400: #ff5d92;
+  --rose-500: #ff2e72;
+  --rose-600: #e2125a;
   --crimson-500: #c40d4d;
   --crimson-700: #7a0530;
   --gold-300: #ffe8a3;
@@ -40,10 +41,10 @@
   --lilac-400: #b28bff;
 
   /* Surface tokens (glass) */
-  --surface-glass: rgba(16, 20, 37, 0.55);
-  --surface-glass-strong: rgba(10, 14, 28, 0.78);
+  --surface-glass: rgba(15, 19, 36, 0.62);
+  --surface-glass-strong: rgba(8, 11, 24, 0.82);
   --surface-glass-light: rgba(255, 255, 255, 0.06);
-  --border-glass: rgba(255, 255, 255, 0.08);
+  --border-glass: rgba(255, 255, 255, 0.10);
   --border-glass-strong: rgba(255, 255, 255, 0.14);
 
   /* Text tokens */
@@ -58,8 +59,8 @@
   --ease-emphasis: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Shadows */
-  --shadow-lift: 0 24px 80px -20px rgba(0, 0, 0, 0.5), 0 6px 18px -8px rgba(0, 0, 0, 0.45);
-  --shadow-glow-rose: 0 0 40px -8px rgba(255, 94, 143, 0.45);
+  --shadow-lift: 0 28px 90px -22px rgba(0, 0, 0, 0.62), 0 8px 22px -10px rgba(0, 0, 0, 0.55);
+  --shadow-glow-rose: 0 0 44px -8px rgba(255, 94, 143, 0.5);
   --shadow-glow-cyan: 0 0 40px -8px rgba(56, 212, 239, 0.45);
   --shadow-glow-amber: 0 0 40px -8px rgba(255, 176, 76, 0.45);
 
