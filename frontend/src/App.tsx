@@ -966,6 +966,9 @@ function App() {
     return extractPirateImageRequest(text);
   }, []);
 
+
+  const requestPirateImageRef = useRef<((text: string, opts?: Partial<PirateImageRequestPayload>) => Promise<boolean | void>) | null>(null);
+
   const requestPirateImageFromChat = useCallback(
     async (requestText: string, menuOptions?: Partial<PirateImageRequestPayload>) => {
       if (!selectedCharId) return false;
@@ -984,13 +987,18 @@ function App() {
       // (RealVis 5) instead of the weak generic <sdxl> base, and don't force a
       // framing — let the user's wording and the server's composition guidance
       // decide (so "full body"/"close-up" in the request is respected).
-      const prompt = menuOptions
-        ? rawPrompt
-        : [
-            fallbackStyle.promptPrefix,
-            "<realvis5-xl>",
-            subjectPrompt,
-          ].join(", ");
+      // Raw mode: the user typed "/render …" or edited the exact command — send it
+      // verbatim, append nothing.
+      const rawCommand = (menuOptions?.rawCommand ?? "").trim();
+      const prompt = rawCommand
+        ? rawCommand
+        : menuOptions
+          ? rawPrompt
+          : [
+              fallbackStyle.promptPrefix,
+              "<realvis5-xl>",
+              subjectPrompt,
+            ].join(", ");
       setGeneratingAsset(true);
       resetIdleTimer();
       try {
