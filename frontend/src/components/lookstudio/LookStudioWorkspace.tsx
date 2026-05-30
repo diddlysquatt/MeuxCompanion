@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AvatarAsset, AvatarOutfit, LillySettings, PirateJobNotice, ResolvedGenerationRoute, RunPodEndpointHealth, RunPodJobImportPayload, RunPodJobNotice } from "../../types";
+import type { AvatarAsset, AvatarOutfit, LillySettings, PirateJobNotice, ResolvedGenerationRoute } from "../../types";
 import {
   EXPRESSION_PACKS,
   EXPRESSION_PACK_BY_ID,
@@ -10,8 +10,6 @@ import {
 } from "../../data/expressionPalette";
 import {
   IMAGE_PROVIDER_PRESETS,
-  isRunPodEndpoint,
-  runPodWorkflowIdFromEndpoint,
   loadLoraSelection,
   saveLoraSelection,
   type SelectedLora,
@@ -39,8 +37,6 @@ interface LookStudioWorkspaceProps {
   activeAssetId: string | null;
   generating: boolean;
   editing: boolean;
-  runPodJobs: RunPodJobNotice[];
-  runPodHealth: RunPodEndpointHealth | null;
   pirateJobs: PirateJobNotice[];
   previewExpression: string | null;
   previewTalkingVariant: boolean;
@@ -60,18 +56,15 @@ interface LookStudioWorkspaceProps {
     prompt: string,
     tags: string[],
     slot?: string | null,
-    options?: { loras?: SelectedLora[]; baseModel?: string; runpodImport?: Partial<RunPodJobImportPayload> }
+    options?: { loras?: SelectedLora[]; baseModel?: string }
   ) => Promise<void>;
   onEditAsset: (
     assetId: string,
     prompt: string,
     tags: string[],
     slot?: string | null,
-    options?: { loras?: SelectedLora[]; baseModel?: string; runpodImport?: Partial<RunPodJobImportPayload> }
+    options?: { loras?: SelectedLora[]; baseModel?: string }
   ) => Promise<void>;
-  onRefreshRunPodJob: (jobId: string) => Promise<void>;
-  onImportRunPodJob: (job: RunPodJobNotice) => Promise<void>;
-  onPurgeRunPodQueue: () => Promise<void>;
   onRefreshPirateJob: (jobId: string) => Promise<void>;
   onSendPirateJob: (jobId: string) => Promise<void>;
   onImportPirateJob: (job: PirateJobNotice) => Promise<void>;
@@ -96,8 +89,8 @@ function describeLookStudioImageFailure(data: Record<string, unknown>, responseS
     return detail ? `Safety blocked this image request: ${detail}` : "Safety blocked this image request.";
   }
   if (data.refused) {
-    if (lower.includes("fal") || lower.includes("nsfw") || lower.includes("adult") || lower.includes("refus")) {
-      return `The selected image provider refused this generation. Simplify the prompt or wait for RunPod ComfyUI when available. ${detail}`;
+    if (lower.includes("nsfw") || lower.includes("adult") || lower.includes("refus")) {
+      return `Pirate Diffusion refused this generation. Try rephrasing or simplifying the prompt. ${detail}`.trim();
     }
     return detail ? `The selected image model refused this request: ${detail}` : "The selected image model refused this request.";
   }
@@ -120,8 +113,6 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   activeAssetId,
   generating,
   editing,
-  runPodJobs,
-  runPodHealth,
   pirateJobs,
   previewExpression,
   previewTalkingVariant,
@@ -132,9 +123,6 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   onSaveOutfit,
   onGenerateBase,
   onEditAsset,
-  onRefreshRunPodJob,
-  onImportRunPodJob,
-  onPurgeRunPodQueue,
   onRefreshPirateJob,
   onSendPirateJob,
   onImportPirateJob,
@@ -229,12 +217,12 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   const activeProviderEndpoint = useMemo(() => {
     if (workshopMode === "new_base") {
       return nsfwOn
-        ? settings?.avatar?.nsfw_default_model || "fal-ai/flux-lora"
-        : settings?.avatar?.default_model || "fal-ai/ideogram/character";
+        ? settings?.avatar?.nsfw_default_model || "graydient:render"
+        : settings?.avatar?.default_model || "graydient:render";
     }
     return nsfwOn
-      ? settings?.avatar?.nsfw_edit_model || "fal-ai/flux-pro/kontext"
-      : settings?.avatar?.edit_model || "fal-ai/flux-pro/kontext";
+      ? settings?.avatar?.nsfw_edit_model || "graydient:render"
+      : settings?.avatar?.edit_model || "graydient:render";
   }, [
     nsfwOn,
     settings?.avatar?.default_model,
@@ -244,26 +232,11 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     workshopMode,
   ]);
   const activeProviderPreset = useMemo(
-    () => {
-      const runpodWorkflowId = runPodWorkflowIdFromEndpoint(activeProviderEndpoint);
-      const runpodWorkflow = runpodWorkflowId ? settings?.runpod?.workflows?.[runpodWorkflowId] : null;
-      if (runpodWorkflow) {
-        return {
-          id: `runpod_${runpodWorkflowId}`,
-          label: `RunPod · ${runpodWorkflow.label}`,
-          endpoint: activeProviderEndpoint,
-          tone: runpodWorkflow.adult_private_capable ? "nsfw" : "either",
-          acceptsLoras: Boolean(runpodWorkflow.supports_loras),
-          blurb: runpodWorkflow.purpose || runpodWorkflow.identity_strategy || "RunPod ComfyUI workflow.",
-          recommendedFor: [workshopMode === "new_base" ? "base" : "edit"],
-        };
-      }
-      return IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === activeProviderEndpoint) ?? null;
-    },
-    [activeProviderEndpoint, settings?.runpod?.workflows, workshopMode]
+    () => IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === activeProviderEndpoint) ?? null,
+    [activeProviderEndpoint]
   );
   const activeProviderAcceptsLoras = Boolean(
-    activeProviderPreset?.acceptsLoras || activeProviderEndpoint.toLowerCase().includes("lora") || isRunPodEndpoint(activeProviderEndpoint)
+    activeProviderPreset?.acceptsLoras || activeProviderEndpoint.toLowerCase().includes("lora")
   );
   const routeInputAssetId = useMemo(() => {
     if (workshopMode === "new_base") return null;
@@ -493,30 +466,6 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       setExpressionProgress(null);
       try {
         const effectivePromptSuffix = expressionPromptSuffix.trim() || options.packPromptSuffix || "";
-        const queueRunPodExpressionJob = async (expressionKey: string, jobTalkVariant: boolean) => {
-          if (!expressionEditModel || !isRunPodEndpoint(expressionEditModel)) return false;
-          const definition = EXPRESSION_PALETTE.find((expression) => expression.id === expressionKey);
-          const readable = definition?.label ?? expressionKey.replace(/_/g, " ");
-          const prompt = [
-            `${characterName}'s ${jobTalkVariant ? "talking " : ""}${readable} expression variant.`,
-            "Use the selected base portrait as the identity reference and preserve the exact same person, gender, face shape, hair, body type, outfit, lighting, and background.",
-            "Frame as a half-body or three-quarter portrait unless the source is full-body; avoid face-only closeups.",
-            "Only change facial performance and mouth shape. Keep expression natural, readable, and not exaggerated.",
-            jobTalkVariant ? "Lips slightly parted mid-sentence, natural speaking shape, no distorted mouth." : "Mouth relaxed for the requested expression.",
-            effectivePromptSuffix,
-          ].filter(Boolean).join(" ");
-          await onEditAsset(baseAssetId, prompt, ["expression", expressionKey, jobTalkVariant ? "talking" : "face", "runpod"], "fullbody", {
-            baseModel: expressionEditModel,
-            loras: expressionLorasForModel,
-            runpodImport: {
-              parent_asset_id: baseAssetId,
-              expression_key: expressionKey,
-              talk_variant: jobTalkVariant,
-              kind: "edit",
-            },
-          });
-          return true;
-        };
         if (pack) {
           const includeTalking = options.includeTalking !== false;
           const jobs: ExpressionGenerationJob[] =
@@ -545,10 +494,6 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
               job.expressionKey.replace(/_/g, " ");
             const current = `${job.talkVariant ? "Talking" : "Expression"} · ${readable}`;
             setExpressionProgress({ label: progressLabel, completed: index, total: jobs.length, current, failed });
-            if (await queueRunPodExpressionJob(job.expressionKey, job.talkVariant)) {
-              setExpressionProgress({ label: progressLabel, completed: index + 1, total: jobs.length, current, failed });
-              continue;
-            }
             const response = await fetch("/api/avatar/expression-variant", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -590,18 +535,8 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
           }
           await onRefreshData();
           if (failed === 0) {
-            setOutfitNotice(
-              expressionEditModel && isRunPodEndpoint(expressionEditModel)
-                ? `Queued ${jobs.length} RunPod expression job${jobs.length === 1 ? "" : "s"} from current look. Use the RunPod Jobs card to refresh and import results.`
-                : `Built ${options.packLabel ?? "expression"} set from current look.`
-            );
+            setOutfitNotice(`Built ${options.packLabel ?? "expression"} set from current look.`);
           }
-          return;
-        }
-        if (await queueRunPodExpressionJob(selectedExpressionKey, talkVariant)) {
-          setOutfitNotice(
-            `Queued RunPod ${talkVariant ? "talking " : ""}${selectedExpressionKey.replace(/_/g, " ")} expression job. Refresh it in the RunPod Jobs card, then import it into the pack.`
-          );
           return;
         }
         const response = await fetch("/api/avatar/expression-variant", {
@@ -989,7 +924,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     (kind: "base" | "edit", endpoint: string) => {
       const trimmed = endpoint.trim();
       if (!trimmed) return;
-      const patch: Partial<LillySettings["avatar"]> = { provider: isRunPodEndpoint(trimmed) ? "runpod" : "fal" };
+      const patch: Partial<LillySettings["avatar"]> = { provider: "graydient" };
       if (kind === "base") {
         if (nsfwOn) patch.nsfw_default_model = trimmed;
         else patch.default_model = trimmed;
@@ -1029,24 +964,6 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   const activeLookLabel = activeOutfit?.name || activeAsset?.category || activeAsset?.id || "No active look";
   const visualHealthLabel = avatarHealthSummary.total > 0 ? `${avatarHealthSummary.total} need review` : "Visuals clean";
   const activeGenerationBanner = useMemo(() => {
-    const activeRunPodJob = runPodJobs.find((job) =>
-      ["IN_QUEUE", "IN_PROGRESS", "RUNNING", "PROCESSING", "SUBMITTED"].includes(String(job.status || "").toUpperCase())
-    );
-    if (activeRunPodJob) {
-      const status = String(activeRunPodJob.status || "IN_QUEUE").toUpperCase();
-      const ready = runPodHealth?.workers?.ready ?? 0;
-      const initializing = runPodHealth?.workers?.initializing ?? 0;
-      const running = runPodHealth?.workers?.running ?? 0;
-      const queued = runPodHealth?.jobs?.inQueue ?? 0;
-      const workerDetail = runPodHealth?.error
-        ? `RunPod health check failed: ${runPodHealth.error}`
-        : `Workers: ${ready} ready, ${running} running, ${initializing} initializing. Queue: ${queued}.`;
-      return {
-        title: `RunPod job ${status}`,
-        detail: `Job ${activeRunPodJob.id} is tracked in RunPod Jobs. ${workerDetail} If it stays queued, the endpoint needs an available worker or attached volume.`,
-        tone: "amber" as const,
-      };
-    }
     if (generating) {
       return {
         title: "Generating a new look from scratch",
@@ -1075,7 +992,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       };
     }
     return null;
-  }, [editing, expressionProgress, generating, generatingExpression, runPodHealth, runPodJobs]);
+  }, [editing, expressionProgress, generating, generatingExpression]);
 
   if (!open) return null;
 
@@ -1144,8 +1061,6 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       resolvedRoute={resolvedRoute}
       routeLoading={routeLoading}
       routeError={routeError}
-      runPodJobs={runPodJobs}
-      runPodHealth={runPodHealth}
       pirateJobs={pirateJobs}
       selectedAsset={activeAsset}
       expressionRootAsset={expressionRootAsset}
@@ -1166,9 +1081,6 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       onQuickRemoveLora={handleQuickRemoveLora}
       onGenerateBase={(prompt, tags, slot, options) => onGenerateBase(prompt, tags, slot, options)}
       onEditAsset={(assetId, prompt, tags, slot, options) => onEditAsset(assetId, prompt, tags, slot, options)}
-      onRefreshRunPodJob={onRefreshRunPodJob}
-      onImportRunPodJob={onImportRunPodJob}
-      onPurgeRunPodQueue={onPurgeRunPodQueue}
       onRefreshPirateJob={onRefreshPirateJob}
       onSendPirateJob={onSendPirateJob}
       onImportPirateJob={onImportPirateJob}
@@ -1456,11 +1368,7 @@ function LookStudioWorkflowMap({
       ? "ready"
       : "limited";
   const providerDetail = `${providerAcceptsLoras ? `${loraCount} LoRA${loraCount === 1 ? "" : "s"} available` : "LoRA stack ignored"} · ${providerEndpoint}`;
-  const healthDetail = nsfwOn
-    ? isRunPodEndpoint(providerEndpoint)
-      ? "Adult mode on · RunPod private lane"
-      : "Adult mode on · FAL can still refuse"
-    : "SFW mode";
+  const healthDetail = nsfwOn ? "Adult mode on · Pirate Diffusion" : "SFW mode";
   return (
     <div className="border-b border-white/8 bg-white/[0.01] px-4 py-1 md:px-6">
       <div className="flex flex-wrap gap-1.5">

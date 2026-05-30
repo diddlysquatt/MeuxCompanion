@@ -22,7 +22,7 @@ class LillySettingsTests(unittest.TestCase):
         self.assertIn("supermemory", config)
         self.assertIn("mempalace", config)
         self.assertIn("voice_realtime", config)
-        self.assertIn("runpod", config)
+        self.assertNotIn("runpod", config)
         self.assertIn("avatar", config)
         self.assertIn("experience", config)
         self.assertEqual(config["openclaw"]["agent_id"], "main")
@@ -48,9 +48,7 @@ class LillySettingsTests(unittest.TestCase):
         self.assertFalse(config["voice_realtime"]["enabled"])
         self.assertEqual(config["voice_realtime"]["provider"], "xai")
         self.assertEqual(config["voice_realtime"]["model"], "grok-voice-think-fast-1.0")
-        self.assertFalse(config["runpod"]["enabled"])
-        self.assertEqual(config["runpod"]["base_url"], "https://api.runpod.ai/v2")
-        self.assertIn("lilly_flux_lora_portrait", config["runpod"]["workflows"])
+        self.assertEqual(config["avatar"]["provider"], "graydient")
         self.assertEqual(config["llm"]["provider"], "deepseek")
         self.assertEqual(config["llm"]["base_url"], "https://api.deepseek.com")
         self.assertEqual(config["llm"]["model"], "deepseek-v4-flash")
@@ -62,17 +60,15 @@ class LillySettingsTests(unittest.TestCase):
             {
                 "openclaw": {"gateway_token": "supersecrettoken1234"},
                 "supermemory": {"api_key": "sm_abcdefghijklmnopqrstuvwxyz"},
-                "avatar": {"fal_api_key": "fal_abcdefghijklmnopqrstuvwxyz"},
                 "voice_realtime": {"api_key": "xai_abcdefghijklmnopqrstuvwxyz"},
-                "runpod": {"api_key": "rpa_abcdefghijklmnopqrstuvwxyz"},
+                "graydient": {"api_key": "gd_abcdefghijklmnopqrstuvwxyz"},
             }
         )
 
         self.assertEqual(masked["openclaw"]["gateway_token"], "supe...1234")
         self.assertEqual(masked["supermemory"]["api_key"], "sm_a...wxyz")
-        self.assertEqual(masked["avatar"]["fal_api_key"], "fal_...wxyz")
         self.assertEqual(masked["voice_realtime"]["api_key"], "xai_...wxyz")
-        self.assertEqual(masked["runpod"]["api_key"], "rpa_...wxyz")
+        self.assertEqual(masked["graydient"]["api_key"], "gd_a...wxyz")
 
     def test_settings_endpoint_round_trips_lilly_sections(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -228,10 +224,8 @@ class LillySettingsTests(unittest.TestCase):
                     "OPENAI_API_KEY": "openai-env-secret",
                     "DEEPSEEK_API_KEY": "deepseek-env-secret",
                     "OPENROUTER_API_KEY": "openrouter-env-secret",
-                    "FAL_KEY": "fal-env-secret",
                     "XAI_API_KEY": "xai-env-secret",
-                    "RUNPOD_API_KEY": "runpod-env-secret",
-                    "RUNPOD_ENDPOINT_ID": "runpod-endpoint-id",
+                    "GRAYDIENT_API_TOKEN": "graydient-env-secret",
                 },
                 clear=False,
             ):
@@ -244,10 +238,8 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(masked["llm_providers"]["openai"]["api_key"], "open...cret")
         self.assertEqual(masked["llm_providers"]["deepseek"]["api_key"], "deep...cret")
         self.assertEqual(masked["llm_providers"]["openrouter"]["api_key"], "open...cret")
-        self.assertEqual(masked["avatar"]["fal_api_key"], "fal-...cret")
         self.assertEqual(masked["voice_realtime"]["api_key"], "xai-...cret")
-        self.assertEqual(masked["runpod"]["api_key"], "runp...cret")
-        self.assertEqual(config["runpod"]["endpoint_id"], "runpod-endpoint-id")
+        self.assertEqual(masked["graydient"]["api_key"], "gray...cret")
         self.assertEqual(config["llm_providers"]["deepseek"]["model"], "deepseek-v4-flash")
 
     def test_realtime_voice_status_and_missing_key_session(self):
@@ -342,31 +334,13 @@ class LillySettingsTests(unittest.TestCase):
         self.assertIn("grok-voice-think-fast-1.0", body["websocket_url"])
         self.assertEqual(post_mock.call_args.kwargs["json"], {"expires_after": {"seconds": 300}})
 
-    # RunPod removed — image generation is Pirate Diffusion only. Two former tests
-    # for deleted /api/image/runpod/* routes were removed here.
+    # Image generation now runs exclusively through chat /render (Pirate Diffusion).
+    # The legacy FAL/RunPod generation endpoints return a structured "moved" response.
 
-    def test_adult_image_prompt_guard_blocks_minor_terms(self):
+    def test_generate_base_endpoint_reports_moved_to_chat(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             config_path = Path(tmpdir) / "config.json"
             with patch.object(config_service, "CONFIG_PATH", config_path):
-                client = TestClient(main_app.app)
-                response = client.post(
-                    "/api/avatar/generate-base",
-                    json={"prompt": "underage portrait", "nsfw": True, "character_id": "lilly"},
-                )
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertTrue(body["blocked"])
-        self.assertEqual(body["category"], "minor_safety")
-
-    def test_image_generation_missing_key_returns_actionable_failure(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_path = Path(tmpdir) / "config.json"
-            with patch.object(config_service, "CONFIG_PATH", config_path), patch(
-                "backend.services.avatar_assets._get_fal_key",
-                return_value=None,
-            ):
                 client = TestClient(main_app.app)
                 response = client.post(
                     "/api/avatar/generate-base",
@@ -375,26 +349,26 @@ class LillySettingsTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertTrue(body["failed"])
-        self.assertEqual(body["reason"], "missing_provider_key")
-        self.assertIn("Provider tokens", body["recovery"])
+        self.assertTrue(body["moved"])
+        self.assertEqual(body["reason"], "generation_moved_to_chat")
+        self.assertIn("/render", body["detail"])
+        self.assertIsNone(body["asset"])
 
-    def test_image_generation_validation_failure_points_to_repair(self):
-        with patch(
-            "backend.api.avatar.generate_base_avatar",
-            side_effect=RuntimeError("Generated image failed validation: all_black. The broken asset was hidden for review."),
-        ):
-            client = TestClient(main_app.app)
-            response = client.post(
-                "/api/avatar/generate-base",
-                json={"prompt": "warm portrait", "nsfw": False, "character_id": "lilly"},
-            )
+    def test_edit_endpoint_reports_moved_to_chat(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            with patch.object(config_service, "CONFIG_PATH", config_path):
+                client = TestClient(main_app.app)
+                response = client.post(
+                    "/api/avatar/edit",
+                    json={"prompt": "warmer lighting", "asset_id": "lilly_demo", "character_id": "lilly"},
+                )
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertTrue(body["failed"])
-        self.assertEqual(body["reason"], "image_validation_failed")
-        self.assertIn("Open Repair", body["recovery"])
+        self.assertTrue(body["moved"])
+        self.assertEqual(body["reason"], "generation_moved_to_chat")
+        self.assertIn("/render", body["detail"])
 
     def test_switch_llm_enables_openclaw_provider_route(self):
         with tempfile.TemporaryDirectory() as tmpdir:

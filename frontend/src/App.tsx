@@ -15,14 +15,11 @@ import type {
   ModelInfo,
   PirateJobImportPayload,
   PirateJobNotice,
-  RunPodEndpointHealth,
-  RunPodJobImportPayload,
-  RunPodJobNotice,
   ShadowMemoryProfile,
   WardrobeAction,
 } from "./types";
 import { LOOK_PACK_REQUIRED_EXPRESSIONS } from "./data/expressionPalette";
-import { isPirateEndpoint, isRunPodEndpoint, runPodWorkflowIdFromEndpoint, type SelectedLora } from "./data/imageProviders";
+import { isPirateEndpoint, type SelectedLora } from "./data/imageProviders";
 import { PIRATE_FRAMING_PROMPTS, styleById, type PirateImageRequestPayload, type PiratePromptDraftPayload } from "./data/pirateDiffusionPresets";
 import { conceptPresetById, renderDefaultsForConcept } from "./data/pirateConceptCatalog";
 
@@ -181,8 +178,10 @@ function describeImageGenerationFailure(data: Record<string, unknown>, fallback:
     return detail ? `Safety blocked this image request: ${detail}` : "Safety blocked this image request.";
   }
   if (data.refused) {
-    if (lower.includes("fal") || lower.includes("nsfw") || lower.includes("adult") || lower.includes("refus")) {
-      return `FAL refused this generation. Use the RunPod ComfyUI backend or a verified LoRA-capable adult endpoint. ${detail}`;
+    if (lower.includes("nsfw") || lower.includes("adult") || lower.includes("refus")) {
+      return detail
+        ? `Pirate Diffusion refused this generation: ${detail}`
+        : "Pirate Diffusion refused this generation. Try rephrasing the prompt.";
     }
     return detail ? `The selected image model refused this request: ${detail}` : fallback;
   }
@@ -231,42 +230,6 @@ function buildFallbackCharacterState(
       updated_at: new Date().toISOString(),
       ...visualPatch,
     },
-  };
-}
-
-function normalizeRunPodJob(
-  data: Record<string, unknown>,
-  fallback: {
-    kind: RunPodJobNotice["kind"];
-    workflowId?: string | null;
-    prompt?: string;
-    importPayload?: RunPodJobImportPayload;
-  },
-): RunPodJobNotice {
-  const request = typeof data.request === "object" && data.request !== null
-    ? data.request as RunPodJobNotice["request"]
-    : undefined;
-  const localRecord = typeof data.local_record === "object" && data.local_record !== null
-    ? data.local_record as RunPodJobNotice["local_record"]
-    : undefined;
-  const id = String(data.id || data.job_id || (data.runpod_response as Record<string, unknown> | undefined)?.id || "").trim();
-  return {
-    id: id || "queued",
-    status: String(data.status || (data.runpod_response as Record<string, unknown> | undefined)?.status || "SUBMITTED"),
-    kind: fallback.kind,
-    endpoint_id: typeof data.endpoint_id === "string" ? data.endpoint_id : null,
-    workflow_id: String(data.workflow_id || request?.workflow_id || fallback.workflowId || "").trim() || fallback.workflowId || null,
-    prompt: String(data.prompt || request?.prompt || fallback.prompt || "").trim(),
-    created_at: typeof data.created_at === "string" ? data.created_at : new Date().toISOString(),
-    updated_at: typeof data.updated_at === "string" ? data.updated_at : new Date().toISOString(),
-    error: typeof data.error === "string" ? data.error : null,
-    imported_asset_id: typeof data.imported_asset_id === "string" ? data.imported_asset_id : null,
-    import_payload: fallback.importPayload,
-    local_record: localRecord,
-    request,
-    runpod_response: typeof data.runpod_response === "object" && data.runpod_response !== null
-      ? data.runpod_response as Record<string, unknown>
-      : undefined,
   };
 }
 
@@ -350,8 +313,6 @@ function App() {
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [generatingAsset, setGeneratingAsset] = useState(false);
   const [editingAsset, setEditingAsset] = useState(false);
-  const [runPodJobs, setRunPodJobs] = useState<RunPodJobNotice[]>([]);
-  const [runPodHealth, setRunPodHealth] = useState<RunPodEndpointHealth | null>(null);
   const [pirateJobs, setPirateJobs] = useState<PirateJobNotice[]>([]);
   const [pirateSeedRequest, setPirateSeedRequest] = useState<{ id: number; text: string } | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ kind: "success" | "error" | "info"; message: string } | null>(null);
@@ -367,19 +328,6 @@ function App() {
   // Do not overwrite backend settings until local state is initialized.
   const [nsfwOn, setNsfwOn] = useState<boolean>(() => readStoredNsfwPreference() === "1");
   const [nsfwConfigReady, setNsfwConfigReady] = useState<boolean>(() => readStoredNsfwPreference() !== null);
-  // RunPod removed — image generation is Pirate Diffusion only. No-op so nothing
-  // hits the deleted /api/image/runpod routes (stops the 404 storm). Dead RunPod
-  // state/UI is cleaned up incrementally.
-  const refreshRunPodJobs = useCallback(async () => {
-    void normalizeRunPodJob;
-    void selectedCharId;
-  }, [selectedCharId]);
-
-  // RunPod removed — Pirate Diffusion only. No-op (see refreshRunPodJobs).
-  const refreshRunPodHealth = useCallback(async () => {
-    void setRunPodHealth;
-  }, []);
-
   const refreshPirateJobs = useCallback(async () => {
     if (!selectedCharId) return;
     try {
@@ -430,23 +378,8 @@ function App() {
 
   useEffect(() => {
     if (!lookStudioOpen) return;
-    void refreshRunPodJobs();
-    void refreshRunPodHealth();
     void refreshPirateJobs();
-  }, [lookStudioOpen, refreshPirateJobs, refreshRunPodHealth, refreshRunPodJobs]);
-
-  useEffect(() => {
-    if (!lookStudioOpen || runPodJobs.length === 0) return;
-    const hasActiveJobs = runPodJobs.some((job) =>
-      ["IN_QUEUE", "IN_PROGRESS", "RUNNING", "PROCESSING", "SUBMITTED"].includes(String(job.status || "").toUpperCase())
-    );
-    if (!hasActiveJobs) return;
-    const timer = window.setInterval(() => {
-      void refreshRunPodJobs();
-      void refreshRunPodHealth();
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [lookStudioOpen, refreshRunPodHealth, refreshRunPodJobs, runPodJobs]);
+  }, [lookStudioOpen, refreshPirateJobs]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("nsfw-on", nsfwOn);
@@ -1412,11 +1345,6 @@ function App() {
     },
     [avatarAssets, activeAssetId]
   );
-  const currentRunPodJobs = useMemo(() => {
-    const endpointId = settings?.runpod?.endpoint_id;
-    if (!endpointId) return runPodJobs;
-    return runPodJobs.filter((job) => !job.endpoint_id || job.endpoint_id === endpointId);
-  }, [runPodJobs, settings?.runpod?.endpoint_id]);
   const currentVisualSummary = useMemo(() => {
     const persistedVisual = characterState?.visual_state;
     const activeOutfit =
@@ -1664,7 +1592,7 @@ function App() {
       prompt: string,
       tags: string[],
       slot?: string | null,
-      options?: { loras?: SelectedLora[]; baseModel?: string; runpodImport?: Partial<RunPodJobImportPayload> }
+      options?: { loras?: SelectedLora[]; baseModel?: string }
     ) => {
       setGeneratingAsset(true);
       try {
@@ -1720,57 +1648,6 @@ function App() {
           );
           return;
         }
-        if (options?.baseModel && isRunPodEndpoint(options.baseModel)) {
-          const workflowId = runPodWorkflowIdFromEndpoint(options.baseModel);
-          const response = await fetch("/api/image/runpod/jobs", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              prompt,
-              workflow_id: workflowId,
-              negative_prompt: nsfwOn
-                ? "different person, wrong gender, face-only closeup, heavy blush, low quality, bad anatomy, deformed hands, censored, watermark"
-                : "different person, wrong gender, face-only closeup, heavy blush, low quality, bad anatomy, deformed hands, watermark",
-              loras: options.loras?.map(({ id, label, path, scale, modelFamily, category }) => ({
-                id,
-                label,
-                path,
-                scale,
-                modelFamily,
-                category,
-              })) ?? [],
-              client_metadata: {
-                job_kind: options.runpodImport?.expression_key ? "expression" : "base",
-                character_id: selectedCharId,
-                tags,
-                slot: slot ?? "fullbody",
-                kind: "base",
-                ...(options.runpodImport ?? {}),
-              },
-            }),
-          });
-          const data = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(data.detail || `RunPod job failed: ${response.status}`);
-          const jobId = data.id || data.job_id || data?.runpod_response?.id || "queued";
-          setRunPodJobs((prev) => [
-            normalizeRunPodJob(data as Record<string, unknown>, {
-              kind: "base",
-              workflowId,
-              prompt,
-              importPayload: {
-                character_id: selectedCharId,
-                prompt,
-                tags,
-                slot: slot ?? "fullbody",
-                kind: "base",
-                ...(options.runpodImport ?? {}),
-              },
-            }),
-            ...prev.filter((job) => job.id !== jobId),
-          ]);
-          showStatus("success", `RunPod ComfyUI job queued (${jobId}). Outputs save to the RunPod results folder first, then can be accepted into the Look Library.`);
-          return;
-        }
         const response = await fetch("/api/avatar/generate-base", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1781,7 +1658,7 @@ function App() {
           throw new Error(
             describeImageGenerationFailure(
               data,
-              "The selected image model refused this prompt. Try RunPod/ComfyUI or simplify the wording."
+              "The selected image model refused this prompt. Try rephrasing or simplifying the wording."
             )
           );
         }
@@ -1789,7 +1666,7 @@ function App() {
         await refreshDesktopData(selectedCharId);
         showStatus("success", "Generated draft saved to Look Library. Use as base to activate it.");
       } catch (error) {
-        showStatus("error", error instanceof Error ? error.message : "Portrait generation failed. Check the FAL key or try again.");
+        showStatus("error", error instanceof Error ? error.message : "Portrait generation failed. Check the Pirate Diffusion / Graydient setup or try again.");
       } finally {
         setGeneratingAsset(false);
       }
@@ -1803,7 +1680,7 @@ function App() {
       prompt: string,
       tags: string[],
       slot?: string | null,
-      options?: { loras?: SelectedLora[]; baseModel?: string; runpodImport?: Partial<RunPodJobImportPayload> }
+      options?: { loras?: SelectedLora[]; baseModel?: string }
     ) => {
       setEditingAsset(true);
       try {
@@ -1862,70 +1739,6 @@ function App() {
           );
           return;
         }
-        if (options?.baseModel && isRunPodEndpoint(options.baseModel)) {
-          const sourceAsset = avatarAssets.find((asset) => asset.id === assetId);
-          const workflowId = runPodWorkflowIdFromEndpoint(options.baseModel);
-          const sourceUrl = typeof sourceAsset?.source_url === "string" && sourceAsset.source_url.startsWith("http")
-            ? sourceAsset.source_url
-            : "";
-          const response = await fetch("/api/image/runpod/jobs", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              prompt,
-              workflow_id: workflowId,
-              negative_prompt: nsfwOn
-                ? "different person, wrong gender, face-only closeup, heavy blush, low quality, bad anatomy, deformed hands, censored, watermark"
-                : "different person, wrong gender, face-only closeup, heavy blush, low quality, bad anatomy, deformed hands, watermark",
-              reference_image_urls: sourceUrl ? [sourceUrl] : [],
-              loras: options.loras?.map(({ id, label, path, scale, modelFamily, category }) => ({
-                id,
-                label,
-                path,
-                scale,
-                modelFamily,
-                category,
-              })) ?? [],
-              client_metadata: {
-                job_kind: options.runpodImport?.expression_key ? "expression" : "edit",
-                character_id: selectedCharId,
-                tags,
-                slot: slot ?? sourceAsset?.slot ?? "fullbody",
-                kind: "edit",
-                parent_asset_id: assetId,
-                ...(options.runpodImport ?? {}),
-              },
-            }),
-          });
-          const data = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(data.detail || `RunPod job failed: ${response.status}`);
-          const jobId = data.id || data.job_id || data?.runpod_response?.id || "queued";
-          const expressionKey = options.runpodImport?.expression_key ?? null;
-          setRunPodJobs((prev) => [
-            normalizeRunPodJob(data as Record<string, unknown>, {
-              kind: expressionKey ? "expression" : "edit",
-              workflowId,
-              prompt,
-              importPayload: {
-                character_id: selectedCharId,
-                prompt,
-                tags,
-                slot: slot ?? sourceAsset?.slot ?? "fullbody",
-                kind: "edit",
-                parent_asset_id: assetId,
-                ...(options.runpodImport ?? {}),
-              },
-            }),
-            ...prev.filter((job) => job.id !== jobId),
-          ]);
-          showStatus(
-            "success",
-            sourceUrl
-              ? `RunPod ComfyUI edit queued (${jobId}) with the selected source reference.`
-              : `RunPod ComfyUI edit queued (${jobId}). This source has no remote reference URL, so the workflow will rely on prompt/LoRA context.`
-          );
-          return;
-        }
         const response = await fetch("/api/avatar/edit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1936,7 +1749,7 @@ function App() {
           throw new Error(
             describeImageGenerationFailure(
               data,
-              "The selected image model refused this edit. Try RunPod/ComfyUI or simplify the wording."
+              "The selected image model refused this edit. Try rephrasing or simplifying the wording."
             )
           );
         }
@@ -1952,69 +1765,7 @@ function App() {
     [avatarAssets, refreshDesktopData, selectedCharId, nsfwOn, showStatus]
   );
 
-  const handleRefreshRunPodJob = useCallback(
-    async (jobId: string) => {
-      if (!jobId || jobId === "queued") return;
-      try {
-        const response = await fetch(`/api/image/runpod/jobs/${encodeURIComponent(jobId)}`);
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.detail || `RunPod status failed: ${response.status}`);
-        setRunPodJobs((prev) =>
-          prev.map((job) =>
-            job.id === jobId
-              ? {
-                  ...job,
-                  ...normalizeRunPodJob(data as Record<string, unknown>, {
-                    kind: job.kind,
-                    workflowId: job.workflow_id,
-                    prompt: job.prompt,
-                    importPayload: job.import_payload,
-                  }),
-                  import_payload: job.import_payload,
-                  imported_asset_id: job.imported_asset_id ?? null,
-                }
-              : job
-          )
-        );
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "RunPod status refresh failed.";
-        setRunPodJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, error: message } : job)));
-        showStatus("error", message);
-      }
-    },
-    [showStatus]
-  );
 
-  const handleImportRunPodJob = useCallback(
-    async (job: RunPodJobNotice) => {
-      if (!job.id || !job.import_payload) return;
-      setRunPodJobs((prev) => prev.map((entry) => (entry.id === job.id ? { ...entry, importing: true, error: null } : entry)));
-      try {
-        const response = await fetch(`/api/image/runpod/jobs/${encodeURIComponent(job.id)}/import`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(job.import_payload),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || !data.asset) throw new Error(data.detail || `RunPod import failed: ${response.status}`);
-        const asset = data.asset as AvatarAsset;
-        setRunPodJobs((prev) =>
-          prev.map((entry) =>
-            entry.id === job.id
-              ? { ...entry, importing: false, imported_asset_id: asset.id, status: entry.status || "IMPORTED" }
-              : entry
-          )
-        );
-        await refreshDesktopData(selectedCharId);
-        showStatus("success", job.kind === "expression" ? "RunPod expression imported into the expression pack." : "RunPod result imported into the Look Library.");
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "RunPod result import failed.";
-        setRunPodJobs((prev) => prev.map((entry) => (entry.id === job.id ? { ...entry, importing: false, error: message } : entry)));
-        showStatus("error", message);
-      }
-    },
-    [refreshDesktopData, selectedCharId, showStatus]
-  );
 
   const handleRefreshPirateJob = useCallback(
     async (jobId: string) => {
@@ -2181,17 +1932,6 @@ function App() {
     [pirateJobs, refreshDesktopData, selectedCharId, showStatus]
   );
 
-  const handlePurgeRunPodQueue = useCallback(async () => {
-    try {
-      const response = await fetch("/api/image/runpod/purge-queue", { method: "POST" });
-      const data = (await response.json().catch(() => ({}))) as { removed?: number; detail?: string };
-      if (!response.ok) throw new Error(data.detail || `RunPod queue purge failed: ${response.status}`);
-      await Promise.all([refreshRunPodJobs(), refreshRunPodHealth()]);
-      showStatus("success", `Purged RunPod queue${typeof data.removed === "number" ? ` (${data.removed} removed)` : ""}.`);
-    } catch (error) {
-      showStatus("error", error instanceof Error ? error.message : "RunPod queue purge failed.");
-    }
-  }, [refreshRunPodHealth, refreshRunPodJobs, showStatus]);
 
   const handleApplyOutfit = useCallback(
     async (outfit: AvatarOutfit) => {
@@ -2809,8 +2549,6 @@ function App() {
             activeAssetId={activeAssetId}
             generating={generatingAsset}
             editing={editingAsset}
-            runPodJobs={currentRunPodJobs}
-            runPodHealth={runPodHealth}
             pirateJobs={pirateJobs}
             previewExpression={stageExpressionPreview}
             previewTalkingVariant={stageTalkingPreview}
@@ -2821,9 +2559,6 @@ function App() {
             onSaveOutfit={handleSaveOutfit}
             onGenerateBase={handleGenerateBase}
             onEditAsset={handleEditAsset}
-            onRefreshRunPodJob={handleRefreshRunPodJob}
-            onImportRunPodJob={handleImportRunPodJob}
-            onPurgeRunPodQueue={handlePurgeRunPodQueue}
             onRefreshPirateJob={handleRefreshPirateJob}
             onSendPirateJob={handleSendPirateJob}
             onImportPirateJob={handleImportPirateJob}

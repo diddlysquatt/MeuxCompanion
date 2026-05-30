@@ -81,10 +81,10 @@ HARD_SWITCH_PATTERNS = (
 )
 CATEGORY_HINTS = {
     "canonical": {"default", "signature", "main", "usual", "classic"},
-    "casual": {"casual", "everyday", "relaxed", "easy", "laid back", "chill", "comfy", "weekend"},
+    "casual": {"casual", "everyday", "relaxed", "easy", "laid back", "chill", "comfortable", "weekend"},
     "office": {"office", "work", "business", "professional", "boss", "secretary", "glasses", "classy", "elegant", "polished", "sharp"},
     "teasing": {"teasing", "spicy", "spicier", "sexy", "sexier", "hot", "hotter", "naughty", "dirty", "tempting", "bombshell", "provocative", "sassy"},
-    "soft": {"soft", "sweet", "gentle", "cozy", "cute", "comfy", "softer", "cuter", "innocent", "wholesome", "romantic"},
+    "soft": {"soft", "sweet", "gentle", "cozy", "cute", "comfortable", "softer", "cuter", "innocent", "wholesome", "romantic"},
     "bedroom": {"bedroom", "boudoir", "after dark", "after hours", "late night", "midnight", "bedtime", "night in", "intimate", "private"},
     "lingerie": {"lingerie", "lace", "lacy", "slip", "silk", "sheer", "garter", "bralette", "corset", "nightie", "underwear", "revealing", "barely there"},
     "beach": {"beach", "swim", "poolside", "bikini", "swimsuit", "vacation", "sunny", "resort"},

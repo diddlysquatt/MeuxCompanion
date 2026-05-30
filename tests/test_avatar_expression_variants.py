@@ -78,57 +78,27 @@ class AvatarExpressionVariantTests(unittest.TestCase):
         self.assertEqual(base_asset["expression_variants"]["soft_smile"], "smile_001")
         self.assertEqual(base_asset["talk_variants"]["soft_smile"], "smile_talk_001")
 
-    def test_generate_expression_variant_adds_sensual_clause_for_after_dark_faces(self):
-        with patch.object(
-            avatar_service,
-            "get_avatar_asset",
-            return_value={
-                "id": "base_001",
-                "character_id": "lilly",
-                "slot": "fullbody",
-                "category": "canonical",
-                "tags": ["canonical", "portrait"],
-            },
-        ), patch.object(avatar_service, "edit_avatar_asset") as edit_mock, patch.object(
-            avatar_service,
-            "_save_asset_record",
-            side_effect=lambda record: record,
-        ):
-            edit_mock.return_value = {
-                "id": "variant_001",
-                "character_id": "lilly",
-                "slot": "fullbody",
-                "category": "canonical",
-                "tags": ["expression", "sultry"],
-            }
-
-            asset = avatar_service.generate_expression_variant(
+    def test_generate_expression_variant_now_directs_to_chat(self):
+        # Synchronous expression generation moved to chat /render (Pirate Diffusion).
+        with self.assertRaises(RuntimeError) as ctx:
+            avatar_service.generate_expression_variant(
                 base_asset_id="base_001",
                 expression_key="sultry",
                 character_id="lilly",
                 nsfw=True,
             )
+        self.assertIn("/render", str(ctx.exception))
 
-        prompt = edit_mock.call_args.kwargs["prompt"]
-        self.assertIn("tastefully adult", prompt)
-        self.assertIn("sultry half-lidded eyes", prompt)
-        self.assertEqual(asset["expression_key"], "sultry")
-        self.assertEqual(asset["expression_variant_of"], "base_001")
-
-    def test_expression_edit_prompt_preserves_identity_gender_and_wider_framing(self):
-        prompt = avatar_service._build_expression_edit_prompt(
-            preset=avatar_service.PORTRAIT_EXPRESSION_PRESETS["blush"],
-            normalized_expression="blush",
-            talk_variant=True,
-            nsfw=True,
-            prompt_suffix=None,
-        )
-
-        self.assertIn("same gender presentation", prompt)
-        self.assertIn("Do not crop tighter than the reference", prompt)
-        self.assertIn("half-body or full-body framing", prompt)
-        self.assertIn("subtle natural blush", prompt)
-        self.assertIn("natural slightly parted lips", prompt)
+    def test_generate_expression_pack_now_directs_to_chat(self):
+        # Synchronous expression-pack generation moved to chat /render.
+        with self.assertRaises(RuntimeError) as ctx:
+            avatar_service.generate_expression_pack(
+                base_asset_id="base_001",
+                expression_keys=["sultry"],
+                character_id="lilly",
+                nsfw=True,
+            )
+        self.assertIn("/render", str(ctx.exception))
 
 
 if __name__ == "__main__":

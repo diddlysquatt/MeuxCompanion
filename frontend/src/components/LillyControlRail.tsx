@@ -227,29 +227,6 @@ interface OpenClawActivityItem {
   title?: string;
 }
 
-interface RunPodStatus {
-  enabled: boolean;
-  configured: boolean;
-  has_api_key: boolean;
-  endpoint_id: string;
-  default_workflow?: string;
-  workflows?: Record<
-    string,
-    {
-      label?: string;
-      description?: string;
-      purpose?: string;
-      family?: string;
-      model_family?: string;
-      quality_tier?: string;
-      recommended_for?: string[];
-      generation_defaults?: { width?: number; height?: number; steps?: number; cfg?: number };
-      supports_loras?: boolean;
-    }
-  >;
-  lora_registry?: Array<{ id: string; label: string; category?: string; modelFamily?: string; installed?: boolean; path?: string }>;
-}
-
 interface RealtimeVoiceStatus {
   enabled: boolean;
   configured: boolean;
@@ -329,13 +306,7 @@ export const LillyControlRail = memo(function LillyControlRail({
   const [voiceNotice, setVoiceNotice] = useState<{ kind: "info" | "success" | "error"; message: string } | null>(null);
   const [openClawActivity, setOpenClawActivity] = useState<OpenClawActivityItem[]>([]);
   const [openClawActivityState, setOpenClawActivityState] = useState<"idle" | "loading" | "ok" | "err">("idle");
-  const [runpodStatus, setRunpodStatus] = useState<RunPodStatus | null>(null);
   const [realtimeVoiceStatus, setRealtimeVoiceStatus] = useState<RealtimeVoiceStatus | null>(null);
-  const [runpodEndpointDraft, setRunpodEndpointDraft] = useState(settings?.runpod?.endpoint_id ?? "");
-  const [runpodWorkflowDraft, setRunpodWorkflowDraft] = useState(settings?.runpod?.default_workflow ?? "lilly_flux_lora_portrait");
-  const [runpodKeyDraft, setRunpodKeyDraft] = useState("");
-  const [showRunpodKey, setShowRunpodKey] = useState(false);
-  const [runpodSaveState, setRunpodSaveState] = useState<"idle" | "saving" | "ok" | "err">("idle");
   const [realtimeModelDraft, setRealtimeModelDraft] = useState(settings?.voice_realtime?.model ?? "grok-voice-think-fast-1.0");
   const [realtimeVoiceDraft, setRealtimeVoiceDraft] = useState(settings?.voice_realtime?.voice ?? "eve");
   const [realtimeKeyDraft, setRealtimeKeyDraft] = useState("");
@@ -351,11 +322,6 @@ export const LillyControlRail = memo(function LillyControlRail({
     setDraftTtsProvider(ttsProvider);
     setDraftTtsVoice(ttsVoice);
   }, [ttsProvider, ttsVoice]);
-
-  useEffect(() => {
-    setRunpodEndpointDraft(settings?.runpod?.endpoint_id ?? "");
-    setRunpodWorkflowDraft(settings?.runpod?.default_workflow ?? "lilly_flux_lora_portrait");
-  }, [settings?.runpod?.default_workflow, settings?.runpod?.endpoint_id]);
 
   useEffect(() => {
     setRealtimeModelDraft(settings?.voice_realtime?.model ?? "grok-voice-think-fast-1.0");
@@ -417,8 +383,7 @@ export const LillyControlRail = memo(function LillyControlRail({
 
   useEffect(() => {
     let cancelled = false;
-    // RunPod removed — image generation is Pirate Diffusion only. Only poll realtime voice.
-    void setRunpodStatus;
+    // Image generation is Pirate Diffusion only. Only poll realtime voice.
     void fetch("/api/voice/realtime/status")
       .then((response) => (response.ok ? response.json() : null))
       .then((realtime) => {
@@ -629,7 +594,6 @@ export const LillyControlRail = memo(function LillyControlRail({
           : "Local only";
   const llmHasKey = Boolean(settings?.llm.api_key);
   const voiceHasKey = !liveTtsProviderOption.requiresKey || Boolean(settings?.tts.api_key);
-  const falHasKey = Boolean(settings?.avatar.fal_api_key || settings?.avatar.api_key);
   const openClawSelected = settings?.llm.provider === "openclaw";
   const openClawEnabled = Boolean(settings?.openclaw.enabled);
   const openClawHealthOk = openClawSelected ? openClawEnabled : true;
@@ -642,14 +606,6 @@ export const LillyControlRail = memo(function LillyControlRail({
         : mempalaceExportEnabled
           ? "archive"
           : "local";
-  const runpodKeyTitle = runpodStatus?.has_api_key
-    ? "RunPod API key is saved; leave blank to keep it"
-    : "RunPod API key";
-  const runpodSaveTitle =
-    runpodSaveState === "saving"
-      ? "RunPod settings are being saved"
-      : "Save RunPod endpoint, workflow profile, and optional API key";
-
   const groupedNotes = useMemo(() => {
     const groups = new Map<NoteGroup, ShadowMemoryNote[]>([
       ["This week", []],
@@ -711,9 +667,7 @@ export const LillyControlRail = memo(function LillyControlRail({
         avatar: {
           ...settings.avatar,
           api_key: settings.avatar.api_key ? "***" : null,
-          fal_api_key: settings.avatar.fal_api_key ? "***" : null,
         },
-        runpod: maskSecret(settings.runpod, "api_key"),
         voice_realtime: maskSecret(settings.voice_realtime, "api_key"),
         openclaw: maskSecret(settings.openclaw, "gateway_token"),
         supermemory: maskSecret(settings.supermemory, "api_key"),
@@ -723,45 +677,6 @@ export const LillyControlRail = memo(function LillyControlRail({
       console.warn("copy failed", error);
     }
   }, [settings]);
-
-  const runpodWorkflowOptions = useMemo(() => {
-    const workflows = runpodStatus?.workflows ?? settings?.runpod?.workflows ?? {};
-    return Object.entries(workflows).map(([id, workflow]) => ({
-      id,
-      label: workflow.label || id,
-      family: workflow.model_family || workflow.family || "model",
-      supportsLoras: Boolean(workflow.supports_loras),
-      qualityTier: workflow.quality_tier || "custom",
-      purpose: workflow.purpose || workflow.description || "",
-      defaults: workflow.generation_defaults,
-    }));
-  }, [runpodStatus?.workflows, settings?.runpod?.workflows]);
-
-  const saveRunpodConfig = useCallback(async () => {
-    setRunpodSaveState("saving");
-    try {
-      const patch: Record<string, unknown> = {
-        enabled: true,
-        endpoint_id: runpodEndpointDraft.trim(),
-        default_workflow: runpodWorkflowDraft,
-      };
-      if (runpodKeyDraft.trim()) patch.api_key = runpodKeyDraft.trim();
-      const response = await fetch("/api/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ runpod: patch }),
-      });
-      if (!response.ok) throw new Error(`RunPod save failed: ${response.status}`);
-      setRunpodKeyDraft("");
-      setRunpodSaveState("ok");
-      await onRefreshData();
-      window.setTimeout(() => setRunpodSaveState("idle"), 1800);
-    } catch (error) {
-      console.warn("runpod save failed", error);
-      setRunpodSaveState("err");
-      window.setTimeout(() => setRunpodSaveState("idle"), 2200);
-    }
-  }, [onRefreshData, runpodEndpointDraft, runpodKeyDraft, runpodWorkflowDraft]);
 
   const saveRealtimeVoiceConfig = useCallback(async () => {
     setRealtimeSaveState("saving");
@@ -1753,8 +1668,7 @@ export const LillyControlRail = memo(function LillyControlRail({
                 <DefRow label="Model" value={settings?.llm.model ?? "not set"} mono />
                 <DefRow label="Reasoning" value={settings?.llm.reasoning_enabled ? settings?.llm.reasoning_effort ?? "high" : "off"} />
                 <DefRow label="Voice provider" value={`${liveTtsProviderOption.label} · ${liveVoiceLabel}`} />
-                <DefRow label="Image provider" value={settings?.avatar.provider ?? "fal"} />
-                <DefRow label="FAL key" value={settings?.avatar.fal_api_key || settings?.avatar.api_key ? "set" : "missing"} />
+                <DefRow label="Image provider" value={settings?.avatar.provider ?? "graydient"} />
                 <DefRow label="Active character" value={`${characters.find((c) => c.id === characterId)?.name ?? "?"} (${characterId})`} mono />
                 <DefRow label="Look (last)" value={formatVisualValue(state?.visual_state?.outfit_name) || formatVisualValue(state?.visual_state?.category) || "signature"} />
                 <DefRow label="Expression (last)" value={formatVisualValue(state?.visual_state?.expression) || "neutral"} />
@@ -1775,7 +1689,6 @@ export const LillyControlRail = memo(function LillyControlRail({
               <div className="grid grid-cols-2 gap-1.5 text-[10px] uppercase tracking-[0.18em]">
                 <HealthChip label="LLM" ok={llmHasKey} detail={llmHasKey ? "ok" : "key"} title={llmHasKey ? "LLM provider key is saved" : "LLM provider key is missing"} />
                 <HealthChip label="Voice" ok={voiceHasKey} detail={voiceHasKey ? "ok" : "key"} title={voiceHasKey ? "Generated TTS provider is configured" : "Generated TTS provider key is missing"} />
-                <HealthChip label="FAL" ok={falHasKey} detail={falHasKey ? "ok" : "key"} title={falHasKey ? "FAL image key is saved" : "FAL image key is missing"} />
                 <HealthChip label="Memory" ok={Boolean(memoryProfile?.supermemory?.enabled || memoryProfile?.mempalace?.local_export_enabled)} detail={memoryHealthDetail} title={memoryStatusLabel} />
                 <HealthChip
                   label="OpenClaw"
@@ -1785,12 +1698,6 @@ export const LillyControlRail = memo(function LillyControlRail({
                 />
                 <HealthChip label="Live2D rigs" ok={models.filter((model) => model.type === "live2d").length > 0} title="Live2D rig inventory status" />
                 <HealthChip
-                  label="RunPod"
-                  ok={Boolean(runpodStatus?.configured)}
-                  detail={runpodStatus?.endpoint_id ? "endpoint" : runpodStatus?.has_api_key ? "needs endpoint" : "key"}
-                  title={runpodStatus?.configured ? "RunPod image backend has an endpoint and key" : "RunPod image backend needs configuration"}
-                />
-                <HealthChip
                   label="Live Voice"
                   ok={Boolean(realtimeVoiceStatus?.configured)}
                   detail={realtimeVoiceStatus?.configured ? realtimeVoiceStatus?.voice : "xAI key"}
@@ -1798,104 +1705,6 @@ export const LillyControlRail = memo(function LillyControlRail({
                 />
               </div>
             </section>
-
-            <details className="lilly-card !p-0 [&_summary]:cursor-pointer">
-              <summary
-                className="flex items-center justify-between px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/65 hover:text-white"
-                title="Open RunPod image backend settings"
-              >
-                <span>RunPod Image Backend</span>
-                <span className="text-[9px] text-white/45">
-                  {runpodStatus?.configured ? "Ready" : runpodStatus?.has_api_key ? "Needs endpoint" : "Needs key"}
-                </span>
-              </summary>
-              <div className="space-y-2.5 px-4 pb-4">
-                <input
-                  value={runpodEndpointDraft}
-                  onChange={(event) => setRunpodEndpointDraft(event.target.value)}
-                  className="lilly-input !rounded-xl !py-2 !text-sm"
-                  placeholder="RunPod serverless endpoint id"
-                  title="RunPod serverless endpoint ID"
-                  aria-label="RunPod serverless endpoint ID"
-                />
-                <div className="flex gap-1.5">
-                  <input
-                    type={showRunpodKey ? "text" : "password"}
-                    value={runpodKeyDraft}
-                    onChange={(event) => setRunpodKeyDraft(event.target.value)}
-                    className="lilly-input !rounded-xl !py-2 !text-sm"
-                    placeholder={runpodStatus?.has_api_key ? "RunPod key set — leave blank to keep" : "RunPod API key"}
-                    title={runpodKeyTitle}
-                    aria-label="RunPod API key"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowRunpodKey((value) => !value)}
-                    title={showRunpodKey ? "Hide RunPod API key" : "Show RunPod API key"}
-                    aria-label={showRunpodKey ? "Hide RunPod API key" : "Show RunPod API key"}
-                    className="lilly-btn lilly-btn-ghost !px-2.5 !py-2 !text-[10px]"
-                  >
-                    {showRunpodKey ? "Hide" : "Show"}
-                  </button>
-                </div>
-                <div>
-                  <div className="section-label mb-2">Model Profile</div>
-                  <select
-                    value={runpodWorkflowDraft}
-                    onChange={(event) => setRunpodWorkflowDraft(event.target.value)}
-                    className="lilly-input !rounded-xl !py-2 !text-sm"
-                    title="RunPod model workflow profile"
-                    aria-label="RunPod model workflow profile"
-                  >
-                    {runpodWorkflowOptions.length === 0 ? (
-                      <option value="lilly_flux_lora_portrait" className="bg-[var(--ink-800)]">
-                        Flux LoRA portrait
-                      </option>
-                    ) : (
-                      runpodWorkflowOptions.map((workflow) => (
-                        <option key={workflow.id} value={workflow.id} className="bg-[var(--ink-800)]">
-                          {workflow.label} · {workflow.family}{workflow.supportsLoras ? " · LoRA" : ""} · {workflow.qualityTier}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-                {runpodWorkflowOptions.length > 0 && (
-                  <div className="grid gap-1.5">
-                    {runpodWorkflowOptions
-                      .filter((workflow) => workflow.id === runpodWorkflowDraft)
-                      .map((workflow) => (
-                        <div key={workflow.id} className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] leading-relaxed text-white/55">
-                          <div className="font-semibold text-white/75">{workflow.purpose || "ComfyUI profile"}</div>
-                          {workflow.defaults && (
-                            <div className="mt-1 text-white/45">
-                              Defaults: {workflow.defaults.width ?? "?"}x{workflow.defaults.height ?? "?"} · {workflow.defaults.steps ?? "?"} steps · CFG {workflow.defaults.cfg ?? "?"}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                  </div>
-                )}
-                {runpodStatus?.lora_registry && runpodStatus.lora_registry.length > 0 && (
-                  <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] leading-relaxed text-white/55">
-                    LoRA registry: <span className="font-semibold text-white/75">{runpodStatus.lora_registry.length}</span> curated slots and adapters across Flux/SDXL.
-                  </div>
-                )}
-                <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] leading-relaxed text-white/55">
-                  Saved workflow: <span className="font-semibold text-white/80">{settings?.runpod?.default_workflow ?? "lilly_flux_lora_portrait"}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void saveRunpodConfig()}
-                  disabled={runpodSaveState === "saving"}
-                  title={runpodSaveTitle}
-                  aria-label="Save RunPod image backend settings"
-                  className="lilly-btn w-full !border-rose-400/40 !bg-rose-500/15 !text-rose-100"
-                >
-                  {runpodSaveState === "saving" ? "Saving..." : runpodSaveState === "ok" ? "Saved" : runpodSaveState === "err" ? "Failed" : "Save RunPod"}
-                </button>
-              </div>
-            </details>
 
             <details className="lilly-card !p-0 [&_summary]:cursor-pointer">
               <summary

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.services.config import load_config
-
 
 CURATED_LORA_REGISTRY: list[dict[str, Any]] = [
     {
@@ -154,14 +152,4 @@ CURATED_LORA_REGISTRY: list[dict[str, Any]] = [
 
 
 def list_lora_registry() -> list[dict[str, Any]]:
-    configured = load_config().get("runpod", {}).get("lora_registry", [])
-    by_id = {item["id"]: dict(item) for item in CURATED_LORA_REGISTRY}
-    if isinstance(configured, list):
-        for item in configured:
-            if not isinstance(item, dict):
-                continue
-            item_id = str(item.get("id") or item.get("path") or "").strip()
-            if not item_id:
-                continue
-            by_id[item_id] = {**by_id.get(item_id, {}), **item, "id": item_id}
-    return list(by_id.values())
+    return [dict(item) for item in CURATED_LORA_REGISTRY]

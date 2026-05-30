@@ -20,54 +20,16 @@ def _write_test_image(path: Path) -> Path:
 
 
 class AvatarOutfitTests(unittest.TestCase):
-    def test_nsfw_generation_uses_nsfw_models_and_negative_prompt(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_path = Path(tmpdir) / "config.json"
-            asset_root = Path(tmpdir) / "avatar_assets"
-            (asset_root / "lilly").mkdir(parents=True, exist_ok=True)
-
-            custom_config = {
-                **config_service.DEFAULT_CONFIG,
-                "avatar": {
-                    **config_service.DEFAULT_CONFIG["avatar"],
-                    "provider": "fal",
-                    "nsfw_default_model": "fal-ai/flux/dev",
-                    "nsfw_edit_model": "fal-ai/flux-pro/kontext",
-                    "fallback_models": ["fal-ai/recraft-v3"],
-                    "nsfw_fallback_models": ["fal-ai/flux-lora"],
-                    "nsfw_safety_tolerance": "6",
-                },
-            }
-            config_path.write_text(json.dumps(custom_config), encoding="utf-8")
-
-            captured: dict = {}
-
-            def fake_request_with_fallbacks(model_ids, payload):
-                captured["models"] = model_ids
-                captured["payload"] = payload
-                return model_ids[0], {"images": [{"url": "https://example.com/image.jpg", "width": 768, "height": 1024}], "seed": 42}
-
-            def fake_download_image(_url, _asset_id, _character_id):
-                return _write_test_image(asset_root / "lilly" / "img.jpg")
-
-            with patch.object(config_service, "CONFIG_PATH", config_path), patch.object(
-                avatar_service, "_resolve_asset_base_dir", return_value=asset_root
-            ), patch.object(avatar_service, "_fal_request_with_fallbacks", side_effect=fake_request_with_fallbacks), patch.object(
-                avatar_service, "_download_image", side_effect=fake_download_image
-            ):
-                created = avatar_service.generate_base_avatar(
-                    "lilly portrait",
-                    tags=["lingerie"],
-                    character_id="lilly",
-                    nsfw=True,
-                )
-
-            self.assertEqual(created["model"], "fal-ai/flux/dev")
-            self.assertEqual(captured["models"][0], "fal-ai/flux/dev")
-            self.assertEqual(captured["models"][1], "fal-ai/flux-lora")
-            self.assertEqual(captured["payload"]["safety_tolerance"], "6")
-            self.assertIn("negative_prompt", captured["payload"])
-            self.assertIn("mature 18+ content", captured["payload"]["prompt"])
+    def test_base_generation_now_directs_to_chat(self):
+        # Synchronous base avatar generation moved to chat /render (Pirate Diffusion).
+        with self.assertRaises(RuntimeError) as ctx:
+            avatar_service.generate_base_avatar(
+                "lilly portrait",
+                tags=["lingerie"],
+                character_id="lilly",
+                nsfw=True,
+            )
+        self.assertIn("/render", str(ctx.exception))
 
     def test_can_save_list_and_delete_character_outfits(self):
         with tempfile.TemporaryDirectory() as tmpdir:

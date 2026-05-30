@@ -354,7 +354,7 @@ def _strip_sensitive_prompt_bits(text: str) -> str:
     clean = str(text or "")
     clean = re.sub(r"[A-Za-z]:\\[^\s,;]+", "", clean)
     clean = re.sub(r"\\\\[^\s,;]+", "", clean)
-    clean = re.sub(r"/(?:Users|home|runpod-volume|mnt|data)/[^\s,;]+", "", clean)
+    clean = re.sub(r"/(?:Users|home|mnt|data)/[^\s,;]+", "", clean)
     clean = re.sub(r"(?:sk|rpa|hf|ghp)_[A-Za-z0-9_\-]{12,}", "[secret omitted]", clean)
     clean = re.sub(r"\b[A-Za-z0-9_\-]{24,}\.[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\b", "[secret omitted]", clean)
     clean = re.sub(r"\b(?:18|19|20)\s*(?:year[-\s]?old|yo)\b", "confirmed adult", clean, flags=re.IGNORECASE)

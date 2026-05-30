@@ -235,49 +235,6 @@ export interface ResolvedGenerationRoute {
   provider_key_configured: boolean;
 }
 
-export interface RunPodJobImportPayload {
-  character_id: string;
-  prompt?: string;
-  tags?: string[];
-  slot?: string | null;
-  kind?: "base" | "edit" | string;
-  parent_asset_id?: string | null;
-  expression_key?: string | null;
-  talk_variant?: boolean;
-}
-
-export interface RunPodJobNotice {
-  id: string;
-  status: string;
-  kind: "base" | "edit" | "expression" | string;
-  endpoint_id?: string | null;
-  workflow_id?: string | null;
-  prompt?: string;
-  created_at?: string;
-  updated_at?: string;
-  error?: string | null;
-  importing?: boolean;
-  imported_asset_id?: string | null;
-  import_payload?: RunPodJobImportPayload;
-  local_record?: {
-    path?: string;
-    assets?: Array<{
-      path?: string;
-      local_url?: string;
-      url?: string;
-      bytes?: number;
-      source?: string;
-      error?: string;
-    }>;
-  };
-  request?: {
-    prompt?: string;
-    workflow_id?: string;
-    metadata?: Record<string, unknown>;
-  };
-  runpod_response?: Record<string, unknown>;
-}
-
 export interface PirateJobImportPayload {
   character_id: string;
   prompt?: string;
@@ -354,26 +311,6 @@ export interface PirateJobNotice {
   }>;
   graydient_response?: Record<string, unknown>;
   graydient_status?: Record<string, unknown>;
-}
-
-export interface RunPodEndpointHealth {
-  jobs?: {
-    completed?: number;
-    failed?: number;
-    inProgress?: number;
-    inQueue?: number;
-    retried?: number;
-  };
-  workers?: {
-    idle?: number;
-    initializing?: number;
-    ready?: number;
-    running?: number;
-    throttled?: number;
-    unhealthy?: number;
-  };
-  error?: string | null;
-  checked_at?: string;
 }
 
 export interface RepairQueueAction {
@@ -497,90 +434,6 @@ export interface LillySettings {
     ephemeral_token_ttl_seconds: number;
     turn_detection: string;
   };
-  runpod?: {
-    enabled: boolean;
-    configured?: boolean;
-    has_api_key?: boolean;
-    api_key?: string | null;
-    endpoint_id: string;
-    base_url: string;
-    default_workflow: string;
-    result_dir: string;
-    installed_checkpoints?: string[];
-    workflows: Record<
-      string,
-      {
-        id: string;
-        label: string;
-        engine: string;
-        model_family: string;
-        model_key?: string;
-        base_model?: string;
-        model_repo?: string;
-        storage_path?: string;
-        identity_strategy?: string;
-        framing_guidance?: string;
-        adult_private_capable?: boolean;
-        workflow_file: string;
-        workflow_version?: string;
-        workflow_sha256?: string;
-        purpose?: string;
-        recommended_for?: string[];
-        quality_tier?: string;
-        generation_defaults?: {
-          width?: number;
-          height?: number;
-          steps?: number;
-          cfg?: number;
-        };
-        preferred_lora_categories?: string[];
-        supports_loras: boolean;
-        supports_image_reference: boolean;
-      }
-    >;
-    lora_registry: Array<{
-      id: string;
-      label: string;
-      category?: string;
-      modelFamily?: string;
-      path?: string;
-      defaultScale?: number;
-      source?: string;
-      installed?: boolean;
-      safety?: string;
-      blurb?: string;
-    }>;
-    model_catalog?: Array<{
-      id: string;
-      label: string;
-      track: string;
-      model_family: string;
-      role: string;
-      source?: string;
-      repo?: string;
-      storage_path?: string;
-      estimated_size_gb?: number;
-      download_priority?: string;
-      license_note?: string;
-      recommended_gpu?: string;
-      adult_private_capable?: boolean;
-      identity_strategy?: string;
-      framing_guidance?: string;
-      notes?: string;
-    }>;
-    upscaler_catalog?: Array<{
-      id: string;
-      label: string;
-      track: string;
-      model_family: string;
-      role: string;
-      storage_path?: string;
-      estimated_size_gb?: number;
-      download_priority?: string;
-      recommended_scale?: string;
-      notes?: string;
-    }>;
-  };
   graydient?: {
     enabled: boolean;
     configured?: boolean;
@@ -612,7 +465,6 @@ export interface LillySettings {
   avatar: {
     provider?: string;
     api_key?: string | null;
-    fal_api_key?: string | null;
     default_model: string;
     nsfw_default_model?: string;
     edit_model: string;

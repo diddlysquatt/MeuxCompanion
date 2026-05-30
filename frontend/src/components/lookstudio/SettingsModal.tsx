@@ -3,19 +3,14 @@ import type { AvatarAsset, LillySettings, RepairQueueItem } from "../../types";
 import {
   IMAGE_PROVIDER_PRESETS,
   isPirateEndpoint,
-  isRunPodEndpoint,
   loadLoraLibrary,
   loadLoraSelection,
-  runPodEndpointForWorkflow,
-  runPodWorkflowIdFromEndpoint,
   saveLoraLibrary,
   saveLoraSelection,
   type ImageProviderPreset,
   type NsfwLoraPreset,
   type SelectedLora,
 } from "../../data/imageProviders";
-
-type RunPodWorkflow = NonNullable<LillySettings["runpod"]>["workflows"][string];
 
 interface SettingsModalProps {
   open: boolean;
@@ -34,43 +29,6 @@ interface SettingsModalProps {
   onUpdateAssetMeta: (assetId: string, patch: { hidden?: boolean; is_primary?: boolean; category?: string; slot?: string; repair_dismissed?: boolean }) => Promise<void> | void;
   onRetryAsset: (asset: AvatarAsset) => Promise<void> | void;
   onRepairQueueChanged?: () => Promise<void> | void;
-}
-
-interface RunPodStorageEstimate {
-  volume_rate_usd_per_gb_month: number;
-  existing_volume_gb: number;
-  existing_monthly_usd: number;
-  recommended_plan_id: string;
-  core_download_estimated_gb: number;
-  optional_download_estimated_gb: number;
-  recommended_first_download_ids: string[];
-  public_first_download_ids?: string[];
-  token_required_first_download_ids?: string[];
-  defer_until_license_or_budget_clear: string[];
-  plans: Array<{
-    id: string;
-    label: string;
-    size_gb: number;
-    recommended: boolean;
-    monthly_budget: string;
-    description: string;
-    estimated_monthly_usd: number;
-    can_grow_later: boolean;
-    can_shrink_later: boolean;
-  }>;
-}
-
-interface RunPodSetupSummary {
-  status?: LillySettings["runpod"];
-  endpoints?: Array<{ id?: string; name?: string; gpuTypeIds?: string[]; dataCenterIds?: string; workersMin?: number; workersMax?: number; workersStandby?: number; idleTimeout?: number; networkVolumeId?: string; templateId?: string; scalerType?: string; scalerValue?: number }>;
-  volumes?: Array<{ id?: string; name?: string; size?: number; dataCenterId?: string }>;
-  configured_endpoint?: { id?: string; name?: string; gpuTypeIds?: string[]; dataCenterIds?: string; workersMin?: number; workersMax?: number; workersStandby?: number; idleTimeout?: number; networkVolumeId?: string; templateId?: string; scalerType?: string; scalerValue?: number } | null;
-  configured_template?: { id?: string; name?: string; imageName?: string; temporary_image_warning?: boolean; error?: string } | null;
-  endpoint_has_network_volume?: boolean;
-  volume_creation_ready?: boolean;
-  volume_creation_note?: string;
-  storage_estimate?: RunPodStorageEstimate;
-  errors?: { endpoints?: string; volumes?: string };
 }
 
 export function SettingsModal({
@@ -122,9 +80,7 @@ export function SettingsModal({
   const [draftNsfwBase, setDraftNsfwBase] = useState(nsfwBasePreset.endpoint);
   const [draftSfwEdit, setDraftSfwEdit] = useState(sfwEditPreset.endpoint);
   const [draftNsfwEdit, setDraftNsfwEdit] = useState(nsfwEditPreset.endpoint);
-  const [draftFalKey, setDraftFalKey] = useState("");
   const [draftGraydientKey, setDraftGraydientKey] = useState("");
-  const [showFalKey, setShowFalKey] = useState(false);
   const [showGraydientKey, setShowGraydientKey] = useState(false);
 
   const [loraLibrary, setLoraLibrary] = useState<NsfwLoraPreset[]>(() => loadLoraLibrary());
@@ -140,12 +96,6 @@ export function SettingsModal({
   const [repairLoading, setRepairLoading] = useState(false);
   const [clearingRepair, setClearingRepair] = useState(false);
   const [repairError, setRepairError] = useState("");
-  const [runpodStatus, setRunpodStatus] = useState<LillySettings["runpod"] | null>(settings?.runpod ?? null);
-  const [runpodEndpoints, setRunpodEndpoints] = useState<NonNullable<RunPodSetupSummary["endpoints"]>>([]);
-  const [runpodVolumes, setRunpodVolumes] = useState<Array<{ id?: string; name?: string; size?: number; dataCenterId?: string }>>([]);
-  const [runpodSetup, setRunpodSetup] = useState<RunPodSetupSummary | null>(null);
-  const [runpodLoading, setRunpodLoading] = useState(false);
-  const [runpodError, setRunpodError] = useState("");
   const [pirateTelegramStatus, setPirateTelegramStatus] = useState<NonNullable<LillySettings["graydient"]>["telegram"] | null>(settings?.graydient?.telegram ?? null);
   const [pirateTelegramNotice, setPirateTelegramNotice] = useState<{ kind: "info" | "success" | "error"; message: string } | null>(null);
   const [draftPirateTelegramEnabled, setDraftPirateTelegramEnabled] = useState(Boolean(settings?.graydient?.telegram?.enabled));
@@ -158,7 +108,6 @@ export function SettingsModal({
   const [draftPirateTelegramPassword, setDraftPirateTelegramPassword] = useState("");
   const [pirateTelegramBusy, setPirateTelegramBusy] = useState<"idle" | "saving" | "code" | "login">("idle");
 
-  const savedFalKey = settings?.avatar?.fal_api_key ?? settings?.avatar?.api_key ?? null;
   const savedGraydientKey = settings?.graydient?.api_key ?? null;
 
   const providerDirty =
@@ -166,7 +115,6 @@ export function SettingsModal({
     draftNsfwBase !== (settings?.avatar?.nsfw_default_model || nsfwBasePreset.endpoint) ||
     draftSfwEdit !== (settings?.avatar?.edit_model || sfwEditPreset.endpoint) ||
     draftNsfwEdit !== (settings?.avatar?.nsfw_edit_model || nsfwEditPreset.endpoint) ||
-    Boolean(draftFalKey.trim()) ||
     Boolean(draftGraydientKey.trim());
 
   const activeBaseEndpoint = nsfwOn ? draftNsfwBase : draftSfwBase;
@@ -250,55 +198,6 @@ export function SettingsModal({
       cancelled = true;
     };
   }, [characterId, open]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    let cancelled = false;
-    setRunpodLoading(true);
-    setRunpodError("");
-    (async () => {
-      try {
-        const [statusResponse, endpointsResponse, volumesResponse, setupResponse] = await Promise.all([
-          fetch("/api/image/runpod/status"),
-          fetch("/api/image/runpod/endpoints"),
-          fetch("/api/image/runpod/network-volumes"),
-          fetch("/api/image/runpod/setup-summary"),
-        ]);
-        const statusData = (await statusResponse.json().catch(() => ({}))) as LillySettings["runpod"] & { detail?: string };
-        const endpointData = (await endpointsResponse.json().catch(() => ({}))) as {
-          endpoints?: NonNullable<RunPodSetupSummary["endpoints"]>;
-          detail?: string;
-        };
-        const volumeData = (await volumesResponse.json().catch(() => ({}))) as {
-          volumes?: Array<{ id?: string; name?: string; size?: number; dataCenterId?: string }>;
-          detail?: string;
-        };
-        const setupData = (await setupResponse.json().catch(() => ({}))) as RunPodSetupSummary & { detail?: string };
-        if (!statusResponse.ok) throw new Error(statusData.detail || "RunPod status unavailable.");
-        if (!endpointsResponse.ok) throw new Error(endpointData.detail || "RunPod endpoints unavailable.");
-        if (!volumesResponse.ok) throw new Error(volumeData.detail || "RunPod volumes unavailable.");
-        if (!setupResponse.ok) throw new Error(setupData.detail || "RunPod setup summary unavailable.");
-        if (cancelled) return;
-        setRunpodSetup(setupData);
-        setRunpodStatus(setupData.status ?? statusData);
-        setRunpodEndpoints(Array.isArray(setupData.endpoints) ? setupData.endpoints : Array.isArray(endpointData.endpoints) ? endpointData.endpoints : []);
-        setRunpodVolumes(Array.isArray(setupData.volumes) ? setupData.volumes : Array.isArray(volumeData.volumes) ? volumeData.volumes : []);
-      } catch (error) {
-        if (!cancelled) {
-          setRunpodError(error instanceof Error ? error.message : "RunPod setup check failed.");
-          setRunpodStatus(settings?.runpod ?? null);
-          setRunpodEndpoints([]);
-          setRunpodVolumes([]);
-          setRunpodSetup(null);
-        }
-      } finally {
-        if (!cancelled) setRunpodLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [open, settings?.runpod]);
 
   // Focus management + body scroll lock + Esc handler.
   useEffect(() => {
@@ -470,22 +369,13 @@ export function SettingsModal({
   }, [customLoraScale, localLoraPath, localLoraState]);
 
   const saveProviderConfig = useCallback(async () => {
-    const selectedEndpoints = [draftSfwBase, draftNsfwBase, draftSfwEdit, draftNsfwEdit];
     const patch: Partial<LillySettings["avatar"]> = {
-      provider: selectedEndpoints.some((endpoint) => isRunPodEndpoint(endpoint))
-        ? "runpod"
-        : selectedEndpoints.some((endpoint) => isPirateEndpoint(endpoint))
-          ? "graydient"
-          : "fal",
-      default_model: draftSfwBase || "fal-ai/ideogram/character",
-      nsfw_default_model: draftNsfwBase || "fal-ai/flux-lora",
-      edit_model: draftSfwEdit || "fal-ai/flux-pro/kontext",
-      nsfw_edit_model: draftNsfwEdit || "fal-ai/flux-pro/kontext",
+      provider: "graydient",
+      default_model: draftSfwBase || "graydient:render",
+      nsfw_default_model: draftNsfwBase || "graydient:render",
+      edit_model: draftSfwEdit || "graydient:render",
+      nsfw_edit_model: draftNsfwEdit || "graydient:render",
     };
-    if (draftFalKey.trim()) {
-      patch.fal_api_key = draftFalKey.trim();
-      patch.api_key = draftFalKey.trim();
-    }
     await onSaveAvatarSettings(patch);
     if (draftGraydientKey.trim()) {
       await fetch("/api/config", {
@@ -501,9 +391,8 @@ export function SettingsModal({
         }),
       });
     }
-    setDraftFalKey("");
     setDraftGraydientKey("");
-  }, [draftFalKey, draftGraydientKey, draftNsfwBase, draftNsfwEdit, draftSfwBase, draftSfwEdit, onSaveAvatarSettings, settings?.graydient?.base_url, settings?.graydient?.mode]);
+  }, [draftGraydientKey, draftNsfwBase, draftNsfwEdit, draftSfwBase, draftSfwEdit, onSaveAvatarSettings, settings?.graydient?.base_url, settings?.graydient?.mode]);
 
   const savePirateTelegramConfig = useCallback(async () => {
     if (pirateTelegramBusy !== "idle") return;
@@ -644,46 +533,6 @@ export function SettingsModal({
     () => filteredLoraLibrary.find((preset) => preset.id === selectedLoraPresetId) ?? filteredLoraLibrary[0] ?? null,
     [filteredLoraLibrary, selectedLoraPresetId]
   );
-  const runpodWorkflows = useMemo(
-    () =>
-      Object.entries(runpodStatus?.workflows ?? {}).map(([workflowId, workflow]) => ({
-        ...workflow,
-        id: workflow.id || workflowId,
-        engine: workflow.engine || "comfyui",
-      })),
-    [runpodStatus?.workflows]
-  );
-  const runpodFeaturedWorkflows = useMemo(
-    () =>
-      runpodWorkflows
-        .filter((workflow) =>
-          ["lilly_flux2_reference_realism", "lilly_flux_kontext_identity_edit", "lilly_sdxl_realvisxl_private", "lilly_sdxl_anime_illustrious"].includes(workflow.id)
-        )
-        .slice(0, 4),
-    [runpodWorkflows]
-  );
-  const runpodHasKey = Boolean(
-    (runpodStatus as (LillySettings["runpod"] & { has_api_key?: boolean }) | null)?.has_api_key || runpodStatus?.api_key
-  );
-  const runpodStorageEstimate = runpodSetup?.storage_estimate;
-  const runpodRecommendedPlan = runpodStorageEstimate?.plans.find((plan) => plan.id === runpodStorageEstimate.recommended_plan_id);
-  const runpodCoreModels = useMemo(
-    () => [
-      ...(runpodStatus?.model_catalog ?? []).filter((item) => item.download_priority === "core"),
-      ...(runpodStatus?.upscaler_catalog ?? []).filter((item) => item.download_priority === "core"),
-    ],
-    [runpodStatus?.model_catalog, runpodStatus?.upscaler_catalog]
-  );
-  const runpodOptionalModels = useMemo(
-    () => [
-      ...(runpodStatus?.model_catalog ?? []).filter((item) => item.download_priority === "optional"),
-      ...(runpodStatus?.upscaler_catalog ?? []).filter((item) => item.download_priority === "optional"),
-    ],
-    [runpodStatus?.model_catalog, runpodStatus?.upscaler_catalog]
-  );
-  const configuredRunpodEndpoint =
-    runpodSetup?.configured_endpoint ?? runpodEndpoints.find((endpoint) => endpoint.id === runpodStatus?.endpoint_id) ?? null;
-
   useEffect(() => {
     if (!selectedLoraPreset && filteredLoraLibrary[0]) {
       setSelectedLoraPresetId(filteredLoraLibrary[0].id);
@@ -743,7 +592,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between">
               <div className="section-label">Image Provider</div>
               <span className="text-[9px] uppercase tracking-[0.22em] text-white/45">
-                FAL {savedFalKey ? "set" : "needed"}
+                Pirate {savedGraydientKey ? "set" : "command only"}
               </span>
             </div>
             {avatarNotice && (
@@ -759,13 +608,6 @@ export function SettingsModal({
                 {avatarNotice.message}
               </div>
             )}
-            <div className="rounded-2xl border border-amber-300/30 bg-amber-400/10 px-3 py-2.5 text-[11px] leading-relaxed text-amber-50/80">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-amber-100">FAL reality check</div>
-              <p className="mt-1">
-                FAL is a useful stopgap while RunPod is unavailable, but it is not a dependable NSFW backend. Adult prompts can be refused by FAL or an upstream model even when Adult Mode is on.
-                RunPod is now configured as the controlled backend lane; FAL stays here for cheap drafts and GPT Image 2 low tests.
-              </p>
-            </div>
             <section className="rounded-2xl border border-cyan-300/20 bg-cyan-400/[0.06] p-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -783,9 +625,9 @@ export function SettingsModal({
                 </span>
               </div>
               <div className="mt-2 grid grid-cols-3 gap-1.5">
-                <RunPodMiniFact label="API" value={savedGraydientKey ? "set" : "missing"} />
-                <RunPodMiniFact label="Mode" value={settings?.graydient?.mode || "api"} />
-                <RunPodMiniFact label="Size" value={settings?.graydient?.default_size || "1024x1024"} />
+                <MiniFact label="API" value={savedGraydientKey ? "set" : "missing"} />
+                <MiniFact label="Mode" value={settings?.graydient?.mode || "api"} />
+                <MiniFact label="Size" value={settings?.graydient?.default_size || "1024x1024"} />
               </div>
               <p className="mt-2 rounded-xl border border-white/8 bg-black/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-white/55">
                 Use the Pirate provider presets below to route new looks, remixes, and chat image requests through Graydient. If the token is missing, LillyCompanion still builds the exact Telegram command to paste into @piratediffusion_bot.
@@ -934,159 +776,6 @@ export function SettingsModal({
                 )}
               </div>
             </section>
-            <section className="rounded-2xl border border-cyan-300/20 bg-cyan-400/[0.06] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-cyan-100/80">RunPod ComfyUI</div>
-                  <div className="mt-0.5 text-[11px] text-white/55">
-                    {runpodLoading
-                      ? "Checking account setup..."
-                      : runpodError
-                        ? runpodError
-                        : `${runpodEndpoints.length} endpoint${runpodEndpoints.length === 1 ? "" : "s"} · ${runpodVolumes.length} volume${runpodVolumes.length === 1 ? "" : "s"}`}
-                  </div>
-                </div>
-                <span
-                  className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] ${
-                    runpodStatus?.enabled && runpodStatus?.endpoint_id
-                      ? "border-emerald-300/35 bg-emerald-400/10 text-emerald-100"
-                      : "border-amber-300/35 bg-amber-400/10 text-amber-100"
-                  }`}
-                >
-                  {runpodStatus?.enabled && runpodStatus?.endpoint_id ? "ready" : "setup"}
-                </span>
-              </div>
-              <div className="mt-2 grid grid-cols-3 gap-1.5">
-                <RunPodMiniFact label="Key" value={runpodHasKey ? "set" : "missing"} />
-                <RunPodMiniFact label="Endpoint" value={runpodStatus?.endpoint_id || "none"} />
-                <RunPodMiniFact label="Volume" value={runpodVolumes[0]?.name || "none"} />
-              </div>
-              {configuredRunpodEndpoint?.dataCenterIds && (
-                <div className="mt-2 rounded-xl border border-white/8 bg-black/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-white/55">
-                  Create the first volume in one of this endpoint's datacenters:{" "}
-                  <span className="font-semibold text-white/75">{configuredRunpodEndpoint.dataCenterIds}</span>.
-                </div>
-              )}
-              {runpodSetup?.endpoint_has_network_volume && runpodVolumes[0] && (
-                <div className="mt-2 rounded-xl border border-emerald-300/20 bg-emerald-400/[0.07] px-2.5 py-1.5 text-[10px] leading-relaxed text-emerald-50/75">
-                  Volume attached in <span className="font-semibold text-white/80">{runpodVolumes[0].dataCenterId || "RunPod"}</span>.
-                  Model bootstrap jobs can now write to <span className="font-semibold text-white/80">/runpod-volume</span>.
-                </div>
-              )}
-              {runpodSetup?.configured_template?.temporary_image_warning && (
-                <div className="mt-2 rounded-xl border border-rose-300/30 bg-rose-500/[0.08] px-2.5 py-1.5 text-[10px] leading-relaxed text-rose-50/80">
-                  This endpoint is using a temporary Docker image. Replace it with a stable worker image before trusting queued jobs.
-                </div>
-              )}
-              {!runpodSetup?.endpoint_has_network_volume && !configuredRunpodEndpoint?.dataCenterIds && runpodSetup?.volume_creation_note && (
-                <div className="mt-2 rounded-xl border border-amber-300/20 bg-amber-400/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-amber-50/75">
-                  {runpodSetup.volume_creation_note}
-                </div>
-              )}
-              {runpodRecommendedPlan && (
-                <div className="mt-2 rounded-xl border border-emerald-300/20 bg-emerald-400/[0.07] px-2.5 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-emerald-100/85">Recommended storage</div>
-                    <span className="rounded-full border border-emerald-200/20 bg-black/10 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-emerald-100">
-                      ${runpodRecommendedPlan.estimated_monthly_usd.toFixed(2)}/mo
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[12px] font-semibold text-white">{runpodRecommendedPlan.label}</div>
-                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-white/55">{runpodRecommendedPlan.description}</p>
-                </div>
-              )}
-              {runpodStorageEstimate && (
-                <div className="mt-2 grid grid-cols-3 gap-1.5">
-                  <RunPodMiniFact label="Core set" value={`${runpodStorageEstimate.core_download_estimated_gb} GB`} />
-                  <RunPodMiniFact label="Optional" value={`${runpodStorageEstimate.optional_download_estimated_gb} GB`} />
-                  <RunPodMiniFact label="Existing" value={`$${runpodStorageEstimate.existing_monthly_usd.toFixed(2)}/mo`} />
-                </div>
-              )}
-              {runpodFeaturedWorkflows.length > 0 && (
-                <div className="mt-2 grid gap-1.5">
-                  {runpodFeaturedWorkflows.map((workflow) => (
-                    <div key={workflow.id} className="rounded-xl border border-white/8 bg-black/15 px-2.5 py-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0 truncate text-[11px] font-semibold text-white">{workflow.label}</div>
-                        <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.16em] text-white/45">
-                          {workflow.model_family}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 line-clamp-1 text-[10px] text-white/50">
-                        {workflow.base_model || workflow.model_repo || workflow.purpose}
-                      </div>
-                      <div className="mt-0.5 line-clamp-1 text-[10px] text-cyan-50/55">
-                        {workflow.framing_guidance || "Use as a ComfyUI workflow profile once the model files are on the endpoint volume."}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <details className="mt-2 rounded-xl border border-white/8 bg-white/[0.015] [&_summary]:cursor-pointer">
-                <summary className="px-2.5 py-1.5 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/45 hover:text-white/70">
-                  Full RunPod setup
-                </summary>
-                <div className="space-y-2 px-2.5 pb-2.5 text-[10px] leading-relaxed text-white/55">
-                  <div>
-                    Existing endpoint: <span className="text-white/75">{configuredRunpodEndpoint?.name || runpodStatus?.endpoint_id || "not selected"}</span>
-                  </div>
-                  <div>
-                    Worker template:{" "}
-                    <span className={runpodSetup?.configured_template?.temporary_image_warning ? "text-rose-100" : "text-white/75"}>
-                      {runpodSetup?.configured_template?.name || configuredRunpodEndpoint?.templateId || "unknown"}
-                    </span>
-                    {runpodSetup?.configured_template?.imageName && (
-                      <span className="text-white/40"> · {runpodSetup.configured_template.imageName}</span>
-                    )}
-                  </div>
-                  <div>
-                    Worker scale:{" "}
-                    <span className="text-white/75">
-                      min {configuredRunpodEndpoint?.workersMin ?? 0} · max {configuredRunpodEndpoint?.workersMax ?? 0} · {configuredRunpodEndpoint?.scalerType || "scaler"} {configuredRunpodEndpoint?.scalerValue ?? ""}
-                    </span>
-                  </div>
-                  {configuredRunpodEndpoint?.dataCenterIds && (
-                    <div>
-                      Endpoint datacenters: <span className="text-white/75">{configuredRunpodEndpoint.dataCenterIds}</span>
-                    </div>
-                  )}
-                  <div>
-                    Network volume: <span className="text-white/75">{runpodVolumes.length > 0 ? `${runpodVolumes[0].name} · ${runpodVolumes[0].size}GB` : "none found; create one before downloading large model sets"}</span>
-                  </div>
-                  <div>
-                    Catalog: <span className="text-white/75">{runpodStatus?.model_catalog?.length ?? 0} model lanes</span> for realistic, identity-edit, anime, and semi-real workflows.
-                  </div>
-                  {runpodStorageEstimate && (
-                    <>
-                      <div className="grid gap-1.5">
-                        {runpodStorageEstimate.plans.map((plan) => (
-                          <div key={plan.id} className="rounded-lg border border-white/8 bg-black/10 px-2 py-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-white/75">{plan.label}</span>
-                              <span className={plan.recommended ? "text-emerald-100" : "text-white/45"}>
-                                ${plan.estimated_monthly_usd.toFixed(2)}/mo
-                              </span>
-                            </div>
-                            <div className="mt-0.5 text-white/42">{plan.can_grow_later ? "can grow later" : "fixed"} · cannot shrink later</div>
-                          </div>
-                        ))}
-                      </div>
-                      <div>
-                        Public first download set:{" "}
-                        <span className="text-white/75">
-                          {runpodStorageEstimate.public_first_download_ids?.length ?? runpodCoreModels.length} ready
-                        </span>
-                        . Token/terms required:{" "}
-                        <span className="text-amber-100">
-                          {runpodStorageEstimate.token_required_first_download_ids?.length ?? 0}
-                        </span>
-                        . Optional set: <span className="text-white/75">{runpodOptionalModels.length}</span>.
-                      </div>
-                    </>
-                  )}
-                </div>
-              </details>
-            </section>
             <div className="flex items-center justify-between gap-2">
               <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">
                 Daily model routing
@@ -1102,9 +791,6 @@ export function SettingsModal({
                 onChange={setDraftSfwBase}
                 kind="base"
                 tones={["sfw", "either"]}
-                runpodWorkflows={runpodWorkflows}
-                installedCheckpoints={runpodStatus?.installed_checkpoints}
-                runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
               />
               <ProviderSelect
                 label="NSFW Base"
@@ -1112,9 +798,6 @@ export function SettingsModal({
                 onChange={setDraftNsfwBase}
                 kind="base"
                 tones={["nsfw", "either"]}
-                runpodWorkflows={runpodWorkflows}
-                installedCheckpoints={runpodStatus?.installed_checkpoints}
-                runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
                 highlight
               />
               <ProviderSelect
@@ -1123,9 +806,6 @@ export function SettingsModal({
                 onChange={setDraftSfwEdit}
                 kind="edit"
                 tones={["sfw", "either"]}
-                runpodWorkflows={runpodWorkflows}
-                installedCheckpoints={runpodStatus?.installed_checkpoints}
-                runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
               />
               <ProviderSelect
                 label="NSFW Edit"
@@ -1133,43 +813,20 @@ export function SettingsModal({
                 onChange={setDraftNsfwEdit}
                 kind="edit"
                 tones={["nsfw", "either"]}
-                runpodWorkflows={runpodWorkflows}
-                installedCheckpoints={runpodStatus?.installed_checkpoints}
-                runpodConfigured={Boolean(runpodStatus?.configured || (runpodHasKey && runpodStatus?.endpoint_id))}
                 highlight
               />
             </div>
             <details
-              open={!savedFalKey}
+              open={!savedGraydientKey}
               className="rounded-2xl border border-white/10 bg-white/[0.02] [&_summary]:cursor-pointer"
             >
               <summary className="flex items-center justify-between gap-2 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/55 hover:text-white">
                 <span>Provider token</span>
                 <span className="text-[9px] text-white/35">
-                  FAL {savedFalKey ? "set" : "needed"} · Pirate {savedGraydientKey ? "set" : "optional"}
+                  Pirate {savedGraydientKey ? "set" : "optional"}
                 </span>
               </summary>
               <div className="grid gap-2 px-3 pb-3">
-                <div className="flex gap-1.5">
-                  <input
-                    type={showFalKey ? "text" : "password"}
-                    value={draftFalKey}
-                    onChange={(event) => setDraftFalKey(event.target.value)}
-                    placeholder={savedFalKey ? "FAL key set — paste to replace" : "FAL key"}
-                    aria-label="FAL API key"
-                    title={savedFalKey ? "FAL key is already saved. Paste a new key here only to replace it." : "Paste the FAL API key used for FAL image endpoints."}
-                    className="lilly-input !rounded-xl !py-2 !text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowFalKey((value) => !value)}
-                    aria-label={showFalKey ? "Hide FAL API key" : "Show FAL API key"}
-                    title={showFalKey ? "Hide the FAL key field." : "Show the FAL key field."}
-                    className="lilly-btn lilly-btn-ghost !px-2.5 !py-1.5 !text-[10px] !tracking-[0.18em]"
-                  >
-                    {showFalKey ? "hide" : "show"}
-                  </button>
-                </div>
                 <div className="flex gap-1.5">
                   <input
                     type={showGraydientKey ? "text" : "password"}
@@ -1214,7 +871,7 @@ export function SettingsModal({
                     : "Save Provider"}
             </button>
             <p className="text-[11px] leading-relaxed text-white/55">
-              Ideogram is SFW only. FAL LoRA endpoints can use the stack below but may still refuse adult prompts. Pirate Diffusion/Graydient is available as an API provider or command fallback; RunPod owns the heavier private ComfyUI path.
+              Image generation routes through Pirate Diffusion / Graydient. With an API token set, looks render via the Graydient API; otherwise LillyCompanion builds the exact Telegram command to paste into @piratediffusion_bot.
             </p>
           </section>
 
@@ -1617,9 +1274,6 @@ interface ProviderSelectProps {
   onChange: (value: string) => void;
   kind: "base" | "edit";
   tones: ImageProviderPreset["tone"][];
-  runpodWorkflows: RunPodWorkflow[];
-  installedCheckpoints?: string[];
-  runpodConfigured: boolean;
   highlight?: boolean;
 }
 
@@ -1629,7 +1283,7 @@ function repairKindLabel(kind: string) {
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-function RunPodMiniFact({ label, value }: { label: string; value: string }) {
+function MiniFact({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0 rounded-xl border border-white/8 bg-black/15 px-2 py-1.5" title={`${label}: ${value}`}>
       <div className="text-[8px] font-semibold uppercase tracking-[0.18em] text-white/40">{label}</div>
@@ -1708,59 +1362,13 @@ function RepairQueueItemCard({
   );
 }
 
-function workflowRecommendedForKind(workflow: RunPodWorkflow, kind: "base" | "edit") {
-  const recommended = new Set((workflow.recommended_for ?? []).map((item) => String(item).toLowerCase()));
-  if (kind === "edit") {
-    return (
-      workflow.supports_image_reference ||
-      ["edit", "repair", "cleanup", "expression_pack", "face_variants", "talking_pack", "mouth_frames"].some((tag) =>
-        recommended.has(tag)
-      )
-    );
-  }
-  return (
-    ["portrait", "new_base", "draft", "adult_private", "scene", "wardrobe", "lora_experiment", "anime"].some((tag) =>
-      recommended.has(tag)
-    ) || !recommended.has("edit")
-  );
-}
-
-function workflowCheckpointName(workflow: RunPodWorkflow) {
-  const storagePath = String(workflow.storage_path || "").trim();
-  const storageFile = storagePath.split(/[\\/]/).pop() || "";
-  if (/\.(safetensors|ckpt|pt)$/i.test(storageFile)) return storageFile;
-  const family = String(workflow.model_family || "").toLowerCase();
-  if (family === "sdxl") return "sd_xl_base_1.0.safetensors";
-  if (family === "flux") return "flux1-dev-fp8.safetensors";
-  return "";
-}
-
-function workflowInstalledOnEndpoint(workflow: RunPodWorkflow, installedCheckpoints: string[] | undefined) {
-  const installed = new Set((installedCheckpoints ?? []).map((item) => String(item).trim()).filter(Boolean));
-  if (installed.size === 0) return true;
-  const checkpointName = workflowCheckpointName(workflow);
-  return Boolean(checkpointName && installed.has(checkpointName));
-}
-
-function ProviderSelect({ label, value, onChange, kind, tones, runpodWorkflows, installedCheckpoints, runpodConfigured, highlight }: ProviderSelectProps) {
+function ProviderSelect({ label, value, onChange, kind, tones, highlight }: ProviderSelectProps) {
   const options = IMAGE_PROVIDER_PRESETS.filter(
     (preset) => preset.recommendedFor.includes(kind) && tones.includes(preset.tone)
   );
-  const runpodOptions = runpodWorkflows.filter(
-    (workflow) => workflowRecommendedForKind(workflow, kind) && workflowInstalledOnEndpoint(workflow, installedCheckpoints)
-  );
   const active = IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === value);
-  const activeRunpod = runPodWorkflowIdFromEndpoint(value);
-  const customValue = value && !active && !activeRunpod ? value : "";
-  const providerFamily = isRunPodEndpoint(value)
-      ? "RunPod"
-      : isPirateEndpoint(value)
-        ? "Pirate"
-      : value.startsWith("fal-ai/")
-      ? "FAL"
-      : value.startsWith("openai/")
-        ? "FAL/OpenAI"
-      : "Custom";
+  const customValue = value && !active ? value : "";
+  const providerFamily = isPirateEndpoint(value) ? "Pirate" : "Custom";
   const loraSupport = active?.acceptsLoras || value.toLowerCase().includes("lora")
     ? "LoRA capable"
     : "No LoRA input";
@@ -1794,15 +1402,6 @@ function ProviderSelect({ label, value, onChange, kind, tones, runpodWorkflows, 
             {preset.label}
           </option>
         ))}
-        {runpodOptions.length > 0 && (
-          <optgroup label={runpodConfigured ? "RunPod ComfyUI" : "RunPod ComfyUI (setup needed)"} className="bg-[var(--ink-800)]">
-            {runpodOptions.map((workflow) => (
-              <option key={workflow.id} value={runPodEndpointForWorkflow(workflow.id)} className="bg-[var(--ink-800)]">
-                RunPod · {workflow.label}
-              </option>
-            ))}
-          </optgroup>
-        )}
       </select>
       <div className="flex flex-wrap gap-1">
         <span className="rounded-full border border-white/10 bg-white/[0.035] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-white/48">
@@ -1825,15 +1424,15 @@ function ProviderSelect({ label, value, onChange, kind, tones, runpodWorkflows, 
             value={value}
             onChange={(event) => onChange(event.target.value.trim())}
             className="lilly-input !rounded-xl !py-1.5 !text-[11px]"
-            placeholder="fal-ai/model-endpoint or graydient:render"
+            placeholder="graydient:render or graydient:skill"
             spellCheck={false}
             aria-label={`${label} custom endpoint`}
-            title={`Custom endpoint override for ${label}. Use a fal-ai/model-endpoint, runpod:workflow, or graydient:render value.`}
+            title={`Custom endpoint override for ${label}. Use a graydient:render or graydient:skill value.`}
           />
         </div>
       </details>
       <span className="text-[10px] leading-relaxed text-white/55">
-        {active?.blurb ?? "Custom endpoint. Use a fal-ai/model-endpoint, runpod:workflow, or graydient:render value."}
+        {active?.blurb ?? "Custom endpoint. Use a graydient:render or graydient:skill value."}
       </span>
     </label>
   );

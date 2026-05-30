@@ -2,91 +2,39 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.services.avatar_assets import (
-    FalRefusalError,
+    IMAGE_GENERATION_MOVED_MESSAGE,
     assign_expression_slot,
     build_avatar_repair_queue,
     copy_avatar_asset_to_character,
     delete_avatar_asset,
     delete_avatar_outfit,
-    edit_avatar_asset,
-    generate_base_avatar,
-    generate_expression_pack,
-    generate_expression_variant,
     get_lora_library,
     import_local_lora_file,
     list_avatar_assets,
     list_portrait_expression_presets,
     list_avatar_outfits,
-    resolve_generation_route,
     resolve_missing_look_pack_jobs,
     save_lora_library,
     save_avatar_outfit,
     dismiss_avatar_repair_items,
     update_avatar_asset_meta,
 )
-from backend.services.adult_safety import check_adult_image_prompt
 
 router = APIRouter()
 
 
-def _image_failure_detail(exc: Exception) -> dict | None:
-    detail = str(exc).strip() or exc.__class__.__name__
-    lowered = detail.lower()
-    if "api key is not configured" in lowered or "api token is not configured" in lowered:
-        return {
-            "reason": "missing_provider_key",
-            "detail": detail,
-            "recovery": "Open Look Studio Settings > Provider tokens and paste the missing provider key, or switch to a configured image endpoint.",
-        }
-    if "unsupported image provider" in lowered:
-        return {
-            "reason": "unsupported_provider",
-            "detail": detail,
-            "recovery": "Open Look Studio Settings and choose a supported FAL or RunPod endpoint before generating.",
-        }
-    if "does not have a source url" in lowered or "avatar asset not found" in lowered:
-        return {
-            "reason": "missing_source_image",
-            "detail": detail,
-            "recovery": "Pick a repaired library image with a saved source URL, or generate a fresh base portrait before editing.",
-        }
-    if "response did not include an image url" in lowered or "did not return an image" in lowered:
-        return {
-            "reason": "no_image_returned",
-            "detail": detail,
-            "recovery": "Retry with a simpler prompt or switch provider endpoints; the provider completed without returning an image URL.",
-        }
-    if "generated image failed validation" in lowered:
-        return {
-            "reason": "image_validation_failed",
-            "detail": detail,
-            "recovery": "Open Repair in Look Studio settings. The broken image was hidden for review so it will not become the active portrait.",
-        }
-    if lowered.startswith("fal request failed") or "prediction timed out" in lowered:
-        return {
-            "reason": "provider_request_failed",
-            "detail": detail,
-            "recovery": "Check the selected image provider status and retry. If the provider keeps failing, switch to another configured endpoint.",
-        }
-    if "client error" in lowered or "server error" in lowered or "connection" in lowered or "timed out" in lowered:
-        return {
-            "reason": "image_download_failed",
-            "detail": detail,
-            "recovery": "The provider returned an image URL, but the file could not be downloaded locally. Retry once, then check provider availability.",
-        }
-    return None
+def _generation_moved_response(key: str) -> dict:
+    """Synchronous avatar generation/editing moved to chat /render (Pirate Diffusion)."""
+    return {
+        key: [] if key == "assets" else None,
+        "moved": True,
+        "reason": "generation_moved_to_chat",
+        "detail": IMAGE_GENERATION_MOVED_MESSAGE,
+        "recovery": "Open chat and use /render to generate images through Pirate Diffusion.",
+    }
 
 
-def _image_failure_response(exc: Exception, key: str) -> dict:
-    failure = _image_failure_detail(exc)
-    if not failure:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    payload = {key: [] if key == "assets" else None, "failed": True}
-    payload.update(failure)
-    return payload
-
-
-class FalLoraRequest(BaseModel):
+class LoraRequest(BaseModel):
     path: str = Field(min_length=1)
     scale: float = 1.0
 
@@ -140,7 +88,7 @@ class GenerateAvatarRequest(BaseModel):
     slot: str | None = None
     nsfw: bool = False
     base_model: str | None = None
-    loras: list[FalLoraRequest] | None = None
+    loras: list[LoraRequest] | None = None
 
 
 class EditAvatarRequest(BaseModel):
@@ -152,7 +100,7 @@ class EditAvatarRequest(BaseModel):
     slot: str | None = None
     nsfw: bool = False
     base_model: str | None = None
-    loras: list[FalLoraRequest] | None = None
+    loras: list[LoraRequest] | None = None
 
 
 class AvatarMetaUpdateRequest(BaseModel):
@@ -212,7 +160,7 @@ class GenerateExpressionVariantRequest(BaseModel):
     nsfw: bool = False
     prompt_suffix: str | None = None
     base_model: str | None = None
-    loras: list[FalLoraRequest] | None = None
+    loras: list[LoraRequest] | None = None
 
 
 class GenerateExpressionPackRequest(BaseModel):
@@ -223,7 +171,7 @@ class GenerateExpressionPackRequest(BaseModel):
     nsfw: bool = False
     prompt_suffix: str | None = None
     base_model: str | None = None
-    loras: list[FalLoraRequest] | None = None
+    loras: list[LoraRequest] | None = None
 
 
 class MissingLookPackRequest(BaseModel):
@@ -232,16 +180,6 @@ class MissingLookPackRequest(BaseModel):
     expression_variants: dict[str, str] | None = None
     talk_variants: dict[str, str] | None = None
     required_expressions: list[str] | None = None
-
-
-class GenerationRouteSummaryRequest(BaseModel):
-    job_type: str = "new_base"
-    character_id: str = "lilly"
-    nsfw: bool = False
-    base_model: str | None = None
-    input_asset_id: str | None = None
-    loras: list[SelectedLoraRequest] | list[FalLoraRequest] | None = None
-    destination: str | None = None
 
 
 class AssignExpressionSlotRequest(BaseModel):
@@ -329,73 +267,14 @@ def dismiss_avatar_repair_queue_items(body: RepairQueueDismissRequest):
     return result
 
 
-@router.post("/api/avatar/route-summary")
-def get_generation_route_summary(body: GenerationRouteSummaryRequest):
-    try:
-        route = resolve_generation_route(
-            job_type=body.job_type,
-            character_id=body.character_id,
-            nsfw=body.nsfw,
-            base_model=body.base_model,
-            input_asset_id=body.input_asset_id,
-            loras=[item.dict() for item in body.loras] if body.loras else None,
-            destination=body.destination,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"route": route}
-
-
 @router.post("/api/avatar/generate-base")
 def generate_avatar_base(body: GenerateAvatarRequest):
-    try:
-        safety = check_adult_image_prompt(
-            body.prompt,
-            nsfw=body.nsfw,
-            has_reference_images=bool(body.reference_image_urls),
-        )
-        if not safety.allowed:
-            return {"asset": None, "blocked": True, "reason": safety.reason, "category": safety.category}
-        asset = generate_base_avatar(
-            prompt=body.prompt,
-            reference_image_urls=body.reference_image_urls,
-            tags=body.tags,
-            aspect_ratio=body.aspect_ratio,
-            character_id=body.character_id,
-            slot=body.slot,
-            nsfw=body.nsfw,
-            base_model=body.base_model,
-            loras=[item.dict() for item in body.loras] if body.loras else None,
-        )
-    except FalRefusalError as exc:
-        return {"asset": None, "refused": True, "reason": exc.reason, "detail": exc.detail}
-    except Exception as exc:
-        return _image_failure_response(exc, "asset")
-    return {"asset": asset}
+    return _generation_moved_response("asset")
 
 
 @router.post("/api/avatar/edit")
 def edit_avatar(body: EditAvatarRequest):
-    try:
-        safety = check_adult_image_prompt(body.prompt, nsfw=body.nsfw, has_reference_images=True)
-        if not safety.allowed:
-            return {"asset": None, "blocked": True, "reason": safety.reason, "category": safety.category}
-        asset = edit_avatar_asset(
-            prompt=body.prompt,
-            asset_id=body.asset_id,
-            tags=body.tags,
-            model_id=body.model_id,
-            character_id=body.character_id,
-            slot=body.slot,
-            nsfw=body.nsfw,
-            base_model=body.base_model,
-            loras=[item.dict() for item in body.loras] if body.loras else None,
-        )
-    except FalRefusalError as exc:
-        return {"asset": None, "refused": True, "reason": exc.reason, "detail": exc.detail}
-    except Exception as exc:
-        return _image_failure_response(exc, "asset")
-    return {"asset": asset}
+    return _generation_moved_response("asset")
 
 
 @router.post("/api/avatar/meta")
@@ -479,49 +358,12 @@ def assign_avatar_expression_slot(body: AssignExpressionSlotRequest):
 
 @router.post("/api/avatar/expression-variant")
 def create_expression_variant(body: GenerateExpressionVariantRequest):
-    try:
-        safety = check_adult_image_prompt(body.prompt_suffix or body.expression_key, nsfw=body.nsfw)
-        if not safety.allowed:
-            return {"asset": None, "blocked": True, "reason": safety.reason, "category": safety.category}
-        asset = generate_expression_variant(
-            base_asset_id=body.base_asset_id,
-            character_id=body.character_id,
-            expression_key=body.expression_key,
-            talk_variant=body.talk_variant,
-            nsfw=body.nsfw,
-            prompt_suffix=body.prompt_suffix,
-            base_model=body.base_model,
-            loras=[item.dict() for item in body.loras] if body.loras else None,
-        )
-    except FalRefusalError as exc:
-        return {"asset": None, "refused": True, "reason": exc.reason, "detail": exc.detail}
-    except Exception as exc:
-        return _image_failure_response(exc, "asset")
-    return {"asset": asset}
+    return _generation_moved_response("asset")
 
 
 @router.post("/api/avatar/expression-pack")
 def create_expression_pack(body: GenerateExpressionPackRequest):
-    try:
-        safety_text = " ".join([*(body.expression_keys or []), body.prompt_suffix or ""])
-        safety = check_adult_image_prompt(safety_text, nsfw=body.nsfw)
-        if not safety.allowed:
-            return {"assets": [], "blocked": True, "reason": safety.reason, "category": safety.category}
-        assets = generate_expression_pack(
-            base_asset_id=body.base_asset_id,
-            character_id=body.character_id,
-            expression_keys=body.expression_keys,
-            include_talk_variants=body.include_talk_variants,
-            nsfw=body.nsfw,
-            prompt_suffix=body.prompt_suffix,
-            base_model=body.base_model,
-            loras=[item.dict() for item in body.loras] if body.loras else None,
-        )
-    except FalRefusalError as exc:
-        return {"assets": [], "refused": True, "reason": exc.reason, "detail": exc.detail}
-    except Exception as exc:
-        return _image_failure_response(exc, "assets")
-    return {"assets": assets}
+    return _generation_moved_response("assets")
 
 
 @router.post("/api/avatar/outfits")

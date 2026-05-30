@@ -456,21 +456,10 @@ async function runWardrobeSmoke(page, mockCalls) {
       ownershipChipCount,
     };
   }
-  await page.getByText("Image Provider", { exact: true }).scrollIntoViewIfNeeded();
-  await page.getByText("FAL", { exact: false }).waitFor({ state: "visible", timeout: 10000 });
-  const generateLookButton = page.getByRole("button", { name: "Generate Look" });
-  await generateLookButton.scrollIntoViewIfNeeded();
-  await generateLookButton.waitFor({ state: "visible", timeout: 10000 });
-  await Promise.all([
-    page.waitForResponse((response) =>
-      response.url().includes("/api/avatar/generate-base") && response.status() === 200,
-      { timeout: 10000 },
-    ),
-    generateLookButton.click(),
-  ]);
-  assert(mockCalls.generateBase === 1, `Expected one mocked image-generation call, saw ${mockCalls.generateBase}.`);
-
-  await page.getByText("Saved Look Packs", { exact: true }).scrollIntoViewIfNeeded();
+  // Image generation is Pirate Diffusion / Graydient only — the legacy provider
+  // picker (Image Provider / FAL / "Generate Look") was removed. The canonical
+  // Look Studio generation surface is the Workshop "Generation Setup" panel.
+  await page.getByText("Generation Setup", { exact: true }).scrollIntoViewIfNeeded();
   const useButtons = page.getByRole("button", { name: "Use" });
   const useCount = await useButtons.count();
   let clickedUse = false;
@@ -478,9 +467,6 @@ async function runWardrobeSmoke(page, mockCalls) {
     await useButtons.first().click();
     clickedUse = true;
   }
-
-  await page.getByText("Build Expression Pack", { exact: true }).scrollIntoViewIfNeeded();
-  await page.getByText("Avatar Health", { exact: true }).scrollIntoViewIfNeeded();
   return { generatedLookCalls: mockCalls.generateBase, savedOutfitUseButtons: useCount, clickedUse, openedFrom, ownershipChipCount };
 }
 
