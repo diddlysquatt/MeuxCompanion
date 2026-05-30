@@ -2684,6 +2684,7 @@ function App() {
             onStageStyleChange={handleStageStyleChange}
             onLive2DModelChange={handleLive2DModelChange}
             onOpenLookStudio={openLookStudio}
+            onCreateLook={() => setPirateSeedRequest({ id: Date.now(), text: `${charName}, ` })}
           />
 
           <ChatPanel

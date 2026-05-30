@@ -39,6 +39,8 @@ interface Props {
   onStageStyleChange: (style: StageStyle) => void;
   onLive2DModelChange: (modelId: string) => Promise<void> | void;
   onOpenLookStudio?: () => void;
+  /** Open the chat image creator (used by the empty-stage CTA). */
+  onCreateLook?: () => void;
 }
 
 const STAGE_STYLES: { id: StageStyle; label: string; hint: string }[] = [
@@ -214,6 +216,7 @@ export const LillyStage = memo(function LillyStage({
   onStageStyleChange,
   onLive2DModelChange,
   onOpenLookStudio,
+  onCreateLook,
 }: Props) {
   const [rigSaving, setRigSaving] = useState(false);
   const [showControls, setShowControls] = useState(false);
@@ -637,9 +640,22 @@ export const LillyStage = memo(function LillyStage({
             ) : (
               <div className="grid h-full w-full place-items-center px-8 text-center">
                 <div>
-                  <div className="section-label text-white/45">Empty stage</div>
-                  <p className="mt-3 max-w-sm text-base text-white/75">
-                    Generate a canonical portrait from the wardrobe panel, or drop a Live2D model into <code className="rounded-md bg-white/5 px-1.5 py-0.5 text-white/85">models/live2d/</code>.
+                  <div className="section-label text-white/45">No look yet</div>
+                  <p className="mt-2.5 max-w-sm text-base text-white/80">
+                    Give {characterName} a face — describe a look and generate it right from chat. It appears here.
+                  </p>
+                  {onCreateLook && (
+                    <button
+                      type="button"
+                      onClick={onCreateLook}
+                      className="lilly-btn lilly-btn-primary mt-4"
+                      style={{ background: "linear-gradient(135deg, var(--lilac-400), var(--rose-400))" }}
+                    >
+                      ✨ Create her first look
+                    </button>
+                  )}
+                  <p className="mt-3 max-w-sm text-[11px] leading-relaxed text-white/40">
+                    Or type <span className="text-white/60">/render …</span> in chat, or drop a Live2D rig into <code className="rounded-md bg-white/5 px-1.5 py-0.5 text-white/75">models/live2d/</code>.
                   </p>
                 </div>
               </div>
