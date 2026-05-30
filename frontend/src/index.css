@@ -47,11 +47,12 @@
   --border-glass: rgba(255, 255, 255, 0.10);
   --border-glass-strong: rgba(255, 255, 255, 0.14);
 
-  /* Text tokens */
-  --text-primary: #f3f1fb;
-  --text-secondary: rgba(243, 241, 251, 0.74);
-  --text-muted: rgba(243, 241, 251, 0.52);
-  --text-dim: rgba(243, 241, 251, 0.34);
+  /* Text tokens — tuned 2026-05-30 for crisper legibility while keeping a
+     clear four-step hierarchy (primary > secondary > muted > dim). */
+  --text-primary: #f5f3fd;
+  --text-secondary: rgba(244, 242, 252, 0.78);
+  --text-muted: rgba(244, 242, 252, 0.58);
+  --text-dim: rgba(244, 242, 252, 0.42);
 
   /* Motion */
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
