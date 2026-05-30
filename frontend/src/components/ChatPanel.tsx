@@ -101,6 +101,8 @@ interface Props {
   onPirateReplyCommand?: (jobId: string, command: string, assetIndex: number) => Promise<boolean | void> | boolean | void;
   onPirateImportImage?: (jobId: string, assetIndex: number, allowPreview?: boolean) => Promise<boolean | void> | boolean | void;
   onOpenLookStudio?: () => void;
+  /** Resolve the exact studio command for the current settings (so the user can see/edit it before sending). */
+  onBuildExactCommand?: (payload: PirateImageRequestPayload) => Promise<string | null | undefined> | string | null | undefined;
 }
 
 const REACTION_EMOJIS = ["❤️", "😘", "✨", "😊", "😳", "👍"];
@@ -156,6 +158,7 @@ export const ChatPanel = memo(function ChatPanel({
   onPirateReplyCommand,
   onPirateImportImage,
   onOpenLookStudio,
+  onBuildExactCommand,
 }: Props) {
   const [input, setInput] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
