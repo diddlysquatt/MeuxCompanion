@@ -1090,7 +1090,11 @@ def build_pirate_prompt(
     elif route_name.startswith("flux2"):
         telegram_command = f"/flux2 {positive}, at size {size_value}"
     else:
-        telegram_command = f"/render {api_prompt}"
+        # /lpw = long-prompt weighting. Per the Pirate Diffusion guide the default
+        # parser truncates ~77 tokens and ignores numeric (word:weight) emphasis;
+        # our prompts are long and use weights like (solo:1.3), so /lpw is required
+        # for both to take effect.
+        telegram_command = f"/render /lpw {api_prompt}"
 
     reference_asset = None
     reference_upload_name = ""
