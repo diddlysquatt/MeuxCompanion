@@ -342,61 +342,8 @@ class LillySettingsTests(unittest.TestCase):
         self.assertIn("grok-voice-think-fast-1.0", body["websocket_url"])
         self.assertEqual(post_mock.call_args.kwargs["json"], {"expires_after": {"seconds": 300}})
 
-    def test_runpod_status_and_missing_endpoint_job(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_path = Path(tmpdir) / "config.json"
-            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
-                "os.environ",
-                {
-                    "RUNPOD_API_KEY": "runpod-secret",
-                    "RUNPOD_KEY": "",
-                    "RUNPOD_TOKEN": "",
-                    "LILLY_RUNPOD_API_KEY": "",
-                    "RUNPOD_ENDPOINT_ID": "",
-                    "LILLY_RUNPOD_ENDPOINT_ID": "",
-                },
-                clear=False,
-            ):
-                client = TestClient(main_app.app)
-                status = client.get("/api/image/runpod/status").json()
-                self.assertTrue(status["has_api_key"])
-                self.assertFalse(status["configured"])
-
-                response = client.post("/api/image/runpod/jobs", json={"prompt": "adult fictional portrait"})
-                self.assertEqual(response.status_code, 400)
-
-    def test_runpod_endpoint_listing_redacts_api_key_surface(self):
-        class FakeResponse:
-            def raise_for_status(self):
-                return None
-
-            def json(self):
-                return [
-                    {
-                        "id": "endpoint_123",
-                        "name": "lilly-comfyui",
-                        "gpuTypeIds": ["NVIDIA RTX 4090"],
-                        "workersMax": 1,
-                        "workersMin": 0,
-                        "createdAt": "2026-05-06T00:00:00Z",
-                        "secret": "must-not-leak",
-                    }
-                ]
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_path = Path(tmpdir) / "config.json"
-            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
-                "os.environ",
-                {"RUNPOD_API_KEY": "runpod-secret"},
-                clear=False,
-            ), patch("backend.services.runpod_image.requests.get", return_value=FakeResponse()):
-                client = TestClient(main_app.app)
-                response = client.get("/api/image/runpod/endpoints")
-
-        self.assertEqual(response.status_code, 200)
-        endpoint = response.json()["endpoints"][0]
-        self.assertEqual(endpoint["id"], "endpoint_123")
-        self.assertNotIn("secret", endpoint)
+    # RunPod removed — image generation is Pirate Diffusion only. Two former tests
+    # for deleted /api/image/runpod/* routes were removed here.
 
     def test_adult_image_prompt_guard_blocks_minor_terms(self):
         with tempfile.TemporaryDirectory() as tmpdir:

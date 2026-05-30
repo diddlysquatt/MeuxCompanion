@@ -446,7 +446,7 @@ class GraydientImageTests(unittest.TestCase):
             )
 
         command = prompt["telegram_command"].lower()
-        self.assertTrue(command.startswith("/render score_9, score_8_up, score_7_up"))
+        self.assertTrue(command.startswith("/render /lpw score_9, score_8_up, score_7_up"))
         self.assertIn("full body, standing, looking at viewer", command)
         self.assertIn("centered composition", command)
         self.assertIn("simple background", command)
@@ -498,7 +498,7 @@ class GraydientImageTests(unittest.TestCase):
 
         positive = prompt["positive_prompt"].lower()
         command = prompt["telegram_command"].lower()
-        self.assertTrue(command.startswith("/render score_9, score_8_up, score_7_up"))
+        self.assertTrue(command.startswith("/render /lpw score_9, score_8_up, score_7_up"))
         self.assertIn("1girl, solo", command)
         self.assertIn("full body, standing, looking at viewer", command)
         self.assertIn("arms visible, hands visible, legs visible, feet visible", command)
@@ -586,7 +586,7 @@ class GraydientImageTests(unittest.TestCase):
         # The dossier has no gender, so it is inferred from "a woman" in the request
         # and leads the prompt for SDXL subject weighting.
         self.assertIn("female subject", command)
-        self.assertTrue(command.startswith("/render adult woman"))
+        self.assertTrue(command.startswith("/render /lpw adult woman"))
 
     def test_sfw_request_without_clothing_defaults_to_clothed(self):
         character = {"id": "lilly", "name": "Lilly"}
