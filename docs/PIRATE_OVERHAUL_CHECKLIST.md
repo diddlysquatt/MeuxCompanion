@@ -50,3 +50,17 @@ feel intuitive and full of character. Keep iterating; verify generated images by
 ## Verification loop (every increment)
 `cd frontend; npm run build; npm run audit:build-output; npm run smoke:browser` +
 `python -m pytest -q` + live Pirate generation, view the image, judge it.
+
+## Progress log — 2026-05-30 (session 2)
+- [x] **Exact-command preview + identity toggle** in chat image menu (Preview & edit →
+      editable monospace box; Generate sends verbatim; "Add character identity" default OFF).
+- [x] **Raw /render passthrough verified live** — exact command sent verbatim, no
+      description appended; image returns. This is the user's core image ask. ✔
+- [x] **Pirate API key wired** (gitignored .env, has_api_key=True, Telegram stays primary).
+- [x] **RunPod frontend calls no-op'd** — browser smoke green, zero failed requests.
+- [x] **Voice replay + regenerate** per assistant message (▶ Voice caches & replays
+      instantly; ↻ Audio re-synthesizes). /api/tts/speak verified.
+- [x] **Edit / Delete / Branch / Regenerate messages** — confirmed already wired.
+- [ ] Stage (left) redesign — IN PROGRESS (user's #1 ask).
+- [ ] Tagged character library + fast switching + seed characters.
+- [ ] Full dead-RunPod/FAL state + Look Studio UI removal.
