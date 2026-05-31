@@ -2546,6 +2546,7 @@ function App() {
             branchCount={1}
             onOpenBranches={handleOpenBranches}
             onMessageAction={handleMessageAction}
+          onCancelPirateJob={handleCancelPirateJob}
           />
         </main>
 
