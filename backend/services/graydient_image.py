@@ -1280,6 +1280,14 @@ def submit_pirate_render(
             record["warning"] = f"Telegram bridge is not ready: {exc}. Copy the Pirate command manually or finish Telegram setup."
             return _write_job_record(record, settings)
 
+    # Explicit draft (auto_send=False) keeps the job as a reviewable command the
+    # user can fire later with the Send button — never auto-send, and never fall
+    # through to the REST path. Also draft when there is no usable API token.
+    if auto_send is False:
+        record["status"] = "COMMAND_READY"
+        record["warning"] = "Draft ready — press Send to render it in the studio."
+        return _write_job_record(record, settings)
+
     if not settings.get("has_api_key") or settings.get("mode") == "command":
         record["status"] = "COMMAND_READY"
         record["warning"] = "Graydient API token is not configured; copy the Pirate command into Telegram or add a token in Settings."
