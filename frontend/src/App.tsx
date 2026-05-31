@@ -314,6 +314,13 @@ function App() {
   const [generatingAsset, setGeneratingAsset] = useState(false);
   const [editingAsset, setEditingAsset] = useState(false);
   const [pirateJobs, setPirateJobs] = useState<PirateJobNotice[]>([]);
+  // Only image jobs created during this app session belong inline in the chat.
+  // History jobs still load (for Look Studio) but must not surface as "new"
+  // images when the user scrolls — gate inline cards by this timestamp plus any
+  // job IDs the user actually generated this session. Declared here (before the
+  // chatPirateJobs useMemo that reads them) so the memo never hits the TDZ.
+  const pirateSessionStartRef = useRef<number>(Date.now());
+  const pirateSessionJobIdsRef = useRef(new Set<string>());
   const [pirateSeedRequest, setPirateSeedRequest] = useState<{ id: number; text: string } | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ kind: "success" | "error" | "info"; message: string } | null>(null);
   const [visualNotice, setVisualNotice] = useState<string | null>(null);
@@ -457,12 +464,6 @@ function App() {
   // Tracks jobs already auto-imported so the poll effect imports each completed
   // job's result exactly once — no Look Studio round-trip.
   const autoPirateImportRef = useRef(new Set<string>());
-  // Only image jobs created during this app session belong inline in the chat.
-  // History jobs still load (for Look Studio) but must not surface as "new"
-  // images when the user scrolls — gate inline cards by this timestamp plus any
-  // job IDs the user actually generated this session.
-  const pirateSessionStartRef = useRef<number>(Date.now());
-  const pirateSessionJobIdsRef = useRef(new Set<string>());
   const textReplyTalkingTimeoutRef = useRef<number | null>(null);
   const textReplyTalkingDeadlineRef = useRef<number>(0);
   const applyStagePreviewState = useCallback((expression: string | null, options?: { talkVariant?: boolean }) => {
