@@ -101,6 +101,7 @@ interface Props {
   onPirateReplyCommand?: (jobId: string, command: string, assetIndex: number) => Promise<boolean | void> | boolean | void;
   onPirateImportImage?: (jobId: string, assetIndex: number, allowPreview?: boolean) => Promise<boolean | void> | boolean | void;
   onSendPirateJob?: (jobId: string) => void | Promise<void>;
+  onCancelPirateJob?: (jobId: string) => void | Promise<void>;
   onOpenLookStudio?: () => void;
   /** Play (first call synthesizes + caches; later calls replay instantly). regenerate forces fresh synthesis. */
   onPlayMessageVoice?: (index: number, text: string, regenerate?: boolean) => void;
@@ -163,6 +164,7 @@ export const ChatPanel = memo(function ChatPanel({
   onPirateReplyCommand,
   onPirateImportImage,
   onSendPirateJob,
+  onCancelPirateJob,
   onOpenLookStudio,
   onPlayMessageVoice,
   voiceBusyText,
@@ -930,6 +932,7 @@ export const ChatPanel = memo(function ChatPanel({
               characterName={characterName}
               onOpenImage={setSelectedPirateImage}
               onSend={onSendPirateJob}
+              onCancel={onCancelPirateJob}
             />
           ))}
 

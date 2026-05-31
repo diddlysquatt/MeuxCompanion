@@ -1898,6 +1898,35 @@ function App() {
     [showStatus]
   );
 
+  // Cancel a stuck/slow in-flight render so the next queued one can start.
+  const handleCancelPirateJob = useCallback(
+    async (jobId: string) => {
+      if (!jobId || jobId === "pirate-draft") return;
+      setPirateJobs((prev) =>
+        prev.map((job) => (job.id === jobId ? { ...job, status: "CANCELLED", warning: "Cancelling…", error: null } : job))
+      );
+      try {
+        const response = await fetch(`/api/image/pirate/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Cancel failed: ${response.status}`);
+        setPirateJobs((prev) =>
+          prev.map((job) =>
+            job.id === jobId
+              ? { ...job, status: String(data.status || "CANCELLED"), warning: typeof data.warning === "string" ? data.warning : null }
+              : job
+          )
+        );
+        showStatus("info", "Image cancelled. The next queued image can start now.");
+        void refreshPirateJobs();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Cancel failed.";
+        setPirateJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, error: message } : job)));
+        showStatus("error", message);
+      }
+    },
+    [refreshPirateJobs, showStatus]
+  );
+
   const handleImportPirateJob = useCallback(
     async (job: PirateJobNotice) => {
       if (!job.id || !job.import_payload) return;

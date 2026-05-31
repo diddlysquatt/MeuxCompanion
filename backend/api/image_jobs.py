@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from backend.services.graydient_image import (
     build_pirate_prompt,
+    cancel_pirate_job,
     draft_pirate_image_prompt,
     graydient_status,
     import_pirate_result_asset,
@@ -227,6 +228,15 @@ def send_pirate_render_job_to_telegram(job_id: str):
         return send_pirate_job_to_telegram(job_id)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Pirate Telegram send failed: {exc}") from exc
+
+
+@router.post("/api/image/pirate/jobs/{job_id}/cancel")
+def cancel_pirate_render_job(job_id: str):
+    """Cancel a stuck/slow in-flight job so the next queued image can start."""
+    try:
+        return cancel_pirate_job(job_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Cancel failed: {exc}") from exc
 
 
 @router.post("/api/image/pirate/jobs/{job_id}/telegram-refresh")

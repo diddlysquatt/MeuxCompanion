@@ -25,7 +25,7 @@ interface Props {
 
 const STEP_LABELS = ["Queued", "Sending", "Rendering", "Ready"] as const;
 
-const FAILED_STATUSES = new Set(["TELEGRAM_FAILED", "FAILED", "TELEGRAM_STALE"]);
+const FAILED_STATUSES = new Set(["TELEGRAM_FAILED", "FAILED", "TELEGRAM_STALE", "CANCELLED"]);
 
 /** Maps a raw job status to a 0..3 stepper index + failed flag + friendly label. */
 function resolveProgress(job: PirateJobNotice): {
@@ -38,7 +38,8 @@ function resolveProgress(job: PirateJobNotice): {
   const status = String(job.status || "").toUpperCase();
   const hasAssets = (job.local_record?.assets ?? []).some((a) => a?.local_url && !a?.error);
   if (FAILED_STATUSES.has(status) && !hasAssets) {
-    return { step: -1, failed: true, done: false, active: false, label: status === "TELEGRAM_STALE" ? "Timed out" : "Failed" };
+    const label = status === "TELEGRAM_STALE" ? "Timed out" : status === "CANCELLED" ? "Cancelled" : "Failed";
+    return { step: -1, failed: true, done: false, active: false, label };
   }
   if (status === "TELEGRAM_COMPLETE" || hasAssets) {
     return { step: 3, failed: false, done: true, active: false, label: "Ready" };
