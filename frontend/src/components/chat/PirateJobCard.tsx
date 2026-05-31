@@ -19,6 +19,8 @@ interface Props {
   job: PirateJobNotice;
   characterName: string;
   onOpenImage: (args: OpenImageArgs) => void;
+  /** Send a drafted job to the studio (explicit, so generating never auto-fires). */
+  onSend?: (jobId: string) => void | Promise<void>;
 }
 
 const STEP_LABELS = ["Queued", "Sending", "Rendering", "Ready"] as const;
@@ -74,8 +76,11 @@ function formatElapsed(fromIso?: string, now?: number): string {
  * and a clear failed/ready state. All actions (open/import/upscale) live in the
  * lightbox opened via onOpenImage.
  */
-export const PirateJobCard = memo(function PirateJobCard({ job, characterName, onOpenImage }: Props) {
+export const PirateJobCard = memo(function PirateJobCard({ job, characterName, onOpenImage, onSend }: Props) {
   const progress = resolveProgress(job);
+  // A draft is built but not yet sent — show an explicit Send button so
+  // generating an image never auto-fires it to the studio.
+  const isDraft = /COMMAND_READY|DRAFT/i.test(String(job.status || "")) && !progress.done && !progress.failed;
   const now = useNowMs(progress.done || progress.failed ? 600_000 : 5_000);
   const assets = (job.local_record?.assets ?? []).filter((a) => a?.local_url && !a?.error) as PirateAsset[];
   const promptText = job.prompt || job.request?.prompt || "";
@@ -135,6 +140,19 @@ export const PirateJobCard = memo(function PirateJobCard({ job, characterName, o
             <div className="mt-2 t-micro" style={{ color: "var(--accent-danger)" }}>
               {job.error}
             </div>
+          )}
+
+          {isDraft && onSend && (
+            <button
+              type="button"
+              onClick={() => {
+                void onSend(job.id);
+              }}
+              className="lilly-btn lilly-btn-primary mt-3 w-full justify-center text-[11px]"
+              title="Send this draft to the studio to render it."
+            >
+              ✨ Send to studio
+            </button>
           )}
 
           {/* Thumbnails or live placeholder */}
