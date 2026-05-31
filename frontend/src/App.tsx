@@ -457,6 +457,12 @@ function App() {
   // Tracks jobs already auto-imported so the poll effect imports each completed
   // job's result exactly once — no Look Studio round-trip.
   const autoPirateImportRef = useRef(new Set<string>());
+  // Only image jobs created during this app session belong inline in the chat.
+  // History jobs still load (for Look Studio) but must not surface as "new"
+  // images when the user scrolls — gate inline cards by this timestamp plus any
+  // job IDs the user actually generated this session.
+  const pirateSessionStartRef = useRef<number>(Date.now());
+  const pirateSessionJobIdsRef = useRef(new Set<string>());
   const textReplyTalkingTimeoutRef = useRef<number | null>(null);
   const textReplyTalkingDeadlineRef = useRef<number>(0);
   const applyStagePreviewState = useCallback((expression: string | null, options?: { talkVariant?: boolean }) => {
@@ -2489,7 +2495,7 @@ function App() {
             pendingSpeech={pendingSpeech}
             userTyping={userTyping}
             visualNotice={visualNotice}
-            pirateJobs={pirateJobs}
+            pirateJobs={chatPirateJobs}
             pirateReferenceLabel={activeAssetId ? `active stage image (${activeAssetId})` : "no active stage image"}
             pirateSeedRequest={pirateSeedRequest}
             onRequestPirateImage={handlePirateMenuRequest}
