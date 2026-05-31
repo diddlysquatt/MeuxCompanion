@@ -47,6 +47,8 @@ models/expression_mappings/*.json
 .env
 .env.local
 config.json
+config.json.*
+*.bak
 
 # Runtime artifacts
 runtime-logs/
