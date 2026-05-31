@@ -30,7 +30,7 @@ router = APIRouter()
 class PiratePromptRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     character_id: str = "lilly"
-    nsfw: bool = False
+    nsfw: bool = True
     reference_asset_id: Optional[str] = None
     route: Optional[str] = None
     size: Optional[str] = None
@@ -43,7 +43,7 @@ class PiratePromptRequest(BaseModel):
 class PiratePromptDraftRequest(BaseModel):
     character_id: str = "lilly"
     user_request: str = ""
-    nsfw: bool = False
+    nsfw: bool = True
     intent: str = "moment"
     style_label: str = ""
     concept_tokens: list[str] = Field(default_factory=list)
@@ -56,7 +56,7 @@ class PiratePromptDraftRequest(BaseModel):
 class PirateJobRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     character_id: str = "lilly"
-    nsfw: bool = False
+    nsfw: bool = True
     tags: list[str] = Field(default_factory=list)
     slot: Optional[str] = None
     kind: str = "base"

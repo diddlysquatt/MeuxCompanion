@@ -55,3 +55,9 @@ runtime-logs/
 tests/__pycache__/
 frontend/nul
 output/browser-smoke/*.png
+
+# Local UI-review tooling (environment-specific Playwright path; not for repo)
+output/ui-review/
+scripts/capture_main.mjs
+scripts/capture_crops.mjs
+scripts/capture_studio.mjs
