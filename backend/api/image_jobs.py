@@ -72,6 +72,11 @@ class PirateJobRequest(BaseModel):
     postprocess_command: Optional[str] = None
     append_identity: bool = False
     raw_command: Optional[str] = None
+    # Per-request override of the Telegram auto-send config. None = use config
+    # (current behavior). False = build the job as a draft and do NOT fire it to
+    # Telegram, so the caller can review/send it explicitly. True = send if the
+    # bridge is enabled.
+    auto_send: Optional[bool] = None
 
 
 class PirateImportRequest(BaseModel):
@@ -195,6 +200,7 @@ def create_pirate_render_job(body: PirateJobRequest):
             postprocess_command=body.postprocess_command,
             append_identity=body.append_identity,
             raw_command=body.raw_command,
+            auto_send=body.auto_send,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

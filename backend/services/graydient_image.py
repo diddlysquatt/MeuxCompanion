@@ -1174,6 +1174,7 @@ def submit_pirate_render(
     postprocess_command: str | None = None,
     append_identity: bool = False,
     raw_command: str | None = None,
+    auto_send: bool | None = None,
 ) -> dict[str, Any]:
     settings = resolve_graydient_settings()
     raw_command_clean = _collapse_spaces(str(raw_command or ""))
@@ -1259,7 +1260,14 @@ def submit_pirate_render(
         record["reference_mode"] = "telegram_upload_initimage"
 
     telegram = load_config().get("graydient", {}).get("telegram", {})
-    telegram_auto_send = isinstance(telegram, dict) and bool(telegram.get("enabled")) and bool(telegram.get("auto_send"))
+    telegram_enabled = isinstance(telegram, dict) and bool(telegram.get("enabled"))
+    # Per-request override wins over the config default. auto_send=False always
+    # drafts (never fires to Telegram); True sends when the bridge is enabled;
+    # None falls back to the config's auto_send setting.
+    if auto_send is None:
+        telegram_auto_send = telegram_enabled and bool(telegram.get("auto_send"))
+    else:
+        telegram_auto_send = telegram_enabled and bool(auto_send)
     if telegram_auto_send:
         record["status"] = "TELEGRAM_READY"
         record = _write_job_record(record, settings)
