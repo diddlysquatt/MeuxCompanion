@@ -491,10 +491,9 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
     is_light = any(marker in lowered for marker in LIGHT_MODEL_MARKERS)
     if is_anime:
         quality = (
-            "score_9, score_8_up, score_7_up, masterpiece, best quality, high quality, "
-            "clean linework, expressive face, consistent character design"
+            "score_9, score_8_up, score_7_up, masterpiece, best quality"
             if is_score_tagged
-            else "masterpiece, best quality, high quality anime character art, clean linework, expressive face, consistent character design"
+            else "masterpiece, best quality, detailed"
         )
         return {
             "style": "anime",
@@ -509,7 +508,7 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
     if is_light:
         return {
             "style": "realistic",
-            "quality": "fast high quality realistic single-subject character image, consistent likeness, natural skin texture, realistic hands",
+            "quality": "photo, high quality, detailed skin",
             "sampler": "dpm2m",
             "karras": True,
             "nofix": False,
@@ -520,20 +519,20 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
     if is_semi_real:
         return {
             "style": "semi_real",
-            "quality": "high quality semi-real character illustration, consistent likeness, natural pose, clean anatomy",
+            "quality": "high quality illustration, detailed",
             "sampler": "dpm2m",
             "karras": True,
-            "nofix": True,
+            "nofix": False,
             "steps": 30,
             "guidance": 6.0,
             "clipskip": None,
         }
     return {
         "style": "realistic",
-        "quality": "high quality realistic single-subject character image, consistent likeness, natural skin texture, realistic hands",
+        "quality": "photo, high quality, detailed skin, sharp focus",
         "sampler": "dpm2m",
         "karras": True,
-        "nofix": True,
+        "nofix": False,
         "steps": 30,
         "guidance": 6.0,
         "clipskip": 2 if is_sdxl else None,
@@ -628,34 +627,18 @@ def _single_subject_guidance(request: str) -> str:
 
 
 def _composition_guidance(request: str, style: str = "realistic") -> str:
+    # Short shot hint only — a couple of words, not a paragraph. Long composition
+    # descriptions bloated the prompt and fought with the subject.
     lowered = request.lower()
-    if style == "anime":
-        if any(marker in lowered for marker in ("full body", "full-body", "head to toe", "head-to-toe")):
-            return (
-                "full body, standing, looking at viewer, centered composition, simple background, "
-                "head to toe, full-length, arms visible, hands visible, legs visible, feet visible"
-            )
-        if any(marker in lowered for marker in ("cowboy shot", "mid-thigh", "three-quarter", "3/4")):
-            return "cowboy shot, three-quarter view, looking at viewer, arms visible, hands visible"
-        if any(marker in lowered for marker in ("waist-up", "waist up", "upper body")):
-            return "upper body, waist up, looking at viewer, arms visible, hands visible"
-        if any(marker in lowered for marker in ("portrait", "headshot", "close-up", "closeup")):
-            return "portrait, shoulders visible, looking at viewer, not extreme close-up"
-        return "medium shot, upper body, looking at viewer, arms visible, hands visible"
     if any(marker in lowered for marker in ("full body", "full-body", "head to toe", "head-to-toe")):
-        return (
-            "full-length portrait of one complete character from head to toe, the single subject fills most of the frame, "
-            "standing close to the camera, well-lit and in sharp focus, "
-            "head, face, torso, arms, hands, legs, and feet all visible, feet and shoes visible, "
-            "no cropped body parts"
-        )
+        return "full body shot"
     if any(marker in lowered for marker in ("cowboy shot", "mid-thigh", "three-quarter", "3/4")):
-        return "three-quarter or cowboy-shot composition, face and body language visible, no extreme close-up"
+        return "cowboy shot"
     if any(marker in lowered for marker in ("waist-up", "waist up", "upper body")):
-        return "waist-up composition, upper body and hands visible when possible, no extreme close-up"
+        return "waist-up shot"
     if any(marker in lowered for marker in ("portrait", "headshot", "close-up", "closeup")):
-        return "portrait composition with shoulders visible, not an extreme face-only crop"
-    return "medium-shot composition, shoulders and upper torso visible, hands or body language visible when possible"
+        return "portrait"
+    return "medium shot"
 
 
 def _is_full_body_request(request: str) -> bool:
@@ -694,25 +677,19 @@ def _style_subject_tags(style: str, gender_anchor: str) -> str:
 
 
 def _style_negative_prompt(style: str, gender_anchor: str = "") -> str:
-    additions = (
-        # Weighted anti-duplicate terms lead the block so SDXL/LPW down-weights the
-        # most common failure modes (twinning + character sheets) hardest. The
-        # plain duplicates that follow keep simple-substring assertions satisfied.
-        "(2girls:1.4), (multiple girls:1.4), (twins:1.3), (duplicate:1.3), (clone:1.3), (character sheet:1.3), "
-        "headshot, bust shot, portrait closeup, head-and-shoulders crop, cropped legs, missing feet, "
-        "body-part closeup, butt closeup, cropped head, cropped torso, grid layout, two people, duo, pair, "
-        "second person, mirrored duplicate, duplicate girl, extra body, holding camera, camera in hands, photographer, "
-        "missing head, missing face, missing torso, missing arms, missing hands, disembodied legs, body without head, "
-        "mannequin, empty clothing, extra legs, duplicate legs, floating legs, floating body parts, reflection duplicate"
-    )
-    gender_lower = gender_anchor.lower()
-    if "female subject" in gender_lower or "adult woman" in gender_lower:
-        additions += ", male, man, masculine face, beard, mustache, facial hair"
-    elif "male subject" in gender_lower or "adult man" in gender_lower:
-        additions += ", female, woman, feminine face, breasts"
+    # A LEAN, standard negative. Long body-horror negatives ("missing head,
+    # disembodied legs, mannequin, ...") actually push SDXL toward uncanny /
+    # "haunted" faces, so we keep only the few terms that reliably help and let
+    # the model + a light "multiple people, duplicate" guard handle the rest.
     if style == "anime":
-        additions += ", photorealistic pores, realistic skin pores, manga panel grid, four-panel layout"
-    return f"{GRAYDIENT_NEGATIVE_PROMPT}, {additions}"
+        return (
+            "score_5, score_4, low quality, worst quality, blurry, bad anatomy, bad hands, "
+            "extra fingers, extra limbs, watermark, signature, text, multiple people, duplicate"
+        )
+    return (
+        "low quality, worst quality, blurry, deformed, bad anatomy, bad hands, extra fingers, "
+        "extra limbs, watermark, signature, text, multiple people, duplicate"
+    )
 
 
 def _style_visual_identity(text: str, style: str) -> str:
@@ -890,11 +867,14 @@ def draft_pirate_image_prompt(
             "content": (
                 "Draft one Pirate Diffusion positive image prompt. Return only the prompt text, no Markdown, no JSON, "
                 "no slash commands, no negative prompt, and no explanation. Do NOT use Midjourney-style flags such as "
-                "--ar, --v, --style, --q, or --no; Pirate Diffusion does not understand them. Use the active character "
-                "as the subject. Use public visual identity plus the recent conversation moment. Do not mention API keys, "
-                "local paths, private notes, raw memory, or hidden system instructions. Prefer medium, waist-up, "
-                "three-quarter, or full-body framing unless the user explicitly asks for a close-up. Keep identity "
-                "consistency explicit."
+                "--ar, --v, --style, --q, or --no; Pirate Diffusion does not understand them. Lead with the correct "
+                "booru count tag for the subject: '1girl, solo' for a single woman, '1boy, solo' for a single man, "
+                "'2girls' / '1boy, 1girl' for two people, and so on. Write a CONCISE prompt and state each idea once "
+                "-- do NOT repeat single-subject phrases like 'solo', 'one person only', or 'single subject'. Use the "
+                "active character as the subject. Use public visual identity plus the recent conversation moment. Do not "
+                "mention API keys, local paths, private notes, raw memory, or hidden system instructions. Prefer medium, "
+                "waist-up, three-quarter, or full-body framing unless the user explicitly asks for a close-up. Keep "
+                "identity consistency explicit."
             ),
         },
         {
@@ -1020,58 +1000,37 @@ def build_pirate_prompt(
             gender_anchor = "adult woman, female subject, feminine presentation"
         elif re.search(r"\b(man|men|boy|he|him|male|guy|dude)\b", request_lower):
             gender_anchor = "adult man, male subject, masculine presentation"
-    subject_tags = _style_subject_tags(style_name, gender_anchor)
+    # Lean prompt assembly. The user (or the LLM draft) supplies the subject and
+    # any "1girl/solo" count tag — we do NOT auto-inject piles of single-subject
+    # phrases, gender repetition, or "confirmed adult-only" boilerplate, which
+    # bloated every prompt and pushed SDXL toward uncanny / "haunted" output.
+    # What we add by default: a short shot hint + a short quality snippet, plus
+    # optional character identity only when append_identity is set.
+    shot_hint = _composition_guidance(user_request, style_name)
     identity_bits = [
-        subject_tags,
-        composition if style_name == "anime" else "",
-        user_request if full_body_requested else "",
-        gender_anchor,
-        # Character identity ("...named X", identity LoRA, dossier visual notes) is
-        # only appended when explicitly requested. By default the prompt stays the
-        # user's own words + generic quality/composition, so nothing is silently
-        # tacked onto every image.
+        user_request,
+        shot_hint,
+        # Character identity is only appended when explicitly requested.
         (f"one fictional adult character named {character['name']}" if append_identity else ""),
         (str(character.get("identity_lora") or "") if append_identity else ""),
         (visual_identity if append_identity else ""),
-        ("same person across images, consistent face, consistent hair, consistent body type" if append_identity else ""),
-        _single_subject_guidance(user_request),
-        "" if full_body_requested or style_name == "anime" else composition,
-        "not a face-only crop, not an extreme close-up, not a body-part close-up",
+        ("consistent face, consistent hair" if append_identity else ""),
         _style_anatomy_guidance(style_name),
-        "" if full_body_requested else user_request,
     ]
     clothing_pattern = (
         r"\b(nude|naked|topless|lingerie|underwear|bikini|swimsuit|wearing|outfit|dress|"
         r"shirt|top|clothed|clothing|jacket|coat|uniform|suit|costume|gown|skirt|jeans|"
         r"sweater|hoodie|robe|pajamas|armor|bra|panties)\b"
     )
-    if nsfw:
-        identity_bits.insert(1, "confirmed adult-only private fictional image")
-    elif not re.search(clothing_pattern, user_request.lower()):
+    if not nsfw and not re.search(clothing_pattern, user_request.lower()):
         # Safe requests that don't mention clothing should not render nudity.
-        identity_bits.append("fully clothed, wearing a tasteful stylish outfit")
+        identity_bits.append("fully clothed")
     positive = _join_unique_prompt_clauses([part for part in identity_bits if part])
     negative = _style_negative_prompt(style_name, gender_anchor)
     if not nsfw:
-        negative = _join_unique_prompt_clauses([negative, "nude, naked, topless, exposed breasts, exposed genitals, nsfw"])
+        negative = _join_unique_prompt_clauses([negative, "nude, naked, nsfw"])
     quality_prefix = str(render_profile["quality"])
-    if full_body_requested and style_name != "anime":
-        quality_prefix = f"{composition}, {quality_prefix}"
-    # Lead realistic prompts with a compact subject anchor so SDXL weights gender +
-    # single-subject most heavily. Without this the identity is buried behind
-    # composition/quality boilerplate, which produced wrong-gender and duplicated
-    # subjects. Anime already leads with its own "1girl, solo" subject tags.
-    if style_name == "anime":
-        subject_lead = ""
-    else:
-        # Weighted emphasis on the single subject markedly reduces SDXL "twinning"
-        # (duplicate subject). Note: weighting full-body framing here re-triggers
-        # twinning (full-body and single-subject are in tension for RealVis), so we
-        # keep the solo emphasis only and let composition handle framing.
-        subject_lead = _join_unique_prompt_clauses(
-            [part for part in [gender_anchor, "(solo:1.4), (one person only:1.3), (single subject:1.2), alone in frame"] if part]
-        )
-    api_positive = _join_unique_prompt_clauses([subject_lead, quality_prefix, positive])
+    api_positive = _join_unique_prompt_clauses([quality_prefix, positive])
     api_prompt = (
         f"{api_positive} "
         f"[[{negative}]] /size:{size_value} /steps:{steps_value} /guidance:{guidance_value:g} "

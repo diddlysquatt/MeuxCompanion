@@ -442,6 +442,9 @@ function App() {
   const wasUserTypingRef = useRef(false);
   const stageExpressionPreviewRef = useRef<string | null>(null);
   const autoPiratePostprocessRef = useRef(new Set<string>());
+  // Tracks jobs already auto-imported so the poll effect imports each completed
+  // job's result exactly once — no Look Studio round-trip.
+  const autoPirateImportRef = useRef(new Set<string>());
   const textReplyTalkingTimeoutRef = useRef<number | null>(null);
   const textReplyTalkingDeadlineRef = useRef<number>(0);
   const applyStagePreviewState = useCallback((expression: string | null, options?: { talkVariant?: boolean }) => {
@@ -953,11 +956,12 @@ function App() {
             prompt,
             character_id: selectedCharId,
             nsfw: nsfwOn,
-            // Draft by default — nothing fires to the studio until the user
-            // presses Send on the job card, so generating never auto-sends.
-            // The image menu can opt back into immediate send via autoSend.
-            auto_send: (menuOptions as { autoSend?: boolean } | undefined)?.autoSend ?? false,
-            tags: ["chat-request", "pirate", "draft"],
+            // Auto-send by default: generating an image sends it to the studio
+            // immediately and the result is auto-imported when it lands (see the
+            // poll effect), so there is no Look Studio round-trip. Callers can
+            // still opt out with autoSend:false to build a draft.
+            auto_send: (menuOptions as { autoSend?: boolean } | undefined)?.autoSend ?? true,
+            tags: ["chat-request", "pirate"],
             slot: "fullbody",
             kind: "base",
             reference_asset_id: referenceAssetId,

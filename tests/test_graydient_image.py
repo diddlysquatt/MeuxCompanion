@@ -98,11 +98,15 @@ class GraydientImageTests(unittest.TestCase):
         self.assertIn("/images:1", prompt["telegram_command"])
         self.assertIn("Jane", prompt["api_prompt"])
         self.assertIn("confirmed adult brunette", prompt["api_prompt"])
-        self.assertIn("medium-shot composition", prompt["api_prompt"])
-        self.assertIn("single complete subject per image", prompt["api_prompt"])
-        self.assertIn("not a face-only crop", prompt["api_prompt"])
+        # Lean output: a short shot hint replaces the old composition paragraph,
+        # and the single-subject phrase pile is gone. "multiple people" survives
+        # only as the lean negative guard.
+        self.assertIn("medium shot", prompt["api_prompt"])
         self.assertIn("multiple people", prompt["api_prompt"])
-        self.assertIn("character sheet", prompt["api_prompt"])
+        self.assertNotIn("medium-shot composition", prompt["api_prompt"])
+        self.assertNotIn("single complete subject per image", prompt["api_prompt"])
+        self.assertNotIn("not a face-only crop", prompt["api_prompt"])
+        self.assertNotIn("character sheet", prompt["api_prompt"])
         self.assertNotIn("raw memory", str(prompt).lower())
         self.assertNotIn("DO NOT LEAK", str(prompt))
         self.assertNotIn("C:/Users", str(prompt))
@@ -177,12 +181,14 @@ class GraydientImageTests(unittest.TestCase):
             )
 
         command = prompt["telegram_command"].lower()
+        # Brace softening in the positive identity is preserved.
         self.assertIn("natural mouth shape", command)
         self.assertNotIn("with braces", command)
         self.assertNotIn("orthodontic", command)
-        self.assertIn("visible braces", command)
-        self.assertIn("oversized teeth", command)
-        self.assertIn("exaggerated grin", command)
+        # The teeth/braces negative pile is gone with the lean negative prompt.
+        self.assertNotIn("visible braces", command)
+        self.assertNotIn("oversized teeth", command)
+        self.assertNotIn("exaggerated grin", command)
 
     def test_explicit_anime_defaults_override_backend_profile(self):
         character = {
@@ -290,7 +296,8 @@ class GraydientImageTests(unittest.TestCase):
 
         self.assertIn("/sampler:dpm2m", prompt["telegram_command"])
         self.assertIn("/karras", prompt["telegram_command"])
-        self.assertIn("/nofix", prompt["telegram_command"])
+        # Realistic SDXL no longer emits /nofix.
+        self.assertNotIn("/nofix", prompt["telegram_command"])
         self.assertIn("/clipskip:2", prompt["telegram_command"])
         self.assertEqual(prompt["render_profile"]["clipskip"], 2)
 
@@ -412,14 +419,16 @@ class GraydientImageTests(unittest.TestCase):
 
         command = prompt["telegram_command"]
         self.assertIn("score_9, score_8_up, score_7_up", command)
-        self.assertIn("1girl, solo", command)
         self.assertIn("/sampler:k_euler_a", command)
         self.assertIn("/steps:28", command)
         self.assertIn("/guidance:5", command)
         self.assertIn("/nofix", command)
         self.assertNotIn("/karras", command)
         self.assertIn("/clipskip:2", command)
-        self.assertIn("one person only", command)
+        self.assertIn("<noobai135v3-xl>", command)
+        # Subject count tag + single-subject phrases are no longer auto-injected.
+        self.assertNotIn("1girl, solo", command)
+        self.assertNotIn("one person only", command)
         self.assertEqual(prompt["render_profile"]["style"], "anime")
 
     def test_anime_full_body_prompt_avoids_realistic_and_body_part_conflicts(self):
@@ -447,26 +456,27 @@ class GraydientImageTests(unittest.TestCase):
 
         command = prompt["telegram_command"].lower()
         self.assertTrue(command.startswith("/render /lpw score_9, score_8_up, score_7_up"))
-        self.assertIn("full body, standing, looking at viewer", command)
-        self.assertIn("centered composition", command)
-        self.assertIn("simple background", command)
+        # Lean composition hint; the long full-body paragraph + body-part pile are gone.
+        self.assertIn("full body shot", command)
         self.assertIn("head to toe", command)
-        self.assertIn("full-length", command)
-        self.assertIn("arms visible, hands visible, legs visible, feet visible", command)
-        self.assertIn("missing head", command)
-        self.assertIn("disembodied legs", command)
-        self.assertIn("1girl, solo", command)
-        self.assertIn("extra legs", command)
-        self.assertIn("floating legs", command)
         self.assertIn("clean anime anatomy", command)
         self.assertIn("curvy hips", command)
         self.assertIn("an attractive", command)
-        self.assertIn("butt closeup", command)
         self.assertNotIn("a attractive", command)
         self.assertNotIn("a curvy hips", command)
         self.assertNotIn("big ass", command)
+        # Realistic-only flavor must not appear in an anime prompt.
         self.assertNotIn("natural skin texture", command)
         self.assertNotIn("realistic hands", command)
+        # Regression guards: removed bloat stays gone.
+        self.assertNotIn("full body, standing, looking at viewer", command)
+        self.assertNotIn("arms visible, hands visible, legs visible, feet visible", command)
+        self.assertNotIn("1girl, solo", command)
+        self.assertNotIn("missing head", command)
+        self.assertNotIn("disembodied legs", command)
+        self.assertNotIn("extra legs", command)
+        self.assertNotIn("floating legs", command)
+        self.assertNotIn("butt closeup", command)
         self.assertNotIn("one complete character visible from head to toe", command)
         self.assertNotIn("viewpoint pulled far back", command)
         self.assertNotIn("upper torso visible", command)
@@ -499,11 +509,12 @@ class GraydientImageTests(unittest.TestCase):
         positive = prompt["positive_prompt"].lower()
         command = prompt["telegram_command"].lower()
         self.assertTrue(command.startswith("/render /lpw score_9, score_8_up, score_7_up"))
-        self.assertIn("1girl, solo", command)
-        self.assertIn("full body, standing, looking at viewer", command)
-        self.assertIn("arms visible, hands visible, legs visible, feet visible", command)
-        self.assertNotIn("one complete character visible from head to toe", command)
-        self.assertNotIn("viewpoint pulled far back", command)
+        # Lean composition hint; auto count tag + the long full-body paragraph are gone.
+        self.assertIn("full body shot", command)
+        self.assertNotIn("1girl, solo", command)
+        self.assertNotIn("full body, standing, looking at viewer", command)
+        self.assertNotIn("arms visible, hands visible, legs visible, feet visible", command)
+        # The full-body composition harmonizer still strips conflicting framing terms.
         self.assertNotIn("one complete character visible from head to toe", positive)
         self.assertNotIn("viewpoint pulled far back", positive)
         self.assertNotIn("medium-shot composition", positive)
@@ -529,13 +540,17 @@ class GraydientImageTests(unittest.TestCase):
 
         command = prompt["telegram_command"].lower()
         self.assertTrue(command.startswith("/render "))
-        # Composition still leads the descriptive block (before the named identity),
-        # but a compact subject anchor may precede it for gender/solo weighting.
-        self.assertIn("full-length portrait of one complete character from head to toe", command)
-        self.assertLess(command.index("full-length portrait of one complete character from head to toe"), command.index("one fictional adult character"))
-        self.assertEqual(command.count("full-length portrait of one complete character from head to toe"), 1)
+        # The lean shot hint still leads the descriptive block, before the named
+        # identity; the old full-length composition paragraph is gone.
+        self.assertIn("full body shot", command)
+        self.assertLess(command.index("full body shot"), command.index("one fictional adult character"))
+        self.assertEqual(command.count("full body shot"), 1)
+        self.assertNotIn("full-length portrait of one complete character from head to toe", command)
 
-    def test_female_character_anchor_is_sent_and_blocks_wrong_gender(self):
+    def test_gender_anchor_is_not_auto_injected_into_positive_or_negative(self):
+        # Gender anchors and opposite-gender negatives are intentionally gone:
+        # they repeated across every prompt and pushed SDXL toward uncanny output.
+        # The model/LLM writes the count tag; we only carry the user's request.
         character = {
             "id": "jane",
             "name": "Jane",
@@ -556,20 +571,23 @@ class GraydientImageTests(unittest.TestCase):
 
         command = prompt["telegram_command"].lower()
         negative = prompt["negative_prompt"].lower()
-        self.assertIn("adult woman", command)
-        self.assertIn("female subject", command)
-        self.assertIn("feminine presentation", command)
-        self.assertIn("solo single subject", command)
-        self.assertIn("1girl, solo", command)
-        self.assertIn("male", negative)
-        self.assertIn("man", negative)
-        self.assertIn("masculine face", negative)
-        self.assertIn("two people", negative)
-        self.assertIn("holding camera", negative)
-        self.assertIn("extra legs", negative)
-        self.assertIn("floating body parts", negative)
+        # Identity still flows through when append_identity is set.
+        self.assertIn("one fictional adult character named jane", command)
+        self.assertIn("confirmed adult brunette", command)
+        # No auto gender anchor / single-subject phrase pile / count tag.
+        self.assertNotIn("female subject", command)
+        self.assertNotIn("feminine presentation", command)
+        self.assertNotIn("solo single subject", command)
+        self.assertNotIn("1girl, solo", command)
+        # Opposite-gender + body-horror negatives are gone.
+        self.assertNotIn("masculine face", negative)
+        self.assertNotIn("holding camera", negative)
+        self.assertNotIn("extra legs", negative)
+        self.assertNotIn("floating body parts", negative)
 
-    def test_gender_inferred_from_request_when_character_has_no_identity(self):
+    def test_gender_is_not_auto_injected_from_request(self):
+        # With no dossier gender and no auto-anchor, the request passes through
+        # verbatim and the gender anchor text is never added.
         character = {"id": "lilly", "name": "Lilly"}  # empty visual dossier
 
         with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
@@ -583,10 +601,9 @@ class GraydientImageTests(unittest.TestCase):
             )
 
         command = prompt["telegram_command"].lower()
-        # The dossier has no gender, so it is inferred from "a woman" in the request
-        # and leads the prompt for SDXL subject weighting.
-        self.assertIn("female subject", command)
-        self.assertTrue(command.startswith("/render /lpw adult woman"))
+        self.assertIn("a woman standing in a kitchen", command)
+        self.assertNotIn("female subject", command)
+        self.assertNotIn("adult woman, female subject", command)
 
     def test_sfw_request_without_clothing_defaults_to_clothed(self):
         character = {"id": "lilly", "name": "Lilly"}
@@ -638,7 +655,10 @@ class GraydientImageTests(unittest.TestCase):
             )
 
         command = prompt["telegram_command"].lower()
-        self.assertIn("fills most of the frame", command)
+        # Lean full-body hint; no distance/silhouette language that pushes the
+        # subject far from the camera.
+        self.assertIn("full body shot", command)
+        self.assertNotIn("fills most of the frame", command)
         self.assertNotIn("pulled far back", command)
         self.assertNotIn("clear silhouette", command)
 
@@ -683,11 +703,18 @@ class GraydientImageTests(unittest.TestCase):
             )
 
         command = prompt["telegram_command"].lower()
-        self.assertIn("full body, standing, looking at viewer", command)
-        self.assertIn("arms visible, hands visible, legs visible, feet visible", command)
+        # Lean full-body hint replaces the verbose pose/limb pile; no camera-object
+        # language leaks in.
+        self.assertIn("full body shot", command)
+        self.assertNotIn("full body, standing, looking at viewer", command)
+        self.assertNotIn("arms visible, hands visible, legs visible, feet visible", command)
         self.assertNotIn("camera pulled far back", command)
+        self.assertNotIn("holding camera", command)
 
-    def test_full_body_negative_prompt_blocks_common_portrait_crops(self):
+    def test_full_body_negative_prompt_is_lean(self):
+        # The old body-horror crop pile (headshot, disembodied legs, missing head,
+        # ...) pushed SDXL toward uncanny faces and is intentionally gone. The
+        # negative is now a short, standard set.
         character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette"}
 
         with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
@@ -701,14 +728,20 @@ class GraydientImageTests(unittest.TestCase):
             )
 
         negative = prompt["negative_prompt"].lower()
-        self.assertIn("headshot", negative)
-        self.assertIn("bust shot", negative)
-        self.assertIn("cropped legs", negative)
-        self.assertIn("missing feet", negative)
-        self.assertIn("missing head", negative)
-        self.assertIn("disembodied legs", negative)
-        self.assertIn("extra legs", negative)
-        self.assertIn("floating body parts", negative)
+        # Lean keepers.
+        self.assertIn("bad anatomy", negative)
+        self.assertIn("extra limbs", negative)
+        self.assertIn("multiple people", negative)
+        self.assertIn("duplicate", negative)
+        # Removed body-horror terms must stay gone.
+        self.assertNotIn("headshot", negative)
+        self.assertNotIn("bust shot", negative)
+        self.assertNotIn("cropped legs", negative)
+        self.assertNotIn("missing feet", negative)
+        self.assertNotIn("missing head", negative)
+        self.assertNotIn("disembodied legs", negative)
+        self.assertNotIn("extra legs", negative)
+        self.assertNotIn("floating body parts", negative)
 
     def test_explicit_square_size_is_preserved_for_full_body_request(self):
         character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette"}
@@ -1074,7 +1107,9 @@ class GraydientImageTests(unittest.TestCase):
         self.assertTrue(command.startswith("/workflow /run:any2real "))
         self.assertIn("/size:864x1280", command)
         self.assertIn("/images:4", command)
-        self.assertIn("same person across images", command)
+        # Identity is now expressed as a lean consistency hint.
+        self.assertIn("consistent face, consistent hair", command)
+        self.assertNotIn("same person across images", command)
         self.assertIn("full body", command.lower())
         self.assertNotIn("/sampler:", command)
         self.assertNotIn("[[", command)
@@ -1104,7 +1139,9 @@ class GraydientImageTests(unittest.TestCase):
         self.assertTrue(command.startswith("/workflow /run:zimage-turbo "))
         self.assertIn("/size:832x1216", command)
         self.assertIn("/images:8", command)
-        self.assertIn("same person across images", command)
+        # Identity is now expressed as a lean consistency hint.
+        self.assertIn("consistent face, consistent hair", command)
+        self.assertNotIn("same person across images", command)
         self.assertNotIn("/sampler:", command)
         self.assertNotIn("[[", command)
         self.assertEqual(prompt["route"], "workflow:zimage-turbo")
