@@ -21,6 +21,8 @@ interface Props {
   onOpenImage: (args: OpenImageArgs) => void;
   /** Send a drafted job to the studio (explicit, so generating never auto-fires). */
   onSend?: (jobId: string) => void | Promise<void>;
+  /** Cancel an in-flight job so the next queued one can start. */
+  onCancel?: (jobId: string) => void | Promise<void>;
 }
 
 const STEP_LABELS = ["Queued", "Sending", "Rendering", "Ready"] as const;
@@ -77,11 +79,13 @@ function formatElapsed(fromIso?: string, now?: number): string {
  * and a clear failed/ready state. All actions (open/import/upscale) live in the
  * lightbox opened via onOpenImage.
  */
-export const PirateJobCard = memo(function PirateJobCard({ job, characterName, onOpenImage, onSend }: Props) {
+export const PirateJobCard = memo(function PirateJobCard({ job, characterName, onOpenImage, onSend, onCancel }: Props) {
   const progress = resolveProgress(job);
   // A draft is built but not yet sent — show an explicit Send button so
   // generating an image never auto-fires it to the studio.
   const isDraft = /COMMAND_READY|DRAFT/i.test(String(job.status || "")) && !progress.done && !progress.failed;
+  // An in-flight (sent/rendering) job can be cancelled so the next queued one starts.
+  const isInFlight = progress.active && !progress.done && !progress.failed && !isDraft;
   const now = useNowMs(progress.done || progress.failed ? 600_000 : 5_000);
   const assets = (job.local_record?.assets ?? []).filter((a) => a?.local_url && !a?.error) as PirateAsset[];
   const promptText = job.prompt || job.request?.prompt || "";
@@ -153,6 +157,18 @@ export const PirateJobCard = memo(function PirateJobCard({ job, characterName, o
               title="Send this draft to the studio to render it."
             >
               ✨ Send to studio
+            </button>
+          )}
+          {isInFlight && onCancel && (
+            <button
+              type="button"
+              onClick={() => {
+                void onCancel(job.id);
+              }}
+              className="mt-2.5 w-full rounded-xl border border-white/12 bg-white/[0.04] px-3 py-1.5 text-[11px] font-semibold text-white/70 transition hover:border-rose-300/40 hover:bg-rose-500/12 hover:text-rose-100"
+              title="Cancel this image and let the next one start."
+            >
+              Cancel
             </button>
           )}
 

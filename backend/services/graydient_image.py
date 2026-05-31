@@ -1397,6 +1397,26 @@ def _attach_output_assets(record: dict[str, Any], response_body: Any, settings: 
             assets.append({"url": url, "error": str(exc), "source": "graydient"})
 
 
+def cancel_pirate_job(job_id: str) -> dict[str, Any]:
+    """Mark a stuck/slow job CANCELLED so it stops blocking the Telegram queue.
+
+    The active-job lock keys off TELEGRAM_SENT/READY/QUEUED/WAITING, so flipping
+    a hung job to CANCELLED frees the next queued job to send. Jobs that already
+    produced a usable result are left untouched.
+    """
+    settings = resolve_graydient_settings()
+    record = _read_job_record(job_id, settings)
+    status = str(record.get("status") or "").upper()
+    assets = record.get("assets") if isinstance(record.get("assets"), list) else []
+    has_assets = any(isinstance(a, dict) and a.get("path") and not a.get("error") for a in assets)
+    if status in {"TELEGRAM_COMPLETE", "IMPORTED"} or has_assets:
+        return record
+    record["status"] = "CANCELLED"
+    record["warning"] = "Cancelled — the next queued image can start now."
+    record.pop("telegram_queue", None)
+    return _write_job_record(record, settings)
+
+
 def refresh_pirate_job(job_id: str) -> dict[str, Any]:
     settings = resolve_graydient_settings()
     record = _read_job_record(job_id, settings)
