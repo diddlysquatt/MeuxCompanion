@@ -326,7 +326,10 @@ function App() {
   const [adultGateAccepted, setAdultGateAccepted] = useState(readAdultGateAccepted);
   // NSFW toggle is shared with backend prompt and image-generation config.
   // Do not overwrite backend settings until local state is initialized.
-  const [nsfwOn, setNsfwOn] = useState<boolean>(() => readStoredNsfwPreference() === "1");
+  // This is an adult companion app, so NSFW is ON by default — only an explicit
+  // stored "0" turns it off. (A fresh/cleared state should NOT silently send
+  // SFW-built prompts with forced clothing + nudity-blocking negatives.)
+  const [nsfwOn, setNsfwOn] = useState<boolean>(() => readStoredNsfwPreference() !== "0");
   const [nsfwConfigReady, setNsfwConfigReady] = useState<boolean>(() => readStoredNsfwPreference() !== null);
   const refreshPirateJobs = useCallback(async () => {
     if (!selectedCharId) return;
