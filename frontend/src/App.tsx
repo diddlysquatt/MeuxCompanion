@@ -1944,6 +1944,22 @@ function App() {
   );
 
 
+  // Auto-import: once a job completes with a usable image, pull it into the Look
+  // Library automatically (once per job) so generating is fully hands-off — no
+  // Look Studio -> Pirate Jobs -> Send -> Import dance.
+  useEffect(() => {
+    pirateJobs.slice(0, 6).forEach((job) => {
+      if (!job?.id || job.imported_asset_id || job.importing) return;
+      if (autoPirateImportRef.current.has(job.id)) return;
+      if (String(job.status || "").toUpperCase() !== "TELEGRAM_COMPLETE") return;
+      const assets = job.local_record?.assets?.filter((asset) => asset.local_url && !asset.error) ?? [];
+      const usableIndex = assets.findIndex((asset) => String(asset.quality_status || "").toLowerCase() === "usable");
+      if (usableIndex < 0) return;
+      autoPirateImportRef.current.add(job.id);
+      void handleImportPirateImageFromChat(job.id, usableIndex, false);
+    });
+  }, [handleImportPirateImageFromChat, pirateJobs]);
+
   const handleApplyOutfit = useCallback(
     async (outfit: AvatarOutfit) => {
       const previewAssetCandidates = [
