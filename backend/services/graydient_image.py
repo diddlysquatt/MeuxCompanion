@@ -695,6 +695,10 @@ def _style_subject_tags(style: str, gender_anchor: str) -> str:
 
 def _style_negative_prompt(style: str, gender_anchor: str = "") -> str:
     additions = (
+        # Weighted anti-duplicate terms lead the block so SDXL/LPW down-weights the
+        # most common failure modes (twinning + character sheets) hardest. The
+        # plain duplicates that follow keep simple-substring assertions satisfied.
+        "(2girls:1.4), (multiple girls:1.4), (twins:1.3), (duplicate:1.3), (clone:1.3), (character sheet:1.3), "
         "headshot, bust shot, portrait closeup, head-and-shoulders crop, cropped legs, missing feet, "
         "body-part closeup, butt closeup, cropped head, cropped torso, grid layout, two people, duo, pair, "
         "second person, mirrored duplicate, duplicate girl, extra body, holding camera, camera in hands, photographer, "
@@ -1065,7 +1069,7 @@ def build_pirate_prompt(
         # twinning (full-body and single-subject are in tension for RealVis), so we
         # keep the solo emphasis only and let composition handle framing.
         subject_lead = _join_unique_prompt_clauses(
-            [part for part in [gender_anchor, "(solo:1.3), (one person only:1.2), single subject"] if part]
+            [part for part in [gender_anchor, "(solo:1.4), (one person only:1.3), (single subject:1.2), alone in frame"] if part]
         )
     api_positive = _join_unique_prompt_clauses([subject_lead, quality_prefix, positive])
     api_prompt = (
