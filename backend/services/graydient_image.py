@@ -39,9 +39,21 @@ GRAYDIENT_NEGATIVE_PROMPT = (
     "distorted mouth, text, watermark, blurry, censored, childlike proportions"
 )
 ANIME_CONCEPT_MARKERS = (
+    # Anime / illustration SDXL families (substring-matched against the concept
+    # token in the prompt). Current as of 2026-05: NoobAI (eps + v-pred),
+    # Illustrious + its merges, Pony v6/v7 and Pony merges, Animagine 4, plus the
+    # popular community Illustrious/Pony merges (WAI, Hassaku, Prefect, etc.).
     "animagine",
     "illustrious",
     "noobai",
+    "noob",
+    "vpred",
+    "v-pred",
+    "wai",
+    "hassaku",
+    "prefect",
+    "plantmilk",
+    "obsession",
     "beautiful-anime",
     "zuki-bestanime",
     "anything-xl",
@@ -53,11 +65,25 @@ ANIME_CONCEPT_MARKERS = (
     "pony-realism",
     "urpm-pony",
     "ponymix",
+    "ponydiffusion",
+    "pony7",
+    "pony-v7",
 )
-SCORE_TAG_CONCEPT_MARKERS = ("noobai", "illustrious", "pony")
+SCORE_TAG_CONCEPT_MARKERS = ("noobai", "noob", "illustrious", "pony", "wai", "hassaku", "prefect")
 SEMI_REAL_CONCEPT_MARKERS = ("realcartoon",)
 SDXL_CONCEPT_MARKERS = ("<sdxl>", "sdxl")
-LIGHT_MODEL_MARKERS = ("realvis4light", "juggernaut11light", "boltning", "lightning", "dmd")
+LIGHT_MODEL_MARKERS = (
+    # Fast low-step models (Lightning / Turbo / Hyper / LCM / DMD): use dpm2m at
+    # low steps + low guidance, refiner allowed (no forced /nofix).
+    "realvis4light",
+    "juggernaut11light",
+    "boltning",
+    "lightning",
+    "turbo",
+    "hyper",
+    "dmd",
+    "lcm",
+)
 _JOB_WRITE_LOCK = threading.Lock()
 
 
@@ -489,6 +515,12 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
     is_semi_real = any(marker in lowered for marker in SEMI_REAL_CONCEPT_MARKERS)
     is_sdxl = any(marker in lowered for marker in SDXL_CONCEPT_MARKERS)
     is_light = any(marker in lowered for marker in LIGHT_MODEL_MARKERS)
+    # clipskip:2 is the "popular safe setting" for SDXL per the Pirate Diffusion
+    # guide; almost every realistic concept they host (RealVis, EpicRealism,
+    # CyberRealistic, Juggernaut...) is SDXL, so default realistic to clipskip 2
+    # unless an explicit SD1.5-only marker is present.
+    is_sd15 = any(marker in lowered for marker in ("sd15", "sd1.5", "<photon", "<epicphotogasm", "realcartoon-real"))
+    realistic_clipskip = None if is_sd15 else 2
     if is_anime:
         quality = (
             "score_9, score_8_up, score_7_up, masterpiece, best quality"
@@ -514,7 +546,7 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
             "nofix": False,
             "steps": 10,
             "guidance": 2.0,
-            "clipskip": 2 if is_sdxl else None,
+            "clipskip": realistic_clipskip,
         }
     if is_semi_real:
         return {
@@ -535,7 +567,7 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
         "nofix": False,
         "steps": 30,
         "guidance": 6.0,
-        "clipskip": 2 if is_sdxl else None,
+        "clipskip": realistic_clipskip,
     }
 
 
