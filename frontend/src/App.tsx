@@ -956,7 +956,7 @@ function App() {
             // Draft by default — nothing fires to the studio until the user
             // presses Send on the job card, so generating never auto-sends.
             // The image menu can opt back into immediate send via autoSend.
-            auto_send: menuOptions?.autoSend ?? false,
+            auto_send: (menuOptions as { autoSend?: boolean } | undefined)?.autoSend ?? false,
             tags: ["chat-request", "pirate", "draft"],
             slot: "fullbody",
             kind: "base",
