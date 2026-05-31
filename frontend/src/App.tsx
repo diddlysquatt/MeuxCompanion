@@ -331,6 +331,18 @@ function App() {
   // SFW-built prompts with forced clothing + nudity-blocking negatives.)
   const [nsfwOn, setNsfwOn] = useState<boolean>(() => readStoredNsfwPreference() !== "0");
   const [nsfwConfigReady, setNsfwConfigReady] = useState<boolean>(() => readStoredNsfwPreference() !== null);
+  // Inline chat cards: only jobs the user generated this session, or jobs
+  // created after the app mounted. Prevents days-old history renders (loaded for
+  // Look Studio) from appearing as "new" images when scrolling the chat.
+  const chatPirateJobs = useMemo(() => {
+    const sessionStart = pirateSessionStartRef.current;
+    return pirateJobs.filter((job) => {
+      if (pirateSessionJobIdsRef.current.has(job.id)) return true;
+      const created = Date.parse(String(job.created_at || ""));
+      return Number.isFinite(created) && created >= sessionStart;
+    });
+  }, [pirateJobs]);
+
   const refreshPirateJobs = useCallback(async () => {
     if (!selectedCharId) return;
     try {
@@ -980,6 +992,9 @@ function App() {
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.detail || `Pirate Diffusion job failed: ${response.status}`);
         const jobId = data.id || data.job_id || "pirate-draft";
+        // Mark this as a job the user generated this session so it shows inline
+        // in chat (history jobs are filtered out of the conversation).
+        if (jobId && jobId !== "pirate-draft") pirateSessionJobIdsRef.current.add(String(jobId));
         setPirateJobs((prev) => [
           normalizePirateJob(data as Record<string, unknown>, {
             kind: "base",
