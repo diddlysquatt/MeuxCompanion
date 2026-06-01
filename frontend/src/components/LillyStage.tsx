@@ -450,10 +450,10 @@ export const LillyStage = memo(function LillyStage({
   }, [onOpenLookStudio]);
 
   return (
-    <section className="relative overflow-hidden rounded-[32px] border border-white/[0.07] bg-[linear-gradient(180deg,rgba(20,14,30,0.85),rgba(10,10,18,0.95))] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] animate-fade-in">
+    <section className="relative flex h-full min-h-[520px] flex-col overflow-hidden rounded-[32px] border border-white/[0.07] bg-[linear-gradient(180deg,rgba(20,14,30,0.85),rgba(10,10,18,0.95))] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] animate-fade-in">
       {/* Ambient backdrop — colors respond to current mood */}
       <div className="pointer-events-none absolute inset-0">
-        <div className="aurora absolute inset-0 animate-aurora opacity-[0.18]" />
+        <div className="aurora absolute inset-0 animate-aurora opacity-[0.26]" />
         <div
           className="absolute -left-12 top-14 h-72 w-72 rounded-full blur-3xl transition-colors duration-[1600ms]"
           style={{ background: moodBlobColor(mood, "primary") }}
@@ -466,9 +466,11 @@ export const LillyStage = memo(function LillyStage({
           className="absolute left-1/3 -bottom-16 h-60 w-60 rounded-full blur-3xl transition-colors duration-[1600ms]"
           style={{ background: moodBlobColor(mood, "accent") }}
         />
+        {/* Soft vignette for depth so the avatar reads as lit from within the scene */}
+        <div className="absolute inset-0 bg-[radial-gradient(120%_90%_at_50%_18%,transparent_42%,rgba(0,0,0,0.45)_100%)]" />
       </div>
 
-      <div className="relative flex flex-col">
+      <div className="relative flex flex-1 flex-col">
         {/* Compact single-row stage header — no duplicate name, minimal chrome.
             The character name lives in the global TopStrip; here we only surface
             mood, expression, tagline, presence, and rendering style. */}
@@ -552,7 +554,7 @@ export const LillyStage = memo(function LillyStage({
 
         {/* Stage canvas — portrait-friendly on desktop, compact+wide on mobile so
             the avatar is visible but the chat below stays dominant. */}
-        <div className="group/stage relative mx-3 mt-3 h-[280px] overflow-hidden rounded-[22px] border border-white/[0.06] bg-[rgba(6,8,14,0.65)] shadow-inner sm:h-[340px] md:mx-auto md:mt-4 md:aspect-[3/4] md:h-auto md:max-w-[520px] md:rounded-[26px] lg:max-w-[560px] xl:max-w-[600px]">
+        <div className="group/stage relative mx-3 mt-3 h-[280px] overflow-hidden rounded-[22px] border border-white/[0.06] bg-[rgba(6,8,14,0.65)] shadow-inner sm:h-[340px] md:mx-auto md:mb-4 md:mt-4 md:h-auto md:min-h-0 md:w-full md:max-w-[560px] md:flex-1 md:rounded-[26px] lg:max-w-[600px] xl:max-w-[640px]">
           <div
             className="absolute inset-0"
             style={{ background: stageBg }}
