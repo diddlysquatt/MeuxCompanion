@@ -5,7 +5,6 @@ import { QuickPrompts } from "./QuickPrompts";
 import { PirateJobCard } from "./chat/PirateJobCard";
 import {
   PIRATE_FRAMING_PROMPTS,
-  PIRATE_STYLE_PRESETS,
   PIRATE_UPSCALE_PRESETS,
   type PirateFraming,
   type PirateImageIntent,
@@ -178,7 +177,6 @@ export const ChatPanel = memo(function ChatPanel({
   const [composerFocused, setComposerFocused] = useState(false);
   const [imageMenuOpen, setImageMenuOpen] = useState(false);
   const [imageIntent, setImageIntent] = useState<PirateImageIntent>("moment");
-  const [imageStyleId, setImageStyleId] = useState("sdxl_character");
   const [imageConceptId, setImageConceptId] = useState("sdxl_base");
   const [imageLoraId, setImageLoraId] = useState("none");
   const [customImageLoras, setCustomImageLoras] = useState("");
@@ -189,6 +187,9 @@ export const ChatPanel = memo(function ChatPanel({
   const [imagePromptDraft, setImagePromptDraft] = useState("");
   const [imagePromptDirty, setImagePromptDirty] = useState(false);
   const [imagePromptDrafting, setImagePromptDrafting] = useState(false);
+  // Remember a hand-edited or character-written prompt so reopening the image
+  // menu restores it instead of wiping it back to the auto-suggestion.
+  const lastUserImagePromptRef = useRef("");
   // Exact-command preview: when enabled, imageRawText is sent to the studio verbatim.
   const [imageAppendIdentity, setImageAppendIdentity] = useState(false);
   const [imageRawCommandEnabled, setImageRawCommandEnabled] = useState(false);
@@ -285,21 +286,22 @@ export const ChatPanel = memo(function ChatPanel({
   const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   const actionTargetLabel = (msg: ChatMessage) => (msg.role === "user" ? "your message" : `${characterName}'s reply`);
   const visiblePirateJobs = pirateJobs.slice(0, 3);
-  const imageStyle = styleById(imageStyleId);
   const imageConcept = conceptPresetById(imageConceptId);
   const imageLora = loraPresetById(imageLoraId);
   const imageUpscale = PIRATE_UPSCALE_PRESETS.find((preset) => preset.id === imageUpscaleId) || PIRATE_UPSCALE_PRESETS[0];
   const imageDefaults = renderDefaultsForConcept(imageConcept);
   const selectedConceptIsAnime = ["illustrious", "animagine", "noobai", "pony", "legacy"].includes(imageConcept.category);
-  const imageStyleUsesWorkflow = imageStyle.route.startsWith("workflow:");
+  // The chosen MODEL/concept drives everything — there is no separate "style
+  // route" picker to confuse people. Pick the prompt grammar (and therefore the
+  // render route) from the concept family.
   const promptStyle =
-    imageStyleUsesWorkflow
-      ? imageStyle
-      : selectedConceptIsAnime
+    selectedConceptIsAnime
       ? styleById("anime_sdxl")
       : imageConcept.category === "semi_real"
         ? styleById("semi_real")
-        : imageStyle;
+        : styleById("realistic_sdxl");
+  const imageStyle = promptStyle;
+  const imageStyleUsesWorkflow = imageStyle.route.startsWith("workflow:");
   const selectedConceptDefaults = imageStyleUsesWorkflow
     ? "Defaults: workflow route uses Pirate's built-in model stack; the model dropdown is ignored for the base workflow."
     : `Defaults: ${imageDefaults.note}`;
@@ -391,12 +393,15 @@ export const ChatPanel = memo(function ChatPanel({
     });
   };
 
+  // The render route is derived from the selected model/concept family.
+  const effectiveRoute: PirateRoute = (imageStyle.route as PirateRoute) ?? "render";
+
   const submitImageMenu = () => {
     const prompt = imagePromptDraft.trim() || suggestedImagePrompt;
     const payload: PirateImageRequestPayload = {
       prompt,
       intent: imageIntent,
-      route: imageStyle.route as PirateRoute,
+      route: effectiveRoute,
       styleId: imageStyle.id,
       conceptId: imageConcept.id,
       loraId: imageLora.id,
@@ -431,7 +436,7 @@ export const ChatPanel = memo(function ChatPanel({
       const command = await onBuildExactCommand({
         prompt: imagePromptDraft.trim() || suggestedImagePrompt,
         intent: imageIntent,
-        route: imageStyle.route as PirateRoute,
+        route: effectiveRoute,
         styleId: imageStyle.id,
         conceptId: imageConcept.id,
         loraId: imageLora.id,
@@ -468,6 +473,7 @@ export const ChatPanel = memo(function ChatPanel({
         if (!draft) return;
         setImagePromptDraft(draft);
         setImagePromptDirty(true);
+        lastUserImagePromptRef.current = draft;
       })
       .finally(() => setImagePromptDrafting(false));
   };
@@ -1075,6 +1081,7 @@ export const ChatPanel = memo(function ChatPanel({
                 onChange={(event) => {
                   setImagePromptDirty(true);
                   setImagePromptDraft(event.target.value);
+                  lastUserImagePromptRef.current = event.target.value;
                 }}
                 rows={3}
                 placeholder={`e.g. ${characterName} laughing in a sunlit kitchen, cozy morning light`}
@@ -1130,18 +1137,21 @@ export const ChatPanel = memo(function ChatPanel({
                 onClick={draftImagePromptFromCompanion}
                 disabled={!onDraftPiratePrompt || imagePromptDrafting}
                 className="lilly-chip"
+                title={`Have ${characterName} write a detailed prompt from the conversation. It stays here so you can tweak it.`}
               >
-                {imagePromptDrafting ? "Drafting…" : `Let ${characterName} write it`}
+                {imagePromptDrafting ? "Writing…" : `✨ Let ${characterName} write it`}
               </button>
               <button
                 type="button"
                 onClick={() => {
+                  lastUserImagePromptRef.current = "";
                   setImagePromptDirty(false);
                   setImagePromptDraft(suggestedImagePrompt);
                 }}
                 className="lilly-chip"
+                title="Reset the prompt box to an auto-suggestion built from your last chat message + the settings below."
               >
-                Rebuild from chat
+                Reset from chat
               </button>
             </div>
 
@@ -1212,29 +1222,13 @@ export const ChatPanel = memo(function ChatPanel({
               </button>
             )}
 
-            {/* Tier 2 — advanced controls, collapsed by default */}
-            <details className="group mt-3">
-              <summary className="lilly-chip list-none [&::-webkit-details-marker]:hidden">Advanced options ▾</summary>
-              <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
-                <label className="t-eyebrow text-white/45">
-                  Style route
-                  <select value={imageStyleId} onChange={(event) => setImageStyleId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
-                    {PIRATE_STYLE_PRESETS.map((preset) => (
-                      <option key={preset.id} value={preset.id}>{preset.label}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="t-eyebrow text-white/45">
-                  Finish
-                  <select value={imageUpscaleId} onChange={(event) => setImageUpscaleId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
-                    {PIRATE_UPSCALE_PRESETS.map((preset) => (
-                      <option key={preset.id} value={preset.id}>{preset.label}</option>
-                    ))}
-                  </select>
-                </label>
+            {/* Model + finish + LoRAs — always visible (no Advanced disclosure) */}
+            <div className="mt-3 border-t border-white/8 pt-3">
+              <div className="t-eyebrow text-white/45">Model &amp; finish</div>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <label className="t-eyebrow text-white/45 sm:col-span-2">
-                  Model / concept
-                  <select value={imageConceptId} onChange={(event) => setImageConceptId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-cyan-300/25 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-cyan-50 outline-none">
+                  Model
+                  <select value={imageConceptId} onChange={(event) => setImageConceptId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-cyan-300/25 bg-[#08121a] px-3 py-2.5 text-[13px] normal-case tracking-normal text-cyan-50 outline-none">
                     {PIRATE_CONCEPT_GROUPS.map((group) => {
                       const concepts = PIRATE_CONCEPT_PRESETS.filter((preset) => preset.category === group.id);
                       if (!concepts.length) return null;
@@ -1242,12 +1236,20 @@ export const ChatPanel = memo(function ChatPanel({
                         <optgroup key={group.id} label={group.label}>
                           {concepts.map((preset) => (
                             <option key={preset.id} value={preset.id}>
-                              {preset.label} - {preset.tokens.join(" ")}
+                              {preset.label}
                             </option>
                           ))}
                         </optgroup>
                       );
                     })}
+                  </select>
+                </label>
+                <label className="t-eyebrow text-white/45 sm:col-span-2">
+                  Finish
+                  <select value={imageUpscaleId} onChange={(event) => setImageUpscaleId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
+                    {PIRATE_UPSCALE_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>{preset.label}</option>
+                    ))}
                   </select>
                 </label>
                 <label className="t-eyebrow text-white/45 sm:col-span-2">
@@ -1282,14 +1284,12 @@ export const ChatPanel = memo(function ChatPanel({
                   </span>
                 </label>
               </div>
-              <div className="mt-2 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 t-micro leading-relaxed">
-                <span className="font-semibold text-white/75">
-                  Reference: {imageUseReference ? pirateReferenceLabel : "off — text-to-image prompt only"}.
-                </span>{" "}
-                {promptStyle.id !== imageStyle.id ? `${promptStyle.label} prompt shape applied for this concept. ` : ""}
-                {imageStyle.note} Selected concept: {imageConcept.tokens.join(" ")}. {selectedConceptDefaults} Extra LoRAs stack as angle-bracket concepts; keep weights low to avoid identity drift. Text-only renders cannot fully lock a face; reference edit jobs still need Full file/HighDef before saving. {imageLora.note} {imageUpscale.note}
+              <div className="mt-2 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 t-micro leading-relaxed text-white/55">
+                <span className="font-semibold text-white/75">{imageConcept.label}</span>
+                {imageConcept.tokens.length ? <> — concept {imageConcept.tokens.join(" ")}</> : null}. {selectedConceptDefaults}{" "}
+                Reference: {imageUseReference ? pirateReferenceLabel : "off — text-to-image only"}. {imageLora.note} {imageUpscale.note}
               </div>
-            </details>
+            </div>
           </div>
         )}
 
@@ -1300,8 +1300,16 @@ export const ChatPanel = memo(function ChatPanel({
               setImageMenuOpen((value) => {
                 const next = !value;
                 if (next) {
-                  setImagePromptDirty(false);
-                  setImagePromptDraft(suggestedImagePrompt);
+                  // Restore a previously written/edited prompt; only fall back to
+                  // the auto-suggestion if the user never wrote one.
+                  const saved = lastUserImagePromptRef.current.trim();
+                  if (saved) {
+                    setImagePromptDirty(true);
+                    setImagePromptDraft(saved);
+                  } else {
+                    setImagePromptDirty(false);
+                    setImagePromptDraft(suggestedImagePrompt);
+                  }
                 }
                 return next;
               });
