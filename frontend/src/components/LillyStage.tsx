@@ -554,12 +554,28 @@ export const LillyStage = memo(function LillyStage({
 
         {/* Stage canvas — portrait-friendly on desktop, compact+wide on mobile so
             the avatar is visible but the chat below stays dominant. */}
-        <div className="group/stage relative mx-3 mt-3 h-[280px] overflow-hidden rounded-[22px] border border-white/[0.06] bg-[rgba(6,8,14,0.65)] shadow-inner sm:h-[340px] md:mx-auto md:mb-4 md:mt-4 md:h-auto md:min-h-0 md:w-full md:max-w-[560px] md:flex-1 md:rounded-[26px] lg:max-w-[600px] xl:max-w-[640px]">
+        <div
+          className={`group/stage relative mx-3 mt-3 h-[280px] overflow-hidden rounded-[22px] border bg-[rgba(6,8,14,0.65)] shadow-inner transition-[box-shadow,border-color] duration-500 sm:h-[340px] md:mx-auto md:mb-4 md:mt-4 md:h-auto md:min-h-0 md:w-full md:max-w-[560px] md:flex-1 md:rounded-[26px] lg:max-w-[600px] xl:max-w-[640px] ${
+            voicePresence
+              ? "border-rose-300/40 shadow-[0_0_60px_-12px_rgba(255,94,143,0.55),inset_0_0_0_1px_rgba(255,94,143,0.18)]"
+              : listening
+                ? "border-cyan-300/35 shadow-[0_0_52px_-14px_rgba(56,212,239,0.45)]"
+                : "border-white/[0.06]"
+          }`}
+        >
           <div
             className="absolute inset-0"
             style={{ background: stageBg }}
             aria-hidden
           />
+          {/* Speaking "breath": a soft rose glow rising from the base while the
+              character talks, so the stage feels alive and tied to her voice. */}
+          {voicePresence && (
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-1/3 animate-pulse bg-[linear-gradient(0deg,rgba(255,94,143,0.22),transparent)]"
+              aria-hidden
+            />
+          )}
           {onOpenLookStudio && (
             <button
               type="button"
