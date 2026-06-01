@@ -119,6 +119,7 @@ const PIRATE_CONCEPT_GROUPS: Array<{ id: PirateConceptCategory; label: string }>
   { id: "pony", label: "Pony / hybrid" },
   { id: "realistic", label: "Realistic SDXL" },
   { id: "semi_real", label: "Semi-real" },
+  { id: "flux", label: "Flux" },
   { id: "detailer", label: "Detail helpers" },
   { id: "legacy", label: "Older fallback" },
 ];
