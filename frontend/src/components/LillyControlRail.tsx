@@ -732,14 +732,48 @@ export const LillyControlRail = memo(function LillyControlRail({
                   Fresh Start
                 </button>
               </div>
+
+              {/* Live relationship readout — makes Presence feel connected to the
+                  character's evolving state instead of being a bare settings strip. */}
+              {state && (
+                <div className="rounded-xl border border-rose-300/15 bg-[radial-gradient(120%_120%_at_0%_0%,rgba(255,94,143,0.08),transparent_60%)] px-3 py-2.5">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
+                      {characterName ? `${characterName} feels` : "Feeling"}
+                    </span>
+                    {state.mood && (
+                      <span className="rounded-full border border-rose-300/30 bg-rose-500/15 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-rose-100">
+                        {state.mood}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    {([
+                      { key: "affection", label: "Affection", value: state.affection, color: "from-rose-400 to-pink-300" },
+                      { key: "trust", label: "Trust", value: state.trust, color: "from-violet-400 to-rose-300" },
+                      { key: "energy", label: "Energy", value: state.energy, color: "from-amber-300 to-rose-300" },
+                    ] as const).map((meter) => {
+                      const pct = Math.max(0, Math.min(100, Math.round((meter.value ?? 0) * 100)));
+                      return (
+                        <div key={meter.key} className="flex items-center gap-2">
+                          <span className="w-[58px] shrink-0 text-[9px] font-semibold uppercase tracking-[0.14em] text-white/45">{meter.label}</span>
+                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                            <span className={`block h-full rounded-full bg-gradient-to-r ${meter.color} transition-all duration-500`} style={{ width: `${pct}%` }} />
+                          </div>
+                          <span className="w-7 shrink-0 text-right text-[9px] tabular-nums text-white/40">{pct}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {state.relationship_summary && (
+                    <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-white/50">{state.relationship_summary}</p>
+                  )}
+                </div>
+              )}
+
               <div>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <div className="section-label">Tone</div>
-                  {state?.mood && (
-                    <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-white/45">
-                      {state.mood}
-                    </span>
-                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {TONE_MODES.map((option) => {
