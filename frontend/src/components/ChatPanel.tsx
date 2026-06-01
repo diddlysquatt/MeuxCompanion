@@ -178,7 +178,9 @@ export const ChatPanel = memo(function ChatPanel({
   const [composerFocused, setComposerFocused] = useState(false);
   const [imageMenuOpen, setImageMenuOpen] = useState(false);
   const [imageIntent, setImageIntent] = useState<PirateImageIntent>("moment");
-  const [imageConceptId, setImageConceptId] = useState("sdxl_base");
+  // Default to a strong photoreal model (RealVisXL V5) — not the weak generic
+  // <sdxl> base, which produced flat/uncanny results.
+  const [imageConceptId, setImageConceptId] = useState("realvis");
   const [imageLoraId, setImageLoraId] = useState("none");
   const [customImageLoras, setCustomImageLoras] = useState("");
   const [imageCount, setImageCount] = useState(1);
