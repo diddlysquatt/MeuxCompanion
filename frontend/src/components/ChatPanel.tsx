@@ -704,23 +704,22 @@ export const ChatPanel = memo(function ChatPanel({
                   <button type="button" onClick={() => sendPirateReplyCommand(selectedConceptIsAnime ? "/facelift /anime" : "/facelift /photo")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} title="Refine the face." className="lilly-chip disabled:opacity-35">
                     Facelift
                   </button>
+                  {/* SUPIR is the strongest creative upscaler — surface it directly, one click. */}
                   <button
                     type="button"
-                    onClick={() => {
-                      setImageIntent("upscale");
-                      setImageMenuOpen(true);
-                      setSelectedPirateImage(null);
-                    }}
-                    className="lilly-chip"
+                    onClick={() => sendPirateReplyCommand("/workflow /run:upscale-supir")}
+                    disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)}
+                    title="High-quality creative upscale (SUPIR workflow)."
+                    className="lilly-chip lilly-chip-active disabled:opacity-35"
                   >
-                    Upscale options
+                    ⤴ Upscale (SUPIR)
                   </button>
                   <details className="group relative">
-                    <summary className="lilly-chip list-none [&::-webkit-details-marker]:hidden">Advanced ▾</summary>
+                    <summary className="lilly-chip list-none [&::-webkit-details-marker]:hidden">More upscalers ▾</summary>
                     <div className="absolute right-0 z-10 mt-1.5 flex w-max flex-col gap-1 rounded-xl border border-white/12 bg-[#0c1018] p-1.5 shadow-xl">
-                      <button type="button" onClick={() => sendPirateReplyCommand("/workflow /run:upscale-supir")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} className="lilly-chip justify-start disabled:opacity-35">SUPIR upscaler</button>
-                      <button type="button" onClick={() => sendPirateReplyCommand("/workflow /run:upscale-remacri")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} className="lilly-chip justify-start disabled:opacity-35">Remacri upscaler</button>
-                      <button type="button" onClick={() => sendPirateReplyCommand("/workflow /run:upscale-srpo")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} className="lilly-chip justify-start disabled:opacity-35">SRPO upscaler</button>
+                      <button type="button" onClick={() => sendPirateReplyCommand("/workflow /run:upscale-remacri")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} className="lilly-chip justify-start disabled:opacity-35">Remacri (clean enlarge)</button>
+                      <button type="button" onClick={() => sendPirateReplyCommand("/workflow /run:upscale-srpo")} disabled={!onPirateReplyCommand || Boolean(pirateReplyBusy)} className="lilly-chip justify-start disabled:opacity-35">SRPO (low-change)</button>
+                      <button type="button" onClick={() => { setImageIntent("upscale"); setImageMenuOpen(true); setSelectedPirateImage(null); }} className="lilly-chip justify-start">All upscale options…</button>
                     </div>
                   </details>
                 </div>
