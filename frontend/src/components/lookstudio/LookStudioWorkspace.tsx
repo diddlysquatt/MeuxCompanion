@@ -323,38 +323,34 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
 
   useEffect(() => {
     if (!open) return undefined;
-    const controller = new AbortController();
-    setRouteLoading(true);
+    // Image generation is Pirate Diffusion only — there is no separate provider
+    // route to resolve, so we synthesize a ready Pirate route locally instead of
+    // calling the removed /api/avatar/route-summary endpoint (which 405s).
     setRouteError(null);
-    (async () => {
-      try {
-        const response = await fetch("/api/avatar/route-summary", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            job_type: workshopMode,
-            character_id: characterId,
-            nsfw: nsfwOn,
-            base_model: activeProviderEndpoint,
-            input_asset_id: routeInputAssetId,
-            loras: routeLoraPayload,
-            destination: "Drafts",
-          }),
-        });
-        const data = (await response.json().catch(() => ({}))) as { route?: ResolvedGenerationRoute; detail?: string };
-        if (!response.ok || !data.route) throw new Error(data.detail || "Route resolver unavailable");
-        setResolvedRoute(data.route);
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setResolvedRoute(null);
-        setRouteError(error instanceof Error ? error.message : "Route resolver unavailable");
-      } finally {
-        if (!controller.signal.aborted) setRouteLoading(false);
-      }
-    })();
-    return () => controller.abort();
-  }, [activeProviderEndpoint, characterId, nsfwOn, open, routeInputAssetId, routeLoraKey, routeLoraPayload, workshopMode]);
+    setResolvedRoute({
+      job_type: workshopMode,
+      character_id: characterId,
+      provider: "graydient",
+      endpoint: activeProviderEndpoint || "graydient:render",
+      model: activeProviderEndpoint || "graydient:render",
+      input_source: workshopMode,
+      reference_image_support: true,
+      reference_image: routeInputAssetId ? { asset_id: routeInputAssetId } : null,
+      requested_adult_state: nsfwOn,
+      adult_support: "supported",
+      lora_support: true,
+      loras_sent: [],
+      loras_ignored: [],
+      destination: "Look Library",
+      fallback: [],
+      refusal_risk: "low",
+      warnings: [],
+      route_ready: true,
+      provider_key_configured: true,
+    });
+    setRouteLoading(false);
+    return undefined;
+  }, [activeProviderEndpoint, nsfwOn, open, routeInputAssetId, routeLoraKey, routeLoraPayload, workshopMode]);
 
   useEffect(() => {
     setSelectedExpressionKey("neutral");
