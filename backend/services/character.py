@@ -77,7 +77,9 @@ def _normalize_config_character(record: dict) -> dict:
     live2d_model = str(record.get("live2d_model") or record.get("avatar_model") or "haru").strip() or "haru"
     default_emotion = str(record.get("default_emotion") or "neutral").strip() or "neutral"
 
-    system_prompt = str(record.get("system_prompt") or "").strip()
+    # The explicitly authored prompt (may be empty when auto-build is in effect).
+    system_prompt_raw = str(record.get("system_prompt") or "").strip()
+    system_prompt = system_prompt_raw
     if not system_prompt:
         prompt_parts = [seed_identity_text]
         if tone_blurb:
@@ -103,6 +105,7 @@ def _normalize_config_character(record: dict) -> dict:
         "voice": voice,
         "default_emotion": default_emotion,
         "system_prompt": system_prompt,
+        "system_prompt_raw": system_prompt_raw,
         "prompt_sections": prompt_sections,
         "source_type": CONFIG_SOURCE_TYPE,
         "raw_content": system_prompt,
@@ -297,6 +300,7 @@ def list_characters() -> list[dict]:
             "short_summary": character.get("short_summary", ""),
             "adult_confirmed": bool(character.get("adult_confirmed")),
             "source_type": character["source_type"],
+            "system_prompt": str(character.get("system_prompt_raw") or "").strip(),
             **_with_dossier_public_fields(character),
         }
 
@@ -414,6 +418,7 @@ def update_config_character_dossier(
     voice_notes: str | None = None,
     private_creator_notes: str | None = None,
     identity_lora: str | None = None,
+    system_prompt: str | None = None,
 ) -> dict:
     records = _load_config_character_records()
     normalized_target = _slugify(character_id)
@@ -441,6 +446,8 @@ def update_config_character_dossier(
             record["short_summary"] = str(short_summary).strip()
         if adult_confirmed is not None:
             record["adult_confirmed"] = bool(adult_confirmed)
+        if system_prompt is not None:
+            record["system_prompt"] = str(system_prompt).strip()
         text_updates = {
             "personality": personality,
             "speech_style": speech_style,

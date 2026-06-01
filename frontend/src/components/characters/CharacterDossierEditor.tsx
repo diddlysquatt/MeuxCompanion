@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { AvatarAsset, Character, ShadowMemoryProfile } from "../../types";
 import { characterInitial, resolveCharacterPortrait, summarizeCharacterAssets } from "./characterLibraryUtils";
 
-type DossierTab = "identity" | "personality" | "visuals" | "voice" | "memory" | "state" | "prompt";
+type DossierTab = "identity" | "system_prompt" | "personality" | "visuals" | "voice" | "memory" | "state" | "prompt";
 type DossierTextKey =
   | "personality"
   | "speech_style"
@@ -27,6 +27,7 @@ interface CharacterDossierEditorProps {
 
 const TABS: { id: DossierTab; label: string }[] = [
   { id: "identity", label: "Identity" },
+  { id: "system_prompt", label: "System Prompt" },
   { id: "personality", label: "Personality" },
   { id: "visuals", label: "Visuals" },
   { id: "voice", label: "Voice" },
@@ -60,6 +61,7 @@ export function CharacterDossierEditor({
   const [name, setName] = useState("");
   const [tags, setTags] = useState("");
   const [shortSummary, setShortSummary] = useState("");
+  const [systemPrompt, setSystemPrompt] = useState("");
   const [adultConfirmed, setAdultConfirmed] = useState(false);
   const [dossierText, setDossierText] = useState<Record<DossierTextKey, string>>(EMPTY_DOSSIER_TEXT);
   const [saving, setSaving] = useState(false);
@@ -74,6 +76,7 @@ export function CharacterDossierEditor({
     setName(character.name);
     setTags((character.tags ?? []).join(", "));
     setShortSummary(character.short_summary ?? "");
+    setSystemPrompt(character.system_prompt ?? "");
     setAdultConfirmed(Boolean(character.adult_confirmed));
     setDossierText({
       personality: character.personality ?? "",
@@ -142,6 +145,7 @@ export function CharacterDossierEditor({
           name,
           tags: tags.split(",").map((tag) => tag.trim()).filter(Boolean),
           short_summary: shortSummary,
+          system_prompt: systemPrompt,
           adult_confirmed: adultConfirmed,
           ...dossierText,
         }),
@@ -231,15 +235,23 @@ export function CharacterDossierEditor({
                   />
                 </label>
                 <label className="grid gap-1.5">
-                  <span className="section-label">Short summary</span>
+                  <span className="section-label">Short description (card blurb)</span>
                   <textarea
-                    rows={4}
+                    rows={3}
                     value={shortSummary}
                     onChange={(event) => setShortSummary(event.target.value)}
                     disabled={!editable}
                     className="lilly-input resize-none"
-                    placeholder="One concise character card summary."
+                    placeholder="One short line shown on the character card — e.g. 'Late-night flirty companion'."
                   />
+                  <span className="text-xs leading-relaxed text-white/45">
+                    This is just a tag-line for the card. The actual instructions {character.name} follows live in the System Prompt tab.
+                  </span>
+                  {shortSummary.trim().length > 400 && (
+                    <span className="rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100">
+                      This looks like a full prompt — consider moving it to the System Prompt tab.
+                    </span>
+                  )}
                 </label>
                 <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3">
                   <span>
@@ -279,6 +291,18 @@ export function CharacterDossierEditor({
                 </button>
               </aside>
             </div>
+          )}
+
+          {tab === "system_prompt" && (
+            <SystemPromptTab
+              characterName={character.name}
+              editable={editable}
+              saving={saving}
+              notice={notice}
+              value={systemPrompt}
+              onChange={setSystemPrompt}
+              onSave={() => void saveDossier()}
+            />
           )}
 
           {tab === "personality" && (
@@ -573,6 +597,69 @@ function MemoryOwnershipTab({
       )}
 
       <DossierFact label="Visible memory entries" value={`${memoryCount}`} />
+    </section>
+  );
+}
+
+function SystemPromptTab({
+  characterName,
+  editable,
+  saving,
+  notice,
+  value,
+  onChange,
+  onSave,
+}: {
+  characterName: string;
+  editable: boolean;
+  saving: boolean;
+  notice: string | null;
+  value: string;
+  onChange: (value: string) => void;
+  onSave: () => void;
+}) {
+  return (
+    <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_260px]">
+      <div className="space-y-3">
+        <label className="grid gap-1.5">
+          <span className="section-label">System Prompt — the actual instructions this character follows</span>
+          <span className="text-xs leading-relaxed text-white/50">
+            This is the real prompt sent to the model. Write {characterName}&apos;s personality, rules, and roleplay framing here.
+            Leave blank to auto-build from the identity fields.
+          </span>
+          <textarea
+            rows={16}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            disabled={!editable}
+            className="lilly-input resize-y font-mono text-sm leading-relaxed"
+            placeholder={`You are ${characterName}, ...\n\nDescribe who this character is, how they speak, what they want, and any rules or boundaries the model must follow.`}
+          />
+        </label>
+        {notice && (
+          <div className="rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-sm text-white/65">
+            {notice}
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={saving || !editable}
+          className="lilly-btn lilly-btn-primary w-full !text-[11px] disabled:opacity-45"
+        >
+          {saving ? "Saving..." : editable ? "Save Dossier" : "Read Only Source"}
+        </button>
+      </div>
+      <aside className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.025] p-4">
+        <div className="section-label">Authoritative Prompt</div>
+        <p className="text-xs leading-relaxed text-white/55">
+          This field takes priority. When it has content, it is used verbatim as the character&apos;s persona body — the
+          Identity, Personality and other tabs are only used to auto-build a prompt when this is left blank.
+        </p>
+        <p className="text-xs leading-relaxed text-white/45">
+          The image / visual identity is configured separately and is not affected by this prompt.
+        </p>
+      </aside>
     </section>
   );
 }

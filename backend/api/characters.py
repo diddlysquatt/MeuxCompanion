@@ -47,6 +47,7 @@ def _public_character(character: dict) -> dict:
         "short_summary": character.get("short_summary", ""),
         "adult_confirmed": bool(character.get("adult_confirmed")),
         "source_type": character.get("source_type"),
+        "system_prompt": str(character.get("system_prompt_raw") or "").strip(),
     }
     for field in DOSSIER_TEXT_FIELDS:
         body[field] = str(character.get(field) or "").strip()
@@ -206,6 +207,7 @@ class UpdateCharacterDossierRequest(BaseModel):
     voice_notes: Optional[str] = None
     private_creator_notes: Optional[str] = None
     identity_lora: Optional[str] = None
+    system_prompt: Optional[str] = None
 
 
 @router.post("/api/characters/create")
@@ -282,6 +284,7 @@ def update_character_dossier_endpoint(character_id: str, body: UpdateCharacterDo
             voice_notes=body.voice_notes,
             private_creator_notes=body.private_creator_notes,
             identity_lora=body.identity_lora,
+            system_prompt=body.system_prompt,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
