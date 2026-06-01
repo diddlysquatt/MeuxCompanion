@@ -21,7 +21,6 @@ class LillySettingsTests(unittest.TestCase):
         self.assertIn("openclaw", config)
         self.assertIn("supermemory", config)
         self.assertIn("mempalace", config)
-        self.assertIn("voice_realtime", config)
         self.assertNotIn("runpod", config)
         self.assertIn("avatar", config)
         self.assertIn("experience", config)
@@ -45,9 +44,6 @@ class LillySettingsTests(unittest.TestCase):
         self.assertTrue(config["mempalace"]["auto_export"])
         self.assertFalse(config["mempalace"]["auto_mine"])
         self.assertEqual(config["mempalace"]["export_filename"], "mempalace_export.md")
-        self.assertFalse(config["voice_realtime"]["enabled"])
-        self.assertEqual(config["voice_realtime"]["provider"], "xai")
-        self.assertEqual(config["voice_realtime"]["model"], "grok-voice-think-fast-1.0")
         self.assertEqual(config["avatar"]["provider"], "graydient")
         self.assertEqual(config["llm"]["provider"], "deepseek")
         self.assertEqual(config["llm"]["base_url"], "https://api.deepseek.com")
@@ -60,14 +56,12 @@ class LillySettingsTests(unittest.TestCase):
             {
                 "openclaw": {"gateway_token": "supersecrettoken1234"},
                 "supermemory": {"api_key": "sm_abcdefghijklmnopqrstuvwxyz"},
-                "voice_realtime": {"api_key": "xai_abcdefghijklmnopqrstuvwxyz"},
                 "graydient": {"api_key": "gd_abcdefghijklmnopqrstuvwxyz"},
             }
         )
 
         self.assertEqual(masked["openclaw"]["gateway_token"], "supe...1234")
         self.assertEqual(masked["supermemory"]["api_key"], "sm_a...wxyz")
-        self.assertEqual(masked["voice_realtime"]["api_key"], "xai_...wxyz")
         self.assertEqual(masked["graydient"]["api_key"], "gd_a...wxyz")
 
     def test_settings_endpoint_round_trips_lilly_sections(self):
@@ -238,101 +232,8 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(masked["llm_providers"]["openai"]["api_key"], "open...cret")
         self.assertEqual(masked["llm_providers"]["deepseek"]["api_key"], "deep...cret")
         self.assertEqual(masked["llm_providers"]["openrouter"]["api_key"], "open...cret")
-        self.assertEqual(masked["voice_realtime"]["api_key"], "xai-...cret")
         self.assertEqual(masked["graydient"]["api_key"], "gray...cret")
         self.assertEqual(config["llm_providers"]["deepseek"]["model"], "deepseek-v4-flash")
-
-    def test_realtime_voice_status_and_missing_key_session(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_path = Path(tmpdir) / "config.json"
-            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
-                "os.environ",
-                {"XAI_API_KEY": "", "LILLY_XAI_API_KEY": ""},
-                clear=False,
-            ):
-                client = TestClient(main_app.app)
-                status = client.get("/api/voice/realtime/status").json()
-                self.assertFalse(status["configured"])
-                self.assertEqual(status["model"], "grok-voice-think-fast-1.0")
-
-                response = client.post("/api/voice/realtime/xai/session")
-                self.assertEqual(response.status_code, 400)
-
-    def test_realtime_voice_status_inherits_saved_xai_tts_key(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_path = Path(tmpdir) / "config.json"
-            config_path.write_text(
-                json.dumps(
-                    {
-                        "tts": {"provider": "xai_tts", "voice": "eve", "api_key": "xai-tts-secret"},
-                        "voice_realtime": {"provider": "xai", "api_key": ""},
-                    }
-                ),
-                encoding="utf-8",
-            )
-            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
-                "os.environ",
-                {"XAI_API_KEY": "", "LILLY_XAI_API_KEY": ""},
-                clear=False,
-            ):
-                client = TestClient(main_app.app)
-                status = client.get("/api/voice/realtime/status").json()
-                masked = config_service.mask_config(config_service.load_config())
-
-        self.assertTrue(status["configured"])
-        self.assertTrue(status["has_api_key"])
-        self.assertEqual(masked["voice_realtime"]["api_key"], "xai-...cret")
-
-    def test_realtime_voice_status_normalizes_non_voice_chat_model(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_path = Path(tmpdir) / "config.json"
-            config_path.write_text(
-                json.dumps(
-                    {
-                        "voice_realtime": {
-                            "provider": "xai",
-                            "api_key": "xai-secret",
-                            "model": "x-ai/grok-4.3",
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
-                "os.environ",
-                {"XAI_API_KEY": "", "LILLY_XAI_API_KEY": ""},
-                clear=False,
-            ):
-                client = TestClient(main_app.app)
-                status = client.get("/api/voice/realtime/status").json()
-
-        self.assertEqual(status["model"], "grok-voice-think-fast-1.0")
-        self.assertIn("requires an xAI voice model", status["model_warning"])
-
-    def test_realtime_voice_session_uses_xai_ephemeral_token(self):
-        class FakeResponse:
-            def raise_for_status(self):
-                return None
-
-            def json(self):
-                return {"value": "ephemeral-token"}
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_path = Path(tmpdir) / "config.json"
-            with patch.object(config_service, "CONFIG_PATH", config_path), patch.dict(
-                "os.environ",
-                {"XAI_API_KEY": "xai-secret"},
-                clear=False,
-            ), patch("backend.services.realtime_voice.requests.post", return_value=FakeResponse()) as post_mock:
-                client = TestClient(main_app.app)
-                response = client.post("/api/voice/realtime/xai/session")
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["provider"], "xai")
-        self.assertEqual(body["browser_protocol_prefix"], "xai-client-secret.")
-        self.assertIn("grok-voice-think-fast-1.0", body["websocket_url"])
-        self.assertEqual(post_mock.call_args.kwargs["json"], {"expires_after": {"seconds": 300}})
 
     # Image generation now runs exclusively through chat /render (Pirate Diffusion).
     # The legacy FAL/RunPod generation endpoints return a structured "moved" response.

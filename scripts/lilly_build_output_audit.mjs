@@ -26,9 +26,9 @@ const EXPECTED_SINGLETON_FAMILIES = [
   "GLTFLoader",
 ];
 // Recalibrated 2026-05-29: the main chunk had drifted to ~480KB on this branch.
-// Lazy-loading the character library modal and the realtime voice client brought
-// it back down to ~432KB; this ceiling guards against future regressions while
-// reflecting the current reviewed first-paint feature set.
+// Lazy-loading the character library modal brought it back down to ~432KB; this
+// ceiling guards against future regressions while reflecting the current reviewed
+// first-paint feature set.
 const MAX_MAIN_CHUNK_BYTES = 440_000;
 const MAX_CHUNK_BYTES = 600_000;
 

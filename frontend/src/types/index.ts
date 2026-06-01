@@ -424,16 +424,6 @@ export interface LillySettings {
     auto_mine: boolean;
     export_filename: string;
   };
-  voice_realtime?: {
-    enabled: boolean;
-    provider: string;
-    model: string;
-    voice: string;
-    api_key?: string | null;
-    websocket_url: string;
-    ephemeral_token_ttl_seconds: number;
-    turn_detection: string;
-  };
   graydient?: {
     enabled: boolean;
     configured?: boolean;

@@ -9,7 +9,6 @@ import type {
   ShadowMemoryNote,
 } from "../types";
 import { CharacterSwitcher } from "./rail/CharacterSwitcher";
-import { VoiceSessionPanel } from "./voice/VoiceSessionPanel";
 
 const MemoryStatePanel = lazy(() => import("./MemoryStatePanel").then((m) => ({ default: m.MemoryStatePanel })));
 
@@ -69,7 +68,6 @@ const REPLY_MODES = [
   { id: "text", label: "Text Chat", shortLabel: "Text", hint: "Typed chat with silent text replies" },
   { id: "voice", label: "Spoken Reply", shortLabel: "Spoken", hint: "Typed chat with generated TTS replies" },
   { id: "auto_voice", label: "Push-to-Talk", shortLabel: "PTT", hint: "Mic input with spoken replies after voice input" },
-  { id: "live_voice", label: "Live Voice", shortLabel: "Live", hint: "Realtime xAI voice session when configured" },
 ];
 
 const TTS_PROVIDER_OPTIONS = [
@@ -227,15 +225,6 @@ interface OpenClawActivityItem {
   title?: string;
 }
 
-interface RealtimeVoiceStatus {
-  enabled: boolean;
-  configured: boolean;
-  has_api_key: boolean;
-  provider: string;
-  model: string;
-  voice: string;
-}
-
 function searchMemory(profile: ShadowMemoryProfile | null, query: string): MemorySearchHit[] {
   const term = query.trim().toLowerCase();
   if (!term || !profile) return [];
@@ -306,16 +295,6 @@ export const LillyControlRail = memo(function LillyControlRail({
   const [voiceNotice, setVoiceNotice] = useState<{ kind: "info" | "success" | "error"; message: string } | null>(null);
   const [openClawActivity, setOpenClawActivity] = useState<OpenClawActivityItem[]>([]);
   const [openClawActivityState, setOpenClawActivityState] = useState<"idle" | "loading" | "ok" | "err">("idle");
-  const [realtimeVoiceStatus, setRealtimeVoiceStatus] = useState<RealtimeVoiceStatus | null>(null);
-  const [realtimeModelDraft, setRealtimeModelDraft] = useState(settings?.voice_realtime?.model ?? "grok-voice-think-fast-1.0");
-  const [realtimeVoiceDraft, setRealtimeVoiceDraft] = useState(settings?.voice_realtime?.voice ?? "eve");
-  const [realtimeKeyDraft, setRealtimeKeyDraft] = useState("");
-  const [showRealtimeKey, setShowRealtimeKey] = useState(false);
-  const [realtimeSaveState, setRealtimeSaveState] = useState<"idle" | "saving" | "ok" | "err">("idle");
-  const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedMicId, setSelectedMicId] = useState("");
-  const [vadSensitivity, setVadSensitivity] = useState(0.55);
-  const [liveTranscriptEnabled, setLiveTranscriptEnabled] = useState(true);
   const [mempalaceSyncState, setMempalaceSyncState] = useState<"idle" | "syncing" | "ok" | "err">("idle");
 
   useEffect(() => {
@@ -324,33 +303,10 @@ export const LillyControlRail = memo(function LillyControlRail({
   }, [ttsProvider, ttsVoice]);
 
   useEffect(() => {
-    setRealtimeModelDraft(settings?.voice_realtime?.model ?? "grok-voice-think-fast-1.0");
-    setRealtimeVoiceDraft(settings?.voice_realtime?.voice ?? "eve");
-  }, [settings?.voice_realtime?.model, settings?.voice_realtime?.voice]);
-
-  useEffect(() => {
     if (!voiceNotice) return undefined;
     const timer = window.setTimeout(() => setVoiceNotice(null), 3200);
     return () => window.clearTimeout(timer);
   }, [voiceNotice]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!navigator.mediaDevices?.enumerateDevices) return undefined;
-    navigator.mediaDevices.enumerateDevices()
-      .then((devices) => {
-        if (cancelled) return;
-        const inputs = devices.filter((device) => device.kind === "audioinput");
-        setMicDevices(inputs);
-        setSelectedMicId((current) => current || inputs[0]?.deviceId || "");
-      })
-      .catch(() => {
-        if (!cancelled) setMicDevices([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     if (!settings?.openclaw.shadow_activity_in_prompt) {
@@ -380,20 +336,6 @@ export const LillyControlRail = memo(function LillyControlRail({
       controller.abort();
     };
   }, [settings?.openclaw.shadow_activity_in_prompt]);
-
-  useEffect(() => {
-    let cancelled = false;
-    // Image generation is Pirate Diffusion only. Only poll realtime voice.
-    void fetch("/api/voice/realtime/status")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((realtime) => {
-        if (!cancelled) setRealtimeVoiceStatus(realtime as RealtimeVoiceStatus | null);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [settings?.voice_realtime?.api_key, settings?.voice_realtime?.enabled]);
 
   useEffect(() => {
     let cancelled = false;
@@ -448,10 +390,6 @@ export const LillyControlRail = memo(function LillyControlRail({
         : !ttsDirty
           ? "Change provider, voice, or key before applying"
           : undefined;
-  const liveVoiceSaveTitle =
-    realtimeSaveState === "saving"
-      ? "Live voice settings are being saved"
-      : "Save the realtime xAI voice model, voice, microphone preference, and optional key";
 
   const switchTtsProviderDraft = useCallback(
     (providerId: string) => {
@@ -668,7 +606,6 @@ export const LillyControlRail = memo(function LillyControlRail({
           ...settings.avatar,
           api_key: settings.avatar.api_key ? "***" : null,
         },
-        voice_realtime: maskSecret(settings.voice_realtime, "api_key"),
         openclaw: maskSecret(settings.openclaw, "gateway_token"),
         supermemory: maskSecret(settings.supermemory, "api_key"),
       };
@@ -677,33 +614,6 @@ export const LillyControlRail = memo(function LillyControlRail({
       console.warn("copy failed", error);
     }
   }, [settings]);
-
-  const saveRealtimeVoiceConfig = useCallback(async () => {
-    setRealtimeSaveState("saving");
-    try {
-      const patch: Record<string, unknown> = {
-        enabled: true,
-        provider: "xai",
-        model: realtimeModelDraft.trim() || "grok-voice-think-fast-1.0",
-        voice: realtimeVoiceDraft.trim() || "eve",
-      };
-      if (realtimeKeyDraft.trim()) patch.api_key = realtimeKeyDraft.trim();
-      const response = await fetch("/api/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voice_realtime: patch }),
-      });
-      if (!response.ok) throw new Error(`Live voice save failed: ${response.status}`);
-      setRealtimeKeyDraft("");
-      setRealtimeSaveState("ok");
-      await onRefreshData();
-      window.setTimeout(() => setRealtimeSaveState("idle"), 1800);
-    } catch (error) {
-      console.warn("live voice save failed", error);
-      setRealtimeSaveState("err");
-      window.setTimeout(() => setRealtimeSaveState("idle"), 2200);
-    }
-  }, [onRefreshData, realtimeKeyDraft, realtimeModelDraft, realtimeVoiceDraft]);
 
   const syncMempalaceArchive = useCallback(async () => {
     setMempalaceSyncState("syncing");
@@ -1061,126 +971,6 @@ export const LillyControlRail = memo(function LillyControlRail({
                       Only after mic
                     </button>
                   </div>
-                </div>
-              )}
-              {replyMode === "live_voice" && (
-                <div className="space-y-2.5 rounded-xl border border-cyan-300/25 bg-cyan-500/10 p-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-100">
-                        Live Voice · xAI
-                      </div>
-                      <div className="mt-1 text-[11px] leading-relaxed text-cyan-50/65">
-                        Realtime voice uses the active character, memory, state, and recent chat context.
-                      </div>
-                    </div>
-                    <span
-                      className="rounded-full border border-cyan-200/25 bg-cyan-300/10 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.2em] text-cyan-100"
-                      title={realtimeVoiceStatus?.configured ? "Live Voice can request realtime xAI sessions" : "Save an xAI realtime key before starting Live Voice"}
-                    >
-                      {realtimeVoiceStatus?.configured ? "ready" : "key"}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    <input
-                      value={realtimeModelDraft}
-                      onChange={(event) => setRealtimeModelDraft(event.target.value)}
-                      className="lilly-input min-w-0 !rounded-xl !py-2 !text-xs"
-                      placeholder="grok-voice-think-fast-1.0"
-                      title="xAI realtime voice model"
-                      aria-label="xAI realtime voice model"
-                    />
-                    <input
-                      value={realtimeVoiceDraft}
-                      onChange={(event) => setRealtimeVoiceDraft(event.target.value)}
-                      className="lilly-input min-w-0 !rounded-xl !py-2 !text-xs"
-                      placeholder="eve"
-                      title="xAI realtime voice"
-                      aria-label="xAI realtime voice"
-                    />
-                  </div>
-                  <select
-                    value={selectedMicId}
-                    onChange={(event) => setSelectedMicId(event.target.value)}
-                    className="lilly-input !rounded-xl !py-2 !text-sm"
-                    title="Microphone device for Live Voice sessions"
-                    aria-label="Microphone device for Live Voice sessions"
-                  >
-                    {micDevices.length === 0 ? (
-                      <option value="" className="bg-[var(--ink-800)]">Default microphone</option>
-                    ) : (
-                      micDevices.map((device, index) => (
-                        <option key={device.deviceId || index} value={device.deviceId} className="bg-[var(--ink-800)]">
-                          {device.label || `Microphone ${index + 1}`}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                  <label className="block rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2">
-                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
-                      <span>VAD sensitivity</span>
-                      <span className="text-cyan-100">{Math.round(vadSensitivity * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="0.2"
-                      max="0.9"
-                      step="0.05"
-                        value={vadSensitivity}
-                        onChange={(event) => setVadSensitivity(Number(event.target.value))}
-                        className="mt-2 w-full accent-cyan-300"
-                        title="Voice activity detection sensitivity"
-                        aria-label="Voice activity detection sensitivity"
-                      />
-                  </label>
-                  <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] text-white/70">
-                    <span>Show live transcript in panel</span>
-                      <input
-                        type="checkbox"
-                        className="lilly-check"
-                        checked={liveTranscriptEnabled}
-                        onChange={(event) => setLiveTranscriptEnabled(event.target.checked)}
-                        title="Show live voice transcript in the panel"
-                        aria-label="Show live voice transcript in panel"
-                      />
-                  </label>
-                  <VoiceSessionPanel
-                    disabled={!realtimeVoiceStatus?.configured}
-                    characterId={characterId}
-                    deviceId={selectedMicId}
-                    vadSensitivity={vadSensitivity}
-                    showTranscript={liveTranscriptEnabled}
-                  />
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <input
-                      type={showRealtimeKey ? "text" : "password"}
-                      value={realtimeKeyDraft}
-                      onChange={(event) => setRealtimeKeyDraft(event.target.value)}
-                      className="lilly-input !rounded-xl !py-2 !text-sm"
-                      placeholder={realtimeVoiceStatus?.has_api_key ? "xAI key set — leave blank to keep" : "xAI API key"}
-                      title={realtimeVoiceStatus?.has_api_key ? "xAI realtime key is saved; leave blank to keep it" : "xAI realtime API key"}
-                      aria-label="xAI realtime API key"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowRealtimeKey((value) => !value)}
-                      title={showRealtimeKey ? "Hide xAI realtime key" : "Show xAI realtime key"}
-                      aria-label={showRealtimeKey ? "Hide xAI realtime key" : "Show xAI realtime key"}
-                      className="lilly-btn lilly-btn-ghost !px-2.5 !py-2 !text-[10px]"
-                    >
-                      {showRealtimeKey ? "Hide" : "Show"}
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void saveRealtimeVoiceConfig()}
-                    disabled={realtimeSaveState === "saving"}
-                    title={liveVoiceSaveTitle}
-                    aria-label="Save Live Voice settings"
-                    className="lilly-btn w-full !border-cyan-400/40 !bg-cyan-500/15 !text-cyan-100"
-                  >
-                    {realtimeSaveState === "saving" ? "Saving..." : realtimeSaveState === "ok" ? "Saved" : realtimeSaveState === "err" ? "Failed" : "Save Live Voice"}
-                  </button>
                 </div>
               )}
               <div>
@@ -1697,12 +1487,6 @@ export const LillyControlRail = memo(function LillyControlRail({
                   title={openClawSelected ? "OpenClaw is selected as the LLM provider" : "OpenClaw is bypassed because the active LLM provider is not OpenClaw"}
                 />
                 <HealthChip label="Live2D rigs" ok={models.filter((model) => model.type === "live2d").length > 0} title="Live2D rig inventory status" />
-                <HealthChip
-                  label="Live Voice"
-                  ok={Boolean(realtimeVoiceStatus?.configured)}
-                  detail={realtimeVoiceStatus?.configured ? realtimeVoiceStatus?.voice : "xAI key"}
-                  title={realtimeVoiceStatus?.configured ? "Realtime xAI Live Voice is configured" : "Realtime xAI Live Voice key is missing"}
-                />
               </div>
             </section>
 

@@ -29,7 +29,6 @@ class ConfigUpdate(BaseModel):
     openclaw: Optional[dict] = None
     supermemory: Optional[dict] = None
     mempalace: Optional[dict] = None
-    voice_realtime: Optional[dict] = None
     graydient: Optional[dict] = None
     avatar: Optional[dict] = None
 

@@ -17,7 +17,6 @@ from backend.api.memory import router as memory_router
 from backend.api.avatar import router as avatar_router
 from backend.api.conversations import router as conversations_router
 from backend.api.image_jobs import router as image_jobs_router
-from backend.api.voice import router as voice_router
 
 app = FastAPI(title="Lilly Desktop Companion")
 
@@ -39,7 +38,6 @@ app.include_router(memory_router)
 app.include_router(avatar_router)
 app.include_router(conversations_router)
 app.include_router(image_jobs_router)
-app.include_router(voice_router)
 
 
 @app.get("/api/health")

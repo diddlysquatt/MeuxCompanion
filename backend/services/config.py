@@ -157,7 +157,6 @@ TELEGRAM_API_ID_ENV_KEYS = ("TELEGRAM_API_ID", "PIRATE_TELEGRAM_API_ID", "GRAYDI
 TELEGRAM_API_HASH_ENV_KEYS = ("TELEGRAM_API_HASH", "PIRATE_TELEGRAM_API_HASH", "GRAYDIENT_TELEGRAM_API_HASH")
 TELEGRAM_PHONE_ENV_KEYS = ("TELEGRAM_PHONE", "PIRATE_TELEGRAM_PHONE", "GRAYDIENT_TELEGRAM_PHONE")
 PIRATE_TELEGRAM_BOT_ENV_KEYS = ("PIRATE_TELEGRAM_BOT_USERNAME", "GRAYDIENT_TELEGRAM_BOT_USERNAME")
-XAI_ENV_KEYS = ("XAI_API_KEY", "LILLY_XAI_API_KEY")
 
 DEFAULT_CONFIG = {
     "user": {"name": "", "about": ""},
@@ -214,16 +213,6 @@ DEFAULT_CONFIG = {
         "auto_export": True,
         "auto_mine": False,
         "export_filename": "mempalace_export.md",
-    },
-    "voice_realtime": {
-        "enabled": False,
-        "provider": "xai",
-        "model": "grok-voice-think-fast-1.0",
-        "voice": "eve",
-        "api_key": None,
-        "websocket_url": "wss://api.x.ai/v1/realtime",
-        "ephemeral_token_ttl_seconds": 300,
-        "turn_detection": "server_vad",
     },
     "graydient": {
         "enabled": False,
@@ -330,19 +319,6 @@ def _apply_env_provider_fallbacks(config: dict[str, Any]) -> dict[str, Any]:
     if telegram_bot and not telegram.get("bot_username"):
         telegram["bot_username"] = telegram_bot
 
-    xai_key = _first_env_value(XAI_ENV_KEYS)
-    voice_realtime = config.setdefault("voice_realtime", {})
-    if xai_key and not voice_realtime.get("api_key"):
-        voice_realtime["api_key"] = xai_key
-    if not voice_realtime.get("api_key"):
-        saved_xai_tts = config.get("tts_providers", {}).get("xai_tts", {})
-        active_tts = config.get("tts", {})
-        saved_tts_key = str(saved_xai_tts.get("api_key") or "").strip()
-        active_tts_key = str(active_tts.get("api_key") or "").strip() if active_tts.get("provider") == "xai_tts" else ""
-        inherited_xai_key = saved_tts_key or active_tts_key
-        if inherited_xai_key:
-            voice_realtime["api_key"] = inherited_xai_key
-
     return config
 
 
@@ -445,7 +421,6 @@ def mask_config(config: dict) -> dict:
         ("openclaw", "gateway_token"),
         ("supermemory", "api_key"),
         ("avatar", "api_key"),
-        ("voice_realtime", "api_key"),
         ("graydient", "api_key"),
     ):
         value = masked.get(section, {}).get(key_name)

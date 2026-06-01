@@ -2353,8 +2353,6 @@ function App() {
         return "Spoken Reply";
       case "auto_voice":
         return "Push-to-Talk";
-      case "live_voice":
-        return "Live Voice";
       case "text_and_voice":
         return "Text + Voice";
       default:
