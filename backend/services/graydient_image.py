@@ -690,11 +690,11 @@ def _size_for_composition(request: str, selected_size: str, default_size: str, *
 
 
 def _style_anatomy_guidance(style: str) -> str:
-    if style == "anime":
-        return "clean anime anatomy, well-drawn hands, coherent pose, expressive but natural face"
-    if style == "semi_real":
-        return "stylized anatomy, natural expression, coherent hands, clean semi-real rendering"
-    return "natural skin texture, natural expression, realistic hands, coherent anatomy"
+    # Intentionally empty. Positive "anatomy" boilerplate (natural skin texture,
+    # realistic hands, coherent anatomy...) bloats every prompt and the lean
+    # negative already covers bad hands/anatomy. Keep the positive to the user's
+    # words + a short quality tag + a one-word framing hint.
+    return ""
 
 
 def _style_subject_tags(style: str, gender_anchor: str) -> str:
@@ -1038,7 +1038,13 @@ def build_pirate_prompt(
     # bloated every prompt and pushed SDXL toward uncanny / "haunted" output.
     # What we add by default: a short shot hint + a short quality snippet, plus
     # optional character identity only when append_identity is set.
+    # Only add a one-word framing hint when the user didn't already say it, so we
+    # don't get "full body, full body shot". _join_unique_prompt_clauses can't
+    # catch the "full body" vs "full body shot" near-duplicate on its own.
     shot_hint = _composition_guidance(user_request, style_name)
+    hint_core = shot_hint.replace(" shot", "").strip().lower()
+    if hint_core and hint_core in user_request.lower():
+        shot_hint = ""
     identity_bits = [
         user_request,
         shot_hint,
