@@ -23,9 +23,10 @@ frontend/dist/
 .DS_Store
 Thumbs.db
 
-# App data
-chats/
-data/
+# App data (runtime dirs at the repo root only — do NOT match frontend/src/data,
+# which holds tracked source like the concept catalog and presets).
+/chats/
+/data/
 *.mp3
 
 # Live2D models — ignore all except haru (default sample)
