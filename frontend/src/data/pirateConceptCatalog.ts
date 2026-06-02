@@ -21,6 +21,10 @@ export interface PirateConceptPreset {
   previewImageUrl?: string;
   /** Optional short blurb describing the model's look/strengths. */
   description?: string;
+  /** V-prediction checkpoint (e.g. NoobAI v-pred). Forces plain Euler (not
+   *  ancestral), NO Karras, and lower CFG — ancestral/Karras/high CFG push
+   *  v-pred models into oversaturated, uncanny "haunted" output. */
+  vpred?: boolean;
 }
 
 export interface PirateLoraPreset {
@@ -43,6 +47,18 @@ export interface PirateRenderDefaults {
 
 export function renderDefaultsForConcept(preset: PirateConceptPreset): PirateRenderDefaults {
   const lowerTokens = preset.tokens.join(" ").toLowerCase();
+  if (preset.vpred || lowerTokens.includes("vpred") || lowerTokens.includes("noobai135")) {
+    return {
+      sampler: "k_euler",
+      steps: 30,
+      guidance: 4,
+      karras: false,
+      nofix: true,
+      clipskip: 2,
+      scoreTags: true,
+      note: "V-pred: plain Euler (NOT ancestral), NO Karras, CFG 4, Clip Skip 2, score tags on.",
+    };
+  }
   if (["realvis4light", "juggernaut11light", "boltning", "lightning", "dmd"].some((marker) => lowerTokens.includes(marker))) {
     return {
       sampler: "dpm2m",
@@ -93,12 +109,13 @@ export function renderDefaultsForConcept(preset: PirateConceptPreset): PirateRen
   return {
     sampler: "dpm2m",
     steps: 30,
-    guidance: 6,
+    // Photoreal SDXL looks most lifelike at CFG ~3-5; 6+ "deep-fries" skin/eyes.
+    guidance: 4.5,
     karras: true,
     nofix: false,
     clipskip: preset.category === "sdxl" ? 2 : undefined,
     scoreTags: false,
-    note: preset.category === "sdxl" ? "DPM2M + Karras, refiner on, 30 steps, CFG 6, Clip Skip 2." : "DPM2M + Karras, refiner on, 30 steps, CFG 6.",
+    note: preset.category === "sdxl" ? "DPM2M + Karras, refiner on, 30 steps, CFG 4.5, Clip Skip 2." : "DPM2M + Karras, refiner on, 30 steps, CFG 4.5.",
   };
 }
 
@@ -239,9 +256,10 @@ export const PIRATE_CONCEPT_PRESETS: PirateConceptPreset[] = [
     label: "NoobAI 1.35 v3",
     category: "noobai",
     tokens: ["<noobai135v3-xl>"],
-    note: "V-prediction NoobAI: richer color/contrast, vibrant lighting vs eps. Uncensored anime. Avoid Karras; Euler A, lower CFG ~3.5-4.",
+    vpred: true,
+    note: "V-prediction NoobAI: richer color/contrast, vibrant lighting vs eps. Uncensored anime. MUST avoid Karras; plain Euler (not ancestral), CFG ~4.",
     source: "telegram-search",
-    description: "V-prediction NoobAI: richer color/contrast, vibrant lighting vs eps. Uncensored anime. MUST avoid Karras; Euler A, lower CFG ~3.5-4.",
+    description: "V-prediction NoobAI: richer color/contrast, vibrant lighting vs eps. Uncensored anime. MUST avoid Karras; plain Euler (not ancestral), lower CFG ~4.",
   },
   {
     id: "noobai_yomama_25d",

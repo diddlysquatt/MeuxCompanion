@@ -1020,7 +1020,7 @@ function App() {
         ]);
         setVisualNotice(
           String(data.status || "").toUpperCase().startsWith("TELEGRAM")
-            ? `Pirate image sent to Telegram (${jobId}). It will appear here after refresh.`
+            ? `Generating your image — it'll appear here and import to the Look Library automatically.`
             : String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim()
               ? "Pirate image command drafted. Open Look Studio to copy/send it or finish Telegram bridge setup."
               : `Pirate Diffusion image job queued (${jobId}). Open Look Studio to refresh/import the draft.`
@@ -1841,7 +1841,7 @@ function App() {
           void handleRefreshPirateJob(job.id);
         }
       });
-    }, 12000);
+    }, 8000);
     return () => window.clearInterval(timer);
   }, [handleRefreshPirateJob, pirateJobs]);
 
@@ -1995,19 +1995,39 @@ function App() {
   );
 
 
-  // Auto-import: once a job completes with a usable image, pull it into the Look
-  // Library automatically (once per job) so generating is fully hands-off — no
-  // Look Studio -> Pirate Jobs -> Send -> Import dance.
+  // Auto-import: once a job completes, pull a result into the Look Library
+  // automatically (once per job) so generating is fully hands-off — no Look
+  // Studio -> Pirate Jobs -> Send -> Import dance. Prefer a full-quality
+  // "usable" asset; if only a compressed Telegram preview exists AND the
+  // /download upgrade has already settled, import the preview as a guaranteed
+  // fallback so an image ALWAYS lands.
   useEffect(() => {
     pirateJobs.slice(0, 6).forEach((job) => {
       if (!job?.id || job.imported_asset_id || job.importing) return;
       if (autoPirateImportRef.current.has(job.id)) return;
       if (String(job.status || "").toUpperCase() !== "TELEGRAM_COMPLETE") return;
       const assets = job.local_record?.assets?.filter((asset) => asset.local_url && !asset.error) ?? [];
+      if (!assets.length) return;
       const usableIndex = assets.findIndex((asset) => String(asset.quality_status || "").toLowerCase() === "usable");
-      if (usableIndex < 0) return;
-      autoPirateImportRef.current.add(job.id);
-      void handleImportPirateImageFromChat(job.id, usableIndex, false);
+      if (usableIndex >= 0) {
+        // Best case: a full-quality asset is ready — import it.
+        autoPirateImportRef.current.add(job.id);
+        void handleImportPirateImageFromChat(job.id, usableIndex, false);
+        return;
+      }
+      // Only a compressed Telegram preview so far. The auto /download upgrade
+      // (see the auto-postprocess effect) fetches the full-quality file; wait
+      // for it to settle, then import the preview as a guaranteed fallback.
+      const upgradeCommand = String(job.request?.postprocess_command || "").trim();
+      const upgradePending = (job.postprocess ?? []).some((entry) =>
+        ["TELEGRAM_SENT", "TELEGRAM_WAITING", "TELEGRAM_QUEUED"].includes(String(entry.status || "").toUpperCase()),
+      );
+      const upgradeAttempted = (job.postprocess?.length ?? 0) > 0;
+      const noUpgradeComing = !upgradeCommand || (upgradeAttempted && !upgradePending);
+      if (noUpgradeComing) {
+        autoPirateImportRef.current.add(job.id);
+        void handleImportPirateImageFromChat(job.id, 0, true);
+      }
     });
   }, [handleImportPirateImageFromChat, pirateJobs]);
 

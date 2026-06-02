@@ -70,6 +70,17 @@ ANIME_CONCEPT_MARKERS = (
     "pony-v7",
 )
 SCORE_TAG_CONCEPT_MARKERS = ("noobai", "noob", "illustrious", "pony", "wai", "hassaku", "prefect")
+VPRED_CONCEPT_MARKERS = (
+    # V-prediction models (NoobAI v-pred line, e.g. <noobai135v3-xl>, and anything
+    # explicitly tagged vpred). These MUST use plain Euler (not ancestral) and MUST
+    # NOT use Karras — ancestral + Karras oversaturates v-pred into the uncanny
+    # "haunted" look. Lower CFG (~4) also keeps them clean. Epsilon NoobAI (1.0/1.1)
+    # is NOT v-pred and stays on the normal anime lane.
+    "vpred",
+    "v-pred",
+    "noobai135",
+    "noobai-135",
+)
 SEMI_REAL_CONCEPT_MARKERS = ("realcartoon",)
 SDXL_CONCEPT_MARKERS = ("<sdxl>", "sdxl")
 LIGHT_MODEL_MARKERS = (
@@ -511,6 +522,7 @@ def _pirate_asset_with_quality(asset: dict[str, Any]) -> dict[str, Any]:
 def _pirate_render_profile(prompt: str) -> dict[str, Any]:
     lowered = prompt.lower()
     is_anime = any(marker in lowered for marker in ANIME_CONCEPT_MARKERS)
+    is_vpred = any(marker in lowered for marker in VPRED_CONCEPT_MARKERS)
     is_score_tagged = any(marker in lowered for marker in SCORE_TAG_CONCEPT_MARKERS)
     is_semi_real = any(marker in lowered for marker in SEMI_REAL_CONCEPT_MARKERS)
     is_sdxl = any(marker in lowered for marker in SDXL_CONCEPT_MARKERS)
@@ -527,6 +539,20 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
             if is_score_tagged
             else "masterpiece, best quality, detailed"
         )
+        if is_vpred:
+            # V-prediction lane: plain Euler (NOT ancestral), NO Karras, lower CFG.
+            # Ancestral sampling, Karras, and high CFG all push v-pred checkpoints
+            # toward oversaturated, uncanny "haunted" output.
+            return {
+                "style": "anime",
+                "quality": quality,
+                "sampler": "k_euler",
+                "karras": False,
+                "nofix": True,
+                "steps": 30,
+                "guidance": 4.0,
+                "clipskip": 2,
+            }
         return {
             "style": "anime",
             "quality": quality,
@@ -566,7 +592,9 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
         "karras": True,
         "nofix": False,
         "steps": 30,
-        "guidance": 6.0,
+        # Photoreal SDXL (RealVis V5, Juggernaut, EpicRealism, CyberRealistic...) looks
+        # most lifelike at CFG ~3-5; 6+ "deep-fries" skin/eyes into the uncanny look.
+        "guidance": 4.5,
         "clipskip": realistic_clipskip,
     }
 
@@ -644,18 +672,6 @@ def _harmonize_composition_terms(request: str) -> str:
     clean = re.sub(r"\s+,", ",", clean)
     clean = re.sub(r"(?:^|,\s*)body language visible,\s*body language visible", "body language visible", clean, flags=re.IGNORECASE)
     return _collapse_spaces(clean).strip(" ,")
-
-
-def _single_subject_guidance(request: str) -> str:
-    lowered = request.lower()
-    if any(marker in lowered for marker in ("group", "two people", "couple", "friends", "crowd", "multiple people")):
-        return "clear composition, no accidental duplicate bodies"
-    if any(marker in lowered for marker in ("character sheet", "turnaround", "multiple views", "reference sheet")):
-        return "organized reference layout, each view belongs to the same character"
-    return (
-        "solo single subject, exactly one person, one person only, single complete subject per image, "
-        "no duplicate versions, no character sheet, no split view"
-    )
 
 
 def _composition_guidance(request: str, style: str = "realistic") -> str:
@@ -754,9 +770,9 @@ def _character_gender_anchor(character: dict[str, Any], identity: str) -> str:
     ]
     text = " ".join(fields).lower()
     if re.search(r"\b(female|woman|women|girl|feminine|she|her|brunette)\b", text):
-        return "adult woman, female subject, feminine presentation"
+        return "adult woman"
     if re.search(r"\b(male|man|men|boy|masculine|he|him)\b", text):
-        return "adult man, male subject, masculine presentation"
+        return "adult man"
     return ""
 
 
@@ -880,15 +896,13 @@ def draft_pirate_image_prompt(
 
     fallback_bits = [
         f"one fictional adult character named {character['name']}",
-        "confirmed adult-only private fictional image" if nsfw else "",
         visual_identity,
-        "same person across images, consistent face, consistent hair, consistent body type",
+        "consistent face and hair",
         safe_style,
         concept_text,
         lora_text,
         custom_lora_text,
         safe_framing,
-        "natural current conversation moment",
         safe_request or (chat_context[-1] if chat_context else ""),
     ]
     fallback = _collapse_spaces(", ".join(part for part in fallback_bits if part))
@@ -916,7 +930,7 @@ def draft_pirate_image_prompt(
                 for part in [
                     f"Character: {character['name']}",
                     f"Visual identity: {visual_identity or 'use the character dossier visual identity'}",
-                    f"Adult mode: {'on, confirmed adult fictional character' if nsfw else 'off / SFW'}",
+                    f"Adult mode: {'on' if nsfw else 'off / SFW'}",
                     f"Intent: {intent}",
                     f"Selected style/model lane: {safe_style}",
                     f"Required concept tokens: {concept_text}",
@@ -1029,9 +1043,9 @@ def build_pirate_prompt(
         # explicit "a woman ..." doesn't render a generic or wrong-gender figure.
         request_lower = user_request.lower()
         if re.search(r"\b(woman|women|girl|she|her|female|lady|brunette|blonde|redhead|gal)\b", request_lower):
-            gender_anchor = "adult woman, female subject, feminine presentation"
+            gender_anchor = "adult woman"
         elif re.search(r"\b(man|men|boy|he|him|male|guy|dude)\b", request_lower):
-            gender_anchor = "adult man, male subject, masculine presentation"
+            gender_anchor = "adult man"
     # Lean prompt assembly. The user (or the LLM draft) supplies the subject and
     # any "1girl/solo" count tag — we do NOT auto-inject piles of single-subject
     # phrases, gender repetition, or "confirmed adult-only" boilerplate, which

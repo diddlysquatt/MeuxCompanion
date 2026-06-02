@@ -233,7 +233,7 @@ class GraydientImageTests(unittest.TestCase):
             prompt = graydient_image.build_pirate_prompt(
                 append_identity=True,
                 character_id="jane",
-                request="photorealistic SDXL single-subject image, <noobai135v3-xl>, realistic skin texture, medium-shot portrait",
+                request="photorealistic SDXL single-subject image, <illustrious-guided-xl>, realistic skin texture, medium-shot portrait",
             )
 
         command = prompt["telegram_command"].lower()
@@ -412,7 +412,7 @@ class GraydientImageTests(unittest.TestCase):
             prompt = graydient_image.build_pirate_prompt(
                 append_identity=True,
                 character_id="jane",
-                request="<noobai135v3-xl> studio character reference",
+                request="<illustrious-guided-xl> studio character reference",
                 nsfw=False,
                 route="render",
             )
@@ -425,11 +425,39 @@ class GraydientImageTests(unittest.TestCase):
         self.assertIn("/nofix", command)
         self.assertNotIn("/karras", command)
         self.assertIn("/clipskip:2", command)
-        self.assertIn("<noobai135v3-xl>", command)
+        self.assertIn("<illustrious-guided-xl>", command)
         # Subject count tag + single-subject phrases are no longer auto-injected.
         self.assertNotIn("1girl, solo", command)
         self.assertNotIn("one person only", command)
         self.assertEqual(prompt["render_profile"]["style"], "anime")
+
+    def test_vpred_noobai_uses_plain_euler_no_karras(self):
+        # NoobAI v-pred (e.g. <noobai135v3-xl>) must use PLAIN Euler (not
+        # ancestral), NO Karras, and a lower CFG (~4). Ancestral sampling, Karras,
+        # and high CFG all push v-pred checkpoints into oversaturated, uncanny
+        # "haunted" output.
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "adult_confirmed": True}
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="jane",
+                request="<noobai135v3-xl> studio character portrait",
+                nsfw=True,
+                route="render",
+            )
+
+        command = prompt["telegram_command"]
+        self.assertIn("/sampler:k_euler ", command)  # trailing space => not k_euler_a
+        self.assertNotIn("/sampler:k_euler_a", command)
+        self.assertNotIn("/karras", command)
+        self.assertIn("/guidance:4 ", command)
+        self.assertIn("/clipskip:2", command)
+        self.assertIn("/nofix", command)
+        self.assertEqual(prompt["render_profile"]["style"], "anime")
+        self.assertEqual(prompt["render_profile"]["sampler"], "k_euler")
+        self.assertFalse(prompt["render_profile"]["karras"])
 
     def test_anime_full_body_prompt_avoids_realistic_and_body_part_conflicts(self):
         character = {
