@@ -191,6 +191,8 @@ def build_lilly_system_prompt(character_id: str, query: str = "", nsfw: bool | N
     daily_notes = profile.get("daily_notes", [])
     state_prompt = str(shared_sections.get("state_prompt", "")).strip()
     local_memory_prompt = str(shared_sections.get("memory_prompt", "")).strip()
+    # Per-turn Pirate Diffusion hint (only present when the query is image-related).
+    pirate_image_hint = str(shared_sections.get("pirate_image_hint", "")).strip()
     recent_lines: list[str] = []
     for note in daily_notes[:3]:
         content = str(note.get("content", "")).strip()
@@ -231,6 +233,8 @@ def build_lilly_system_prompt(character_id: str, query: str = "", nsfw: bool | N
     activity_lines = _build_recent_activity_section(limit=5)
     if activity_lines:
         sections.extend(["", *activity_lines])
+    if pirate_image_hint:
+        sections.extend(["", pirate_image_hint])
 
     return "\n".join(section for section in sections if section is not None).strip()
 

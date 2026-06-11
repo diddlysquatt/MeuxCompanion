@@ -58,25 +58,25 @@ class TtsCacheTests(unittest.TestCase):
         self.assertEqual(third, "audio-two")
         self.assertEqual(generate_mock.call_count, 2)
 
-    def test_generate_tts_with_overrides_supports_xai_provider(self):
+    def test_generate_tts_with_overrides_unsupported_provider_falls_back_to_tiktok(self):
         with patch.object(
             tts_service,
             "load_config",
-            return_value={"tts": {"provider": "xai_tts", "voice": "eve", "api_key": "test"}, "tts_providers": {}},
+            return_value={"tts": {"provider": "removed_provider", "voice": "eve", "api_key": "test"}, "tts_providers": {}},
         ), patch.object(
             tts_service,
-            "_generate_xai_tts",
-            return_value="xai-audio",
-        ) as generate_mock:
+            "generate_tts",
+            return_value="fallback-audio",
+        ) as fallback_mock:
             audio = tts_service.generate_tts_with_overrides(
                 "preview line",
-                provider="xai_tts",
+                provider="removed_provider",
                 voice="ara",
                 api_key="test",
             )
 
-        self.assertEqual(audio, "xai-audio")
-        generate_mock.assert_called_once_with("preview line", "ara", "test")
+        self.assertEqual(audio, "fallback-audio")
+        fallback_mock.assert_called_once_with("preview line", "ara")
 
 
 if __name__ == "__main__":

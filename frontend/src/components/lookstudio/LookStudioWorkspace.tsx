@@ -10,10 +10,18 @@ import {
 } from "../../data/expressionPalette";
 import {
   IMAGE_PROVIDER_PRESETS,
+  isPirateEndpoint,
   loadLoraSelection,
   saveLoraSelection,
+  selectedLoraHasPirateTokens,
+  selectedLoraCompatibleWithPirateCategory,
   type SelectedLora,
 } from "../../data/imageProviders";
+import {
+  PIRATE_CONCEPT_PRESETS,
+  conceptPresetById,
+  renderDefaultsForConcept,
+} from "../../data/pirateConceptCatalog";
 import {
   HeroPreviewColumn,
   type ExpressionGenerationJob,
@@ -56,14 +64,41 @@ interface LookStudioWorkspaceProps {
     prompt: string,
     tags: string[],
     slot?: string | null,
-    options?: { loras?: SelectedLora[]; baseModel?: string }
+    options?: {
+      loras?: SelectedLora[];
+      baseModel?: string;
+      conceptTokens?: string[];
+      sampler?: string;
+      steps?: number;
+      guidance?: number;
+      karras?: boolean;
+      clipskip?: number;
+      vae?: string;
+      images?: number;
+    }
   ) => Promise<void>;
   onEditAsset: (
     assetId: string,
     prompt: string,
     tags: string[],
     slot?: string | null,
-    options?: { loras?: SelectedLora[]; baseModel?: string }
+    options?: {
+      loras?: SelectedLora[];
+      baseModel?: string;
+      conceptTokens?: string[];
+      sampler?: string;
+      steps?: number;
+      guidance?: number;
+      karras?: boolean;
+      clipskip?: number;
+      vae?: string;
+      images?: number;
+      throwOnError?: boolean;
+      kind?: string;
+      expressionKey?: string;
+      expressionBaseAssetId?: string;
+      talkVariant?: boolean;
+    }
   ) => Promise<void>;
   onRefreshPirateJob: (jobId: string) => Promise<void>;
   onSendPirateJob: (jobId: string) => Promise<void>;
@@ -75,30 +110,27 @@ interface LookStudioWorkspaceProps {
 
 type NarrowTab = "library" | "hero" | "workshop";
 
-function lookStudioFailureText(data: Record<string, unknown>) {
-  const detailObject = typeof data.detail === "object" && data.detail !== null ? data.detail as Record<string, unknown> : null;
-  const detail = String(detailObject?.detail || data.detail || data.reason || "").trim();
-  const recovery = String(data.recovery || detailObject?.recovery || "").trim();
-  return { detail, recovery };
-}
-
-function describeLookStudioImageFailure(data: Record<string, unknown>, responseStatus: number): string {
-  const { detail, recovery } = lookStudioFailureText(data);
-  const lower = detail.toLowerCase();
-  if (data.blocked) {
-    return detail ? `Safety blocked this image request: ${detail}` : "Safety blocked this image request.";
-  }
-  if (data.refused) {
-    if (lower.includes("nsfw") || lower.includes("adult") || lower.includes("refus")) {
-      return `Pirate Diffusion refused this generation. Try rephrasing or simplifying the prompt. ${detail}`.trim();
-    }
-    return detail ? `The selected image model refused this request: ${detail}` : "The selected image model refused this request.";
-  }
-  if (data.failed) {
-    const base = detail || (responseStatus ? `Image job failed with HTTP ${responseStatus}.` : "No image returned.");
-    return recovery ? `${base} ${recovery}` : base;
-  }
-  return detail || (responseStatus ? `Image job failed with HTTP ${responseStatus}.` : "No image returned.");
+function expressionVariantPrompt(
+  characterName: string,
+  expressionKey: string,
+  talkVariant: boolean,
+  suffix: string,
+): string {
+  const expression = EXPRESSION_PALETTE.find((item) => item.id === expressionKey);
+  const label = expression?.label ?? expressionKey.replace(/_/g, " ");
+  const expressionCue = expression?.hints?.slice(0, 3).join(", ") || label.toLowerCase();
+  return [
+    `${characterName} expression continuity variant`,
+    `same person as the reference image, preserve face, hair, body type, outfit, lighting, camera distance, and background`,
+    talkVariant
+      ? `${label} talking frame, lips naturally parted mid-sentence, readable speech mouth shape`
+      : `${label} still expression, ${expressionCue}, natural mouth shape`,
+    "medium portrait or waist-up framing, not an extreme face close-up, one person only",
+    suffix,
+  ]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(", ");
 }
 
 export const LookStudioWorkspace = memo(function LookStudioWorkspace({
@@ -153,6 +185,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<"provider" | "repair">("provider");
   const [workshopMode, setWorkshopMode] = useState<WorkshopMode>("new_base");
+  const [pirateConceptId, setPirateConceptId] = useState("nova3dcg9");
   const [narrowTab, setNarrowTab] = useState<NarrowTab>("library");
   const [resolvedRoute, setResolvedRoute] = useState<ResolvedGenerationRoute | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
@@ -209,10 +242,55 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     return { hidden, broken, total: hidden + broken };
   }, [assets]);
   const expressionEditModel = nsfwOn ? settings?.avatar?.nsfw_edit_model : settings?.avatar?.edit_model;
-  const expressionModelAcceptsLoras = Boolean(expressionEditModel?.toLowerCase().includes("lora"));
+  const expressionEditEndpoint = expressionEditModel || "graydient:render";
+  const expressionProviderPreset = IMAGE_PROVIDER_PRESETS.find((preset) => preset.endpoint === expressionEditEndpoint);
+  const expressionModelAcceptsLoras = Boolean(
+    expressionProviderPreset?.acceptsLoras ||
+    isPirateEndpoint(expressionEditEndpoint) ||
+    expressionEditEndpoint.toLowerCase().includes("lora")
+  );
+  const pirateConceptOptions = useMemo(
+    () => PIRATE_CONCEPT_PRESETS.filter((preset) => preset.tokens.length > 0),
+    []
+  );
+  const pirateConcept = useMemo(() => {
+    const selected = conceptPresetById(pirateConceptId);
+    return selected.tokens.length > 0 ? selected : conceptPresetById("nova3dcg9");
+  }, [pirateConceptId]);
+  const pirateDefaults = useMemo(() => renderDefaultsForConcept(pirateConcept), [pirateConcept]);
+  const pirateLookGenerationOptions = useMemo(
+    () => ({
+      conceptTokens: pirateConcept.tokens,
+      sampler: pirateDefaults.sampler,
+      steps: pirateDefaults.steps,
+      guidance: pirateDefaults.guidance,
+      karras: pirateDefaults.karras,
+      clipskip: pirateDefaults.clipskip,
+      vae: pirateDefaults.vae,
+      // Render a full 6-image batch per look/expression. Graydient computes the
+      // whole batch inside one held render window (~as fast as one), so each
+      // face/look comes back with a spread; the best auto-imports to the slot and
+      // the rest stay on the job card as alternates to pick from.
+      images: 6,
+    }),
+    [
+      pirateConcept.tokens,
+      pirateDefaults.clipskip,
+      pirateDefaults.guidance,
+      pirateDefaults.karras,
+      pirateDefaults.sampler,
+      pirateDefaults.steps,
+      pirateDefaults.vae,
+    ]
+  );
   const expressionLorasForModel = useMemo(
-    () => (expressionModelAcceptsLoras ? expressionLoras : []),
-    [expressionLoras, expressionModelAcceptsLoras]
+    () =>
+      expressionModelAcceptsLoras
+        ? expressionLoras.filter((entry) =>
+            selectedLoraCompatibleWithPirateCategory(entry, pirateConcept.category)
+          )
+        : [],
+    [expressionLoras, expressionModelAcceptsLoras, pirateConcept.category]
   );
   const activeProviderEndpoint = useMemo(() => {
     if (workshopMode === "new_base") {
@@ -255,6 +333,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
           category: entry.category,
           modelFamily: entry.modelFamily,
           triggerWords: entry.triggerWords,
+          compatibleCategories: entry.compatibleCategories,
         })),
     [expressionLoras]
   );
@@ -262,6 +341,12 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     () => routeLoraPayload.map((entry) => `${entry.id}:${entry.path}:${entry.scale}`).join("|"),
     [routeLoraPayload]
   );
+
+  useEffect(() => {
+    if (!pirateConceptOptions.some((preset) => preset.id === pirateConceptId)) {
+      setPirateConceptId("nova3dcg9");
+    }
+  }, [pirateConceptId, pirateConceptOptions]);
 
   // ---- Focus + body scroll lock ----
   useEffect(() => {
@@ -326,21 +411,73 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     // Image generation is Pirate Diffusion only — there is no separate provider
     // route to resolve, so we synthesize a ready Pirate route locally instead of
     // calling the removed /api/avatar/route-summary endpoint (which 405s).
+    const baseConceptSent = pirateConcept.tokens.length > 0
+      ? [{
+          id: `concept:${pirateConcept.id}`,
+          label: pirateConcept.label,
+          scale: 1,
+          path_present: true,
+          source: "pirate-base-concept",
+        }]
+      : [];
+    const lorasSent = activeProviderAcceptsLoras
+      ? [
+          ...baseConceptSent,
+          ...routeLoraPayload
+          .filter(
+            (entry) =>
+              selectedLoraHasPirateTokens(entry) &&
+              selectedLoraCompatibleWithPirateCategory(entry, pirateConcept.category)
+          )
+          .map((entry) => ({
+            id: entry.id,
+            label: entry.label,
+            scale: entry.scale,
+            path_present: true,
+            source: "pirate-concept",
+          })),
+        ]
+      : [];
+    const lorasIgnored = routeLoraPayload
+      .filter(
+        (entry) =>
+          !activeProviderAcceptsLoras ||
+          !selectedLoraHasPirateTokens(entry) ||
+          !selectedLoraCompatibleWithPirateCategory(entry, pirateConcept.category)
+      )
+      .map((entry) => {
+        const hasPirateToken = selectedLoraHasPirateTokens(entry);
+        const compatible = selectedLoraCompatibleWithPirateCategory(entry, pirateConcept.category);
+        return {
+          id: entry.id,
+          label: entry.label,
+          scale: entry.scale,
+          path_present: Boolean(entry.path),
+          source: entry.path ? "legacy-path" : "missing",
+          reason: !activeProviderAcceptsLoras
+            ? "provider route ignores concept stack"
+            : !hasPirateToken
+              ? "not a Pirate concept token"
+              : !compatible
+                ? `not compatible with ${pirateConcept.label}`
+                : "not sent",
+        };
+      });
     setRouteError(null);
     setResolvedRoute({
       job_type: workshopMode,
       character_id: characterId,
       provider: "graydient",
       endpoint: activeProviderEndpoint || "graydient:render",
-      model: activeProviderEndpoint || "graydient:render",
+      model: pirateConcept.tokens.join(" ") || activeProviderEndpoint || "graydient:render",
       input_source: workshopMode,
       reference_image_support: true,
       reference_image: routeInputAssetId ? { asset_id: routeInputAssetId } : null,
       requested_adult_state: nsfwOn,
       adult_support: "supported",
       lora_support: true,
-      loras_sent: [],
-      loras_ignored: [],
+      loras_sent: lorasSent,
+      loras_ignored: lorasIgnored,
       destination: "Look Library",
       fallback: [],
       refusal_risk: "low",
@@ -350,7 +487,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
     });
     setRouteLoading(false);
     return undefined;
-  }, [activeProviderEndpoint, nsfwOn, open, routeInputAssetId, routeLoraKey, routeLoraPayload, workshopMode]);
+  }, [activeProviderAcceptsLoras, activeProviderEndpoint, characterId, nsfwOn, open, pirateConcept.category, pirateConcept.id, pirateConcept.label, pirateConcept.tokens, routeInputAssetId, routeLoraKey, routeLoraPayload, workshopMode]);
 
   useEffect(() => {
     setSelectedExpressionKey("neutral");
@@ -490,26 +627,27 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
               job.expressionKey.replace(/_/g, " ");
             const current = `${job.talkVariant ? "Talking" : "Expression"} · ${readable}`;
             setExpressionProgress({ label: progressLabel, completed: index, total: jobs.length, current, failed });
-            const response = await fetch("/api/avatar/expression-variant", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                base_asset_id: baseAssetId,
-                character_id: characterId,
-                expression_key: job.expressionKey,
-                talk_variant: job.talkVariant,
-                nsfw: nsfwOn,
-                prompt_suffix: effectivePromptSuffix || undefined,
-                base_model: expressionEditModel || undefined,
-                loras: expressionLorasForModel.length > 0
-                  ? expressionLorasForModel.map(({ path, scale }) => ({ path, scale }))
-                  : undefined,
-              }),
-            });
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok || data.blocked || data.refused || data.failed || !data.asset) {
+            const promptText = expressionVariantPrompt(characterName, job.expressionKey, job.talkVariant, effectivePromptSuffix);
+            try {
+              await onEditAsset(
+                baseAssetId,
+                promptText,
+                ["expression", job.talkVariant ? "talking" : "face", job.expressionKey, "pirate", "draft"],
+                expressionRootAsset?.slot ?? "fullbody",
+                {
+                  loras: expressionLorasForModel,
+                  baseModel: expressionEditEndpoint,
+                  ...pirateLookGenerationOptions,
+                  throwOnError: true,
+                  kind: "expression",
+                  expressionKey: job.expressionKey,
+                  expressionBaseAssetId: baseAssetId,
+                  talkVariant: job.talkVariant,
+                }
+              );
+            } catch (error) {
               failed += 1;
-              const detail = describeLookStudioImageFailure(data, response.status);
+              const detail = error instanceof Error ? error.message : "Pirate expression job could not be queued.";
               runFailures.push({ expressionKey: job.expressionKey, talkVariant: job.talkVariant, detail });
             }
             setExpressionProgress({ label: progressLabel, completed: index + 1, total: jobs.length, current, failed });
@@ -531,34 +669,30 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
           }
           await onRefreshData();
           if (failed === 0) {
-            setOutfitNotice(`Built ${options.packLabel ?? "expression"} set from current look.`);
+            setOutfitNotice(`Queued ${options.packLabel ?? "expression"} set from current look. Results auto-import into the matching slots when complete.`);
           }
           return;
         }
-        const response = await fetch("/api/avatar/expression-variant", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            base_asset_id: baseAssetId,
-            character_id: characterId,
-            expression_key: selectedExpressionKey,
-            talk_variant: talkVariant,
-            nsfw: nsfwOn,
-            prompt_suffix: effectivePromptSuffix || undefined,
-            base_model: expressionEditModel || undefined,
-            loras: expressionLorasForModel.length > 0
-              ? expressionLorasForModel.map(({ path, scale }) => ({ path, scale }))
-              : undefined,
-          }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.blocked || data.refused || data.failed) {
-          throw new Error(describeLookStudioImageFailure(data, response.status));
-        }
-        if (!data.asset) throw new Error("Expression generation did not return an image.");
+        const promptText = expressionVariantPrompt(characterName, selectedExpressionKey, talkVariant, effectivePromptSuffix);
+        await onEditAsset(
+          baseAssetId,
+          promptText,
+          ["expression", talkVariant ? "talking" : "face", selectedExpressionKey, "pirate", "draft"],
+          expressionRootAsset?.slot ?? "fullbody",
+          {
+            loras: expressionLorasForModel,
+            baseModel: expressionEditEndpoint,
+            ...pirateLookGenerationOptions,
+            throwOnError: true,
+            kind: "expression",
+            expressionKey: selectedExpressionKey,
+            expressionBaseAssetId: baseAssetId,
+            talkVariant,
+          }
+        );
         await onRefreshData();
         setOutfitNotice(
-          `Generated ${talkVariant ? "talking " : ""}${selectedExpressionKey.replace(/_/g, " ")} variant.`
+          `Queued ${talkVariant ? "talking " : ""}${selectedExpressionKey.replace(/_/g, " ")} variant. It will auto-import into this expression slot when complete.`
         );
       } catch (error) {
         console.warn("expression generation failed", error);
@@ -567,7 +701,7 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
         setGeneratingExpression("idle");
       }
     },
-    [characterId, characterName, expressionEditModel, expressionLorasForModel, expressionPromptSuffix, expressionRootAsset?.id, nsfwOn, onEditAsset, onRefreshData, selectedExpressionKey]
+    [characterName, expressionEditEndpoint, expressionLorasForModel, expressionPromptSuffix, expressionRootAsset?.id, expressionRootAsset?.slot, onEditAsset, onRefreshData, pirateLookGenerationOptions, selectedExpressionKey]
   );
 
   const buildPack = useCallback(
@@ -1068,7 +1202,11 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       failedJobs={failedExpressionJobs}
       savingAssetMetaId={savingAssetMetaId}
       mode={workshopMode}
+      pirateConceptId={pirateConcept.id}
+      pirateConceptOptions={pirateConceptOptions}
+      pirateDefaults={pirateDefaults}
       onChangeMode={setWorkshopMode}
+      onChangePirateConcept={setPirateConceptId}
       onOpenSettings={() => {
         setSettingsInitialSection("provider");
         setSettingsOpen(true);
@@ -1092,12 +1230,31 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
   );
 
   return (
-    <div className="fixed inset-0 z-[90] flex flex-col bg-[var(--ink-900)]">
+    <div className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[linear-gradient(180deg,#0c0805_0%,#171009_52%,#070503_100%)]">
+      {/* Warm tungsten studio ambiance — overhead key light, amber practicals. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          zIndex: -1,
+          background:
+            "radial-gradient(46% 36% at 50% -4%, rgba(255,184,96,0.20), transparent 70%), radial-gradient(34% 38% at 10% 22%, rgba(255,140,66,0.10), transparent 72%), radial-gradient(40% 42% at 90% 78%, rgba(255,104,80,0.08), transparent 74%), radial-gradient(50% 46% at 78% 8%, rgba(255,214,150,0.07), transparent 70%)",
+        }}
+      />
+      {/* Subtle darkroom vignette so the floating columns read like lit tables. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          zIndex: -1,
+          background: "radial-gradient(118% 88% at 50% 42%, transparent 55%, rgba(0,0,0,0.55) 100%)",
+        }}
+      />
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-2 md:px-6">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-100/10 px-4 py-2 md:px-6">
         <div className="min-w-0">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.32em] text-rose-200/85">Look Studio</div>
-          <h2 className="mt-1 text-lg font-semibold text-white" style={{ fontFamily: "Fraunces, serif" }}>
+          <div className="text-[10px] font-semibold uppercase tracking-[0.32em] text-amber-200/85">Look Studio</div>
+          <h2 className="mt-1 text-lg font-semibold text-white" style={{ fontFamily: "var(--font-display)" }}>
             {characterName} &gt; Look Studio &gt; {activeLookLabel}
           </h2>
           <p className="mt-0.5 text-[10px] text-white/50">{headerSummary}</p>
@@ -1219,15 +1376,15 @@ export const LookStudioWorkspace = memo(function LookStudioWorkspace({
       </div>
 
       {/* Body — three columns at lg+, single tabbed column below */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden px-4 py-3 md:px-6 lg:grid-cols-[minmax(520px,0.98fr)_minmax(390px,0.78fr)_minmax(340px,390px)] xl:grid-cols-[minmax(570px,0.98fr)_minmax(440px,0.78fr)_minmax(360px,410px)]">
-        <div className={`min-h-0 overflow-hidden ${narrowTab === "library" ? "" : "hidden"} lg:block`}>
-          <div className="h-full overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">{libraryColumn}</div>
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-hidden px-4 py-4 md:px-6 lg:grid-cols-[minmax(520px,0.98fr)_minmax(390px,0.78fr)_minmax(340px,390px)] xl:grid-cols-[minmax(570px,0.98fr)_minmax(440px,0.78fr)_minmax(360px,410px)]">
+        <div className={`lilly-island lilly-island-rose min-h-0 overflow-hidden ${narrowTab === "library" ? "" : "hidden"} lg:block`}>
+          <div className="h-full overflow-y-auto p-3.5 scrollbar-thin scrollbar-rose">{libraryColumn}</div>
         </div>
-        <div className={`min-h-0 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose ${narrowTab === "hero" ? "" : "hidden"} lg:block`}>
-          {heroColumn}
+        <div className={`lilly-island lilly-island-lilac min-h-0 overflow-hidden ${narrowTab === "hero" ? "" : "hidden"} lg:block`}>
+          <div className="h-full overflow-y-auto p-3.5 scrollbar-thin scrollbar-rose">{heroColumn}</div>
         </div>
-        <div className={`min-h-0 overflow-hidden ${narrowTab === "workshop" ? "" : "hidden"} lg:block`}>
-          {workshopColumn}
+        <div className={`lilly-island lilly-island-amber min-h-0 overflow-hidden ${narrowTab === "workshop" ? "" : "hidden"} lg:block`}>
+          <div className="h-full overflow-y-auto p-3.5 scrollbar-thin scrollbar-rose">{workshopColumn}</div>
         </div>
       </div>
 
@@ -1363,7 +1520,7 @@ function LookStudioWorkflowMap({
     : providerAcceptsLoras
       ? "ready"
       : "limited";
-  const providerDetail = `${providerAcceptsLoras ? `${loraCount} LoRA${loraCount === 1 ? "" : "s"} available` : "LoRA stack ignored"} · ${providerEndpoint}`;
+  const providerDetail = `${providerAcceptsLoras ? `${loraCount} concept token${loraCount === 1 ? "" : "s"} available` : "concept stack ignored"} · ${providerEndpoint}`;
   const healthDetail = nsfwOn ? "Adult mode on · Pirate Diffusion" : "SFW mode";
   return (
     <div className="border-b border-white/8 bg-white/[0.01] px-4 py-1 md:px-6">

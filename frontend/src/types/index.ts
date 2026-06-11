@@ -242,6 +242,9 @@ export interface PirateJobImportPayload {
   tags?: string[];
   slot?: string | null;
   kind?: "base" | "edit" | string;
+  expression_key?: string | null;
+  expression_variant_of?: string | null;
+  talk_variant?: boolean;
   asset_index?: number;
   prefer_best?: boolean;
   allow_preview?: boolean;
@@ -266,13 +269,28 @@ export interface PirateJobNotice {
     tags?: string[];
     slot?: string;
     kind?: string;
+    expression_key?: string | null;
+    expression_variant_of?: string | null;
+    talk_variant?: boolean;
+    route?: string | null;
+    style?: string | null;
+    size?: string | null;
+    positive_prompt?: string;
+    negative_prompt?: string;
+    model_tokens?: string[];
+    concept_tokens?: string[];
     reference_asset_id?: string | null;
+    reference_mode?: string | null;
     postprocess_command?: string | null;
     sampler?: string | null;
     steps?: number | null;
     guidance?: number | null;
     karras?: boolean | null;
     clipskip?: number | null;
+    vae?: string | null;
+    images?: number | null;
+    render_profile?: Record<string, unknown>;
+    route_summary?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
   };
   local_record?: {
@@ -405,6 +423,8 @@ export interface LillySettings {
     ui_theme?: "rose" | "violet" | "cyan" | "ember" | "mono" | string;
     ui_backdrop?: "ambient" | "quiet" | "studio" | "midnight" | string;
     ui_density?: "comfortable" | "compact" | string;
+    /** Layout mode: classic 3-zone desktop or full-bleed visual-novel presence. */
+    ui_layout?: "classic" | "presence" | string;
   };
   openclaw: {
     enabled: boolean;

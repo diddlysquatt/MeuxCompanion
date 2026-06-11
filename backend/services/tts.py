@@ -265,15 +265,6 @@ OPENAI_TTS_VOICES = {
     "shimmer": "Shimmer - airy",
 }
 
-XAI_TTS_VOICES = {
-    "eve": "Eve - energetic",
-    "ara": "Ara - warm",
-    "rex": "Rex - clear",
-    "sal": "Sal - smooth",
-    "leo": "Leo - authoritative",
-}
-
-
 def _generate_elevenlabs(text: str, voice: str, api_key: str) -> Optional[str]:
     """Generate TTS via ElevenLabs API."""
     try:
@@ -305,22 +296,6 @@ def _generate_openai_tts(text: str, voice: str, api_key: str) -> Optional[str]:
         return None
 
 
-def _generate_xai_tts(text: str, voice: str, api_key: str) -> Optional[str]:
-    """Generate TTS via xAI's /v1/tts endpoint."""
-    try:
-        response = _session.post(
-            "https://api.x.ai/v1/tts",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={"text": text, "voice_id": voice, "language": "en", "optimize_streaming_latency": 1},
-            timeout=12,
-        )
-        if response.status_code == 200 and response.content:
-            return base64.b64encode(response.content).decode("utf-8")
-    except requests.RequestException:
-        pass
-    return None
-
-
 def generate_tts_auto(text: str) -> Optional[str]:
     """Generate TTS using the provider configured in config.json."""
     config = load_config()
@@ -340,8 +315,6 @@ def generate_tts_auto(text: str) -> Optional[str]:
         audio_b64 = _generate_elevenlabs(normalized_text, voice, api_key)
     elif provider == "openai_tts" and api_key:
         audio_b64 = _generate_openai_tts(normalized_text, voice, api_key)
-    elif provider == "xai_tts" and api_key:
-        audio_b64 = _generate_xai_tts(normalized_text, voice, api_key)
     else:
         return generate_tts(normalized_text, voice)
 
@@ -384,11 +357,6 @@ def generate_tts_with_overrides(
         if audio_b64:
             _store_cached_tts_audio(target_provider, target_voice, normalized_text, audio_b64)
         return audio_b64
-    if target_provider == "xai_tts" and target_api_key:
-        audio_b64 = _generate_xai_tts(normalized_text, target_voice, target_api_key)
-        if audio_b64:
-            _store_cached_tts_audio(target_provider, target_voice, normalized_text, audio_b64)
-        return audio_b64
     return generate_tts(normalized_text, target_voice)
 
 
@@ -398,7 +366,5 @@ def list_voices_for_provider(provider: str) -> list[dict]:
         return _configured_elevenlabs_voices()
     elif provider == "openai_tts":
         return [{"id": k, "name": v} for k, v in OPENAI_TTS_VOICES.items()]
-    elif provider == "xai_tts":
-        return [{"id": k, "name": v} for k, v in XAI_TTS_VOICES.items()]
     else:
         return list_voices()

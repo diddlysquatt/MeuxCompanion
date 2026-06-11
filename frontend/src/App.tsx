@@ -2,6 +2,9 @@ import { Suspense, lazy, useState, useEffect, useCallback, useRef, useMemo } fro
 import { ChatPanel } from "./components/ChatPanel";
 import { LillyControlRail } from "./components/LillyControlRail";
 import { LillyStage } from "./components/LillyStage";
+import { PresenceDialogue } from "./components/presence/PresenceDialogue";
+import { PresenceDock } from "./components/presence/PresenceDock";
+import { PresenceHistoryDrawer } from "./components/presence/PresenceHistoryDrawer";
 import { useChat } from "./hooks/useChat";
 import { useAudioQueue } from "./hooks/useAudioQueue";
 import { useVoice } from "./hooks/useVoice";
@@ -19,7 +22,7 @@ import type {
   WardrobeAction,
 } from "./types";
 import { LOOK_PACK_REQUIRED_EXPRESSIONS } from "./data/expressionPalette";
-import { isPirateEndpoint, type SelectedLora } from "./data/imageProviders";
+import { extractPirateConceptTokens, isPirateEndpoint, pirateConceptTokenTextFromLoras, type SelectedLora } from "./data/imageProviders";
 import { PIRATE_FRAMING_PROMPTS, styleById, type PirateImageRequestPayload, type PiratePromptDraftPayload } from "./data/pirateDiffusionPresets";
 import { conceptPresetById, renderDefaultsForConcept } from "./data/pirateConceptCatalog";
 
@@ -29,6 +32,23 @@ const LookStudioWorkspace = lazy(() =>
 
 type InputSource = "text" | "voice" | "system";
 type StageStyle = "portrait" | "live2d" | "vrm";
+type PirateLookGenerationOptions = {
+  loras?: SelectedLora[];
+  baseModel?: string;
+  conceptTokens?: string[];
+  sampler?: string;
+  steps?: number;
+  guidance?: number;
+  karras?: boolean;
+  clipskip?: number;
+  vae?: string;
+  images?: number;
+  throwOnError?: boolean;
+  kind?: string;
+  expressionKey?: string;
+  expressionBaseAssetId?: string;
+  talkVariant?: boolean;
+};
 
 const IDLE_DELAY_BY_MODE: Record<string, number> = {
   off: 0,
@@ -164,34 +184,6 @@ function computeExtendedTextReplyPulseDeadline(
   return Math.max(currentDeadlineMs, nowMs + 160) + Math.round(duration * 0.72);
 }
 
-function imageFailureText(data: Record<string, unknown>) {
-  const detailObject = typeof data.detail === "object" && data.detail !== null ? data.detail as Record<string, unknown> : null;
-  const detail = String(detailObject?.detail || data.detail || data.reason || "").trim();
-  const recovery = String(data.recovery || detailObject?.recovery || "").trim();
-  return { detail, recovery };
-}
-
-function describeImageGenerationFailure(data: Record<string, unknown>, fallback: string): string {
-  const { detail, recovery } = imageFailureText(data);
-  const lower = detail.toLowerCase();
-  if (data.blocked) {
-    return detail ? `Safety blocked this image request: ${detail}` : "Safety blocked this image request.";
-  }
-  if (data.refused) {
-    if (lower.includes("nsfw") || lower.includes("adult") || lower.includes("refus")) {
-      return detail
-        ? `Pirate Diffusion refused this generation: ${detail}`
-        : "Pirate Diffusion refused this generation. Try rephrasing the prompt.";
-    }
-    return detail ? `The selected image model refused this request: ${detail}` : fallback;
-  }
-  if (data.failed) {
-    const base = detail || fallback;
-    return recovery ? `${base} ${recovery}` : base;
-  }
-  return recovery ? `${detail || fallback} ${recovery}` : detail || fallback;
-}
-
 function readStoredNsfwPreference(): string | null {
   if (typeof window === "undefined") return null;
   return window.localStorage.getItem("lilly.nsfw");
@@ -200,6 +192,11 @@ function readStoredNsfwPreference(): string | null {
 function readAdultGateAccepted(): boolean {
   if (typeof window === "undefined") return false;
   return window.localStorage.getItem("lilly.adult_gate_accepted") === "1";
+}
+
+function readStoredLayoutPreference(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem("lilly.ui_layout");
 }
 
 function resolveLive2DExpression(model: ModelInfo | null, expression: string | null | undefined): string {
@@ -294,6 +291,33 @@ function shouldPollPirateJob(job: PirateJobNotice): boolean {
   return Boolean(job.postprocess?.some((entry) => String(entry.status || "").toUpperCase() === "TELEGRAM_SENT"));
 }
 
+function resolvePirateEndpoint(endpoint?: string | null): string {
+  const normalized = String(endpoint || "").trim();
+  return isPirateEndpoint(normalized) ? normalized : "graydient:render";
+}
+
+function pirateRouteFromEndpoint(endpoint?: string | null): string {
+  return resolvePirateEndpoint(endpoint).replace(/^graydient:/, "").replace(/^pirate:/, "") || "render";
+}
+
+function buildPirateLookPrompt(prompt: string, options?: PirateLookGenerationOptions): string {
+  const basePrompt = prompt.trim();
+  const modelAndHelperText = [
+    ...(options?.conceptTokens ?? []),
+    pirateConceptTokenTextFromLoras(options?.loras),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const tokens = extractPirateConceptTokens(modelAndHelperText);
+  const seen = new Set<string>();
+  const uniqueTokens = tokens.filter((token) => {
+    if (basePrompt.includes(token) || seen.has(token)) return false;
+    seen.add(token);
+    return true;
+  });
+  return [uniqueTokens.join(" "), basePrompt].filter(Boolean).join(", ");
+}
+
 function App() {
   const [characters, setCharacters] = useState<Character[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
@@ -330,6 +354,12 @@ function App() {
   });
   const [reactionByMessage, setReactionByMessage] = useState<Record<number, string>>({});
   const [lookStudioOpen, setLookStudioOpen] = useState(false);
+  // Presence mode — full-bleed visual-novel layout. localStorage gives an
+  // instant boot value (no classic-layout flash); the backend
+  // experience.ui_layout (same UI-pref channel as ui_theme) is adopted once
+  // when no local preference exists, and both are written on toggle.
+  const [presenceOn, setPresenceOn] = useState<boolean>(() => readStoredLayoutPreference() === "presence");
+  const [layoutPrefReady, setLayoutPrefReady] = useState<boolean>(() => readStoredLayoutPreference() !== null);
   const [adultGateAccepted, setAdultGateAccepted] = useState(readAdultGateAccepted);
   // NSFW toggle is shared with backend prompt and image-generation config.
   // Do not overwrite backend settings until local state is initialized.
@@ -349,6 +379,12 @@ function App() {
       return Number.isFinite(created) && created >= sessionStart;
     });
   }, [pirateJobs]);
+  // In-flight image jobs — shown as a badge on the presence history drawer's
+  // collapsed tab so generation progress stays visible in full-bleed mode.
+  const activePirateJobCount = useMemo(
+    () => chatPirateJobs.filter(shouldPollPirateJob).length,
+    [chatPirateJobs]
+  );
 
   const refreshPirateJobs = useCallback(async () => {
     if (!selectedCharId) return;
@@ -375,6 +411,9 @@ function App() {
             tags,
             slot: typeof request?.slot === "string" ? request.slot : typeof client?.slot === "string" ? client.slot : "fullbody",
             kind: typeof request?.kind === "string" ? request.kind : typeof client?.kind === "string" ? client.kind : "base",
+            expression_key: typeof request?.expression_key === "string" ? request.expression_key : typeof client?.expression_key === "string" ? client.expression_key : undefined,
+            expression_variant_of: typeof request?.expression_variant_of === "string" ? request.expression_variant_of : typeof client?.expression_variant_of === "string" ? client.expression_variant_of : undefined,
+            talk_variant: typeof request?.talk_variant === "boolean" ? request.talk_variant : typeof client?.talk_variant === "boolean" ? client.talk_variant : undefined,
           };
           const normalized = normalizePirateJob(job, {
             kind: previous?.kind ?? String(importPayload.kind || "base"),
@@ -437,6 +476,13 @@ function App() {
     setNsfwOn(Boolean(settings.experience?.nsfw_on));
     setNsfwConfigReady(true);
   }, [nsfwConfigReady, settings]);
+
+  // Adopt the backend layout preference once if this browser has no local one.
+  useEffect(() => {
+    if (!settings || layoutPrefReady) return;
+    setPresenceOn((settings.experience?.ui_layout ?? "classic") === "presence");
+    setLayoutPrefReady(true);
+  }, [layoutPrefReady, settings]);
 
   useEffect(() => {
     if (!visualNotice) return;
@@ -665,12 +711,14 @@ function App() {
           setLookStudioOpen(false);
           return;
         }
-        if (window.innerWidth < 1280) setRightColumnOpen(false);
+        // In presence mode the rail is always a floating overlay; close it on
+        // Esc at any width. Classic layout keeps the mobile-only behavior.
+        if (presenceOn || window.innerWidth < 1280) setRightColumnOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lookStudioOpen]);
+  }, [lookStudioOpen, presenceOn]);
 
   const refreshCharacterState = useCallback(async (characterId: string) => {
     try {
@@ -941,18 +989,18 @@ function App() {
       const rawPrompt = requestText.trim();
       if (!rawPrompt) return false;
       const subjectPrompt = rawPrompt.replace(/\b(?:you|yourself)\b/gi, charName);
-      const fallbackStyle = styleById("sdxl_character");
-      const fallbackConcept = conceptPresetById("sdxl_base");
+      const fallbackStyle = styleById("semi_real");
+      const fallbackConcept = conceptPresetById("nova3dcg9");
       const fallbackDefaults = renderDefaultsForConcept(fallbackConcept);
       const resolvedReferenceAssetId = chooseDisplayAssetId(avatarAssets, activeAssetId);
       const shouldUseReference = Boolean(menuOptions?.useReferenceImage);
       const referenceAssetId = shouldUseReference && menuOptions?.intent !== "upscale"
         ? resolvedReferenceAssetId || undefined
         : undefined;
-      // Plain chat "/image …" fallback: use a strong realistic SDXL concept
-      // (RealVis 5) instead of the weak generic <sdxl> base, and don't force a
-      // framing — let the user's wording and the server's composition guidance
-      // decide (so "full body"/"close-up" in the request is respected).
+      // Plain chat "/image …" fallback: use the current confirmed good Pirate
+      // route (Nova 3DCG 9 + Bright SDXL VAE) instead of the weak generic <sdxl>
+      // base. Don't force a framing — let the user's wording and the server's
+      // composition guidance decide.
       // Raw mode: the user typed "/render …" or edited the exact command — send it
       // verbatim, append nothing.
       const rawCommand = (menuOptions?.rawCommand ?? "").trim();
@@ -962,7 +1010,7 @@ function App() {
           ? rawPrompt
           : [
               fallbackStyle.promptPrefix,
-              "<realvis5-xl>",
+              fallbackConcept.tokens.join(" "),
               subjectPrompt,
             ].join(", ");
       setGeneratingAsset(true);
@@ -994,6 +1042,7 @@ function App() {
             guidance: menuOptions?.guidance ?? fallbackDefaults.guidance,
             karras: menuOptions?.karras ?? fallbackDefaults.karras,
             clipskip: menuOptions?.clipskip ?? fallbackDefaults.clipskip,
+            vae: menuOptions?.vae ?? fallbackDefaults.vae,
           }),
         });
         const data = await response.json().catch(() => ({}));
@@ -1061,6 +1110,12 @@ function App() {
             nsfw: nsfwOn,
             route: payload.route,
             images: payload.imageCount,
+            sampler: payload.sampler,
+            steps: payload.steps,
+            guidance: payload.guidance,
+            karras: payload.karras,
+            clipskip: payload.clipskip,
+            vae: payload.vae,
             append_identity: payload.appendIdentity ?? false,
           }),
         });
@@ -1625,86 +1680,64 @@ function App() {
       prompt: string,
       tags: string[],
       slot?: string | null,
-      options?: { loras?: SelectedLora[]; baseModel?: string }
+      options?: PirateLookGenerationOptions
     ) => {
       setGeneratingAsset(true);
       try {
-        const body: Record<string, unknown> = {
-          prompt,
-          tags,
-          slot,
-          character_id: selectedCharId,
-          nsfw: nsfwOn,
-        };
-        if (options?.baseModel) body.base_model = options.baseModel;
-        if (options?.loras && options.loras.length > 0) {
-          body.loras = options.loras.map(({ path, scale }) => ({ path, scale }));
-        }
-        if (options?.baseModel && isPirateEndpoint(options.baseModel)) {
-          const pirateRoute = options.baseModel.replace(/^graydient:/, "").replace(/^pirate:/, "") || "render";
-          const response = await fetch("/api/image/pirate/jobs", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              prompt,
-              character_id: selectedCharId,
-              nsfw: nsfwOn,
-              tags: [...tags, "pirate", "draft"],
-              slot: slot ?? "fullbody",
-              kind: "base",
-              route: pirateRoute,
-            }),
-          });
-          const data = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(data.detail || `Pirate Diffusion job failed: ${response.status}`);
-          const jobId = data.id || data.job_id || "pirate-draft";
-          setPirateJobs((prev) => [
-            normalizePirateJob(data as Record<string, unknown>, {
-              kind: "base",
-              prompt,
-              importPayload: {
-                character_id: selectedCharId,
-                prompt,
-                tags: [...tags, "pirate", "draft"],
-                slot: slot ?? "fullbody",
-                kind: "base",
-              },
-            }),
-            ...prev.filter((job) => job.id !== jobId),
-          ]);
-          const command = String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim();
-          showStatus(
-            "success",
-            command
-              ? "Pirate Diffusion command drafted. Copy it from the Pirate jobs panel or add a Graydient API token to submit directly."
-              : `Pirate Diffusion job queued (${jobId}). Outputs import into the Look Library as drafts.`
-          );
-          return;
-        }
-        const response = await fetch("/api/avatar/generate-base", {
+        const pirateRoute = pirateRouteFromEndpoint(options?.baseModel);
+        const piratePrompt = buildPirateLookPrompt(prompt, options);
+        const jobTags = [...tags, "pirate", "draft"];
+        const response = await fetch("/api/image/pirate/jobs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify({
+            prompt: piratePrompt,
+            character_id: selectedCharId,
+            nsfw: nsfwOn,
+            tags: jobTags,
+            slot: slot ?? "fullbody",
+            kind: "base",
+            route: pirateRoute,
+            sampler: options?.sampler,
+            steps: options?.steps,
+            guidance: options?.guidance,
+            karras: options?.karras,
+            clipskip: options?.clipskip,
+            vae: options?.vae,
+            images: options?.images,
+          }),
         });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.blocked || data.refused || data.failed) {
-          throw new Error(
-            describeImageGenerationFailure(
-              data,
-              "The selected image model refused this prompt. Try rephrasing or simplifying the wording."
-            )
-          );
-        }
-        if (!data.asset) throw new Error("Avatar generation did not return an image.");
-        await refreshDesktopData(selectedCharId);
-        showStatus("success", "Generated draft saved to Look Library. Use as base to activate it.");
+        if (!response.ok) throw new Error(data.detail || `Pirate Diffusion job failed: ${response.status}`);
+        const jobId = data.id || data.job_id || "pirate-draft";
+        setPirateJobs((prev) => [
+          normalizePirateJob(data as Record<string, unknown>, {
+            kind: "base",
+            prompt: piratePrompt,
+            importPayload: {
+              character_id: selectedCharId,
+              prompt: piratePrompt,
+              tags: jobTags,
+              slot: slot ?? "fullbody",
+              kind: "base",
+            },
+          }),
+          ...prev.filter((job) => job.id !== jobId),
+        ]);
+        const command = String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim();
+        showStatus(
+          "success",
+          command
+            ? "Pirate Diffusion command drafted. Copy it from the Pirate jobs panel or add a Graydient API token to submit directly."
+            : `Pirate Diffusion job queued (${jobId}). Outputs import into the Look Library as drafts.`
+        );
       } catch (error) {
         showStatus("error", error instanceof Error ? error.message : "Portrait generation failed. Check the Pirate Diffusion / Graydient setup or try again.");
       } finally {
         setGeneratingAsset(false);
       }
     },
-    [refreshDesktopData, selectedCharId, nsfwOn, showStatus]
+    [selectedCharId, nsfwOn, showStatus]
   );
 
   const handleEditAsset = useCallback(
@@ -1713,89 +1746,75 @@ function App() {
       prompt: string,
       tags: string[],
       slot?: string | null,
-      options?: { loras?: SelectedLora[]; baseModel?: string }
+      options?: PirateLookGenerationOptions
     ) => {
       setEditingAsset(true);
       try {
-        const body: Record<string, unknown> = {
-          asset_id: assetId,
-          prompt,
-          tags,
-          slot,
-          character_id: selectedCharId,
-          nsfw: nsfwOn,
-        };
-        if (options?.baseModel) body.base_model = options.baseModel;
-        if (options?.loras && options.loras.length > 0) {
-          body.loras = options.loras.map(({ path, scale }) => ({ path, scale }));
-        }
-        if (options?.baseModel && isPirateEndpoint(options.baseModel)) {
-          const sourceAsset = avatarAssets.find((asset) => asset.id === assetId);
-          const pirateRoute = options.baseModel.replace(/^graydient:/, "").replace(/^pirate:/, "") || "render";
-          const response = await fetch("/api/image/pirate/jobs", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              prompt,
-              character_id: selectedCharId,
-              nsfw: nsfwOn,
-              tags: [...tags, "pirate", "draft"],
-              slot: slot ?? sourceAsset?.slot ?? "fullbody",
-              kind: "edit",
-              reference_asset_id: assetId,
-              route: pirateRoute,
-            }),
-          });
-          const data = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(data.detail || `Pirate Diffusion job failed: ${response.status}`);
-          const jobId = data.id || data.job_id || "pirate-draft";
-          setPirateJobs((prev) => [
-            normalizePirateJob(data as Record<string, unknown>, {
-              kind: "edit",
-              prompt,
-              importPayload: {
-                character_id: selectedCharId,
-                prompt,
-                tags: [...tags, "pirate", "draft"],
-                slot: slot ?? sourceAsset?.slot ?? "fullbody",
-                kind: "edit",
-              },
-            }),
-            ...prev.filter((job) => job.id !== jobId),
-          ]);
-          const command = String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim();
-          showStatus(
-            "success",
-            command
-              ? "Pirate Diffusion edit command drafted. Copy it from the Pirate jobs panel or add a Graydient API token to submit directly."
-              : `Pirate Diffusion edit queued (${jobId}). Outputs import into the Look Library as drafts.`
-          );
-          return;
-        }
-        const response = await fetch("/api/avatar/edit", {
+        const sourceAsset = avatarAssets.find((asset) => asset.id === assetId);
+        const pirateRoute = pirateRouteFromEndpoint(options?.baseModel);
+        const piratePrompt = buildPirateLookPrompt(prompt, options);
+        const jobKind = options?.kind || "edit";
+        const jobTags = [...tags, "pirate", "draft"];
+        const response = await fetch("/api/image/pirate/jobs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify({
+            prompt: piratePrompt,
+            character_id: selectedCharId,
+            nsfw: nsfwOn,
+            tags: jobTags,
+            slot: slot ?? sourceAsset?.slot ?? "fullbody",
+            kind: jobKind,
+            expression_key: options?.expressionKey,
+            expression_variant_of: options?.expressionBaseAssetId,
+            talk_variant: options?.talkVariant,
+            reference_asset_id: assetId,
+            route: pirateRoute,
+            sampler: options?.sampler,
+            steps: options?.steps,
+            guidance: options?.guidance,
+            karras: options?.karras,
+            clipskip: options?.clipskip,
+            vae: options?.vae,
+            images: options?.images,
+          }),
         });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.blocked || data.refused || data.failed) {
-          throw new Error(
-            describeImageGenerationFailure(
-              data,
-              "The selected image model refused this edit. Try rephrasing or simplifying the wording."
-            )
-          );
-        }
-        if (!data.asset) throw new Error("Avatar edit did not return an image.");
-        await refreshDesktopData(selectedCharId);
-        showStatus("success", "Created draft look variant. Use as base to activate it.");
+        if (!response.ok) throw new Error(data.detail || `Pirate Diffusion job failed: ${response.status}`);
+        const jobId = data.id || data.job_id || "pirate-draft";
+        setPirateJobs((prev) => [
+          normalizePirateJob(data as Record<string, unknown>, {
+            kind: jobKind,
+            prompt: piratePrompt,
+            importPayload: {
+              character_id: selectedCharId,
+              prompt: piratePrompt,
+              tags: jobTags,
+              slot: slot ?? sourceAsset?.slot ?? "fullbody",
+              kind: jobKind,
+              expression_key: options?.expressionKey,
+              expression_variant_of: options?.expressionBaseAssetId,
+              talk_variant: options?.talkVariant,
+            },
+          }),
+          ...prev.filter((job) => job.id !== jobId),
+        ]);
+        const command = String((data.request as Record<string, unknown> | undefined)?.telegram_command || "").trim();
+        const jobLabel = jobKind === "expression" ? "expression" : "edit";
+        showStatus(
+          "success",
+          command
+            ? `Pirate Diffusion ${jobLabel} command drafted. Copy it from the Pirate jobs panel or add a Graydient API token to submit directly.`
+            : `Pirate Diffusion ${jobLabel} queued (${jobId}). Outputs import into the Look Library as drafts.`
+        );
       } catch (error) {
         showStatus("error", error instanceof Error ? error.message : "Variant generation failed. Try a simpler prompt.");
+        if (options?.throwOnError) throw error;
       } finally {
         setEditingAsset(false);
       }
     },
-    [avatarAssets, refreshDesktopData, selectedCharId, nsfwOn, showStatus]
+    [avatarAssets, selectedCharId, nsfwOn, showStatus]
   );
 
 
@@ -1833,20 +1852,20 @@ function App() {
   );
 
   useEffect(() => {
-    const needsRefresh = pirateJobs.some(shouldPollPirateJob);
-    if (!needsRefresh) return undefined;
+    // Poll a deep backlog (e.g. a queued 20-expression batch) so jobs drain and
+    // import even when many are in flight/queued at once.
+    const jobsToPoll = pirateJobs.filter(shouldPollPirateJob).slice(0, 24);
+    if (!jobsToPoll.length) return undefined;
     const timer = window.setInterval(() => {
-      pirateJobs.slice(0, 4).forEach((job) => {
-        if (shouldPollPirateJob(job)) {
-          void handleRefreshPirateJob(job.id);
-        }
+      jobsToPoll.forEach((job) => {
+        void handleRefreshPirateJob(job.id);
       });
     }, 8000);
     return () => window.clearInterval(timer);
   }, [handleRefreshPirateJob, pirateJobs]);
 
   useEffect(() => {
-    pirateJobs.slice(0, 4).forEach((job) => {
+    pirateJobs.slice(0, 24).forEach((job) => {
       const command = String(job.request?.postprocess_command || "").trim();
       if (!command) return;
       const status = String(job.status || "").toUpperCase();
@@ -2002,7 +2021,7 @@ function App() {
   // /download upgrade has already settled, import the preview as a guaranteed
   // fallback so an image ALWAYS lands.
   useEffect(() => {
-    pirateJobs.slice(0, 6).forEach((job) => {
+    pirateJobs.slice(0, 24).forEach((job) => {
       if (!job?.id || job.imported_asset_id || job.importing) return;
       if (autoPirateImportRef.current.has(job.id)) return;
       if (String(job.status || "").toUpperCase() !== "TELEGRAM_COMPLETE") return;
@@ -2210,6 +2229,23 @@ function App() {
   const closeLookStudio = useCallback(() => setLookStudioOpen(false), []);
   const toggleRail = useCallback(() => setRightColumnOpen((v) => !v), []);
   const closeRail = useCallback(() => setRightColumnOpen(false), []);
+  // Presence layout toggle — instant local persistence plus a best-effort
+  // write through the same settings channel that carries ui_theme.
+  const setPresenceLayout = useCallback(
+    (on: boolean) => {
+      setLayoutPrefReady(true);
+      setPresenceOn(on);
+      try {
+        window.localStorage.setItem("lilly.ui_layout", on ? "presence" : "classic");
+      } catch { /* ignore quota / private mode */ }
+      void saveExperience({ ui_layout: on ? "presence" : "classic" }).catch(() => {
+        /* offline is fine — localStorage already has it */
+      });
+    },
+    [saveExperience]
+  );
+  const enterPresence = useCallback(() => setPresenceLayout(true), [setPresenceLayout]);
+  const exitPresence = useCallback(() => setPresenceLayout(false), [setPresenceLayout]);
   const toggleNsfw = useCallback(() => {
     setNsfwConfigReady(true);
     setNsfwOn((v) => !v);
@@ -2395,11 +2431,133 @@ function App() {
     );
   }
 
+  // ── Shared layout pieces ──────────────────────────────────────────────
+  // The classic 3-zone layout and presence mode render the SAME stage, chat
+  // panel and companion rail (identical props/handlers) — only the framing
+  // around them changes. Plain JSX builders, no hooks, so mode switches can
+  // never reorder hook calls.
+  const renderStage = (variant: "panel" | "presence") => (
+    <LillyStage
+      variant={variant}
+      presenceActive={presenceOn}
+      onEnterPresence={enterPresence}
+      asset={activeAsset}
+      assets={avatarAssets}
+      characterName={charName}
+      currentExpression={stageRenderExpression}
+      forceTalkingVariant={stageTalkingPreview || textReplyTalking || pendingSpeech}
+      selectedModel={selectedModel}
+      live2dModels={live2dModels}
+      vrmModel={vrmModel}
+      speaking={speaking}
+      pendingSpeech={pendingSpeech}
+      userTyping={userTyping}
+      listening={listening}
+      state={characterState}
+      getAudioLevels={getAudioLevels}
+      getPendingSpeechLevel={getPendingSpeechLevel}
+      stageZoom={stageZoom}
+      stageFraming={stageFraming}
+      stageBackground={stageBackground}
+      stagePreset={stagePreset}
+      stageStyle={stageStyle}
+      onResolvedPortraitExpressionChange={setResolvedPortraitExpression}
+      onStageZoomChange={handleStageZoomChange}
+      onStageFramingChange={handleStageFramingChange}
+      onStageBackgroundChange={handleStageBackgroundChange}
+      onStagePresetChange={handleStagePresetChange}
+      onStageStyleChange={handleStageStyleChange}
+      onLive2DModelChange={handleLive2DModelChange}
+      onOpenLookStudio={openLookStudio}
+      onCreateLook={() => setPirateSeedRequest({ id: Date.now(), text: `${charName}, ` })}
+    />
+  );
+
+  const renderChatPanel = (heightVariant: "desktop" | "fill") => (
+    <ChatPanel
+      messages={messages}
+      totalMessageCount={totalMessageCount}
+      loading={loading}
+      streamingText={streamingText}
+      characterId={selectedCharId}
+      characterName={charName}
+      characterPortraitUrl={activeAsset?.local_url}
+      onSend={handleSend}
+      onClearConversation={handleConversationCleared}
+      onFreshStart={handleFreshStartWithReset}
+      onTypingChange={handleTypingChange}
+      listening={listening}
+      onMicToggle={handleMicToggle}
+      autoScrollEnabled={settings?.experience.auto_scroll ?? true}
+      onAutoScrollToggle={handleAutoScrollToggle}
+      composerModeHint={composerModeHint}
+      speaking={speaking}
+      pendingSpeech={pendingSpeech}
+      userTyping={userTyping}
+      visualNotice={visualNotice}
+      pirateJobs={chatPirateJobs}
+      pirateReferenceLabel={activeAssetId ? `active stage image (${activeAssetId})` : "no active stage image"}
+      pirateSeedRequest={pirateSeedRequest}
+      onRequestPirateImage={handlePirateMenuRequest}
+      onDraftPiratePrompt={handlePiratePromptDraft}
+      onPirateReplyCommand={handlePirateReplyCommand}
+      onPirateImportImage={handleImportPirateImageFromChat}
+      onOpenLookStudio={openLookStudio}
+      onPlayMessageVoice={handlePlayMessageVoice}
+      voiceBusyText={voiceBusyKey}
+      onBuildExactCommand={handleBuildExactCommand}
+      toneMode={settings?.experience.tone_mode ?? "adaptive"}
+      replyMode={settings?.experience.reply_mode ?? "text"}
+      mood={stateMoodLabel}
+      reactions={reactionByMessage}
+      onReact={handleReact}
+      onReactionReply={handleReactionReply}
+      onRetry={handleRetryClick}
+      branchName="Main"
+      branchCount={1}
+      onOpenBranches={handleOpenBranches}
+      onMessageAction={handleMessageAction}
+      onCancelPirateJob={handleCancelPirateJob}
+      heightVariant={heightVariant}
+    />
+  );
+
+  const controlRailNode = (
+    <LillyControlRail
+      nsfwOn={nsfwOn}
+      onToggleNsfw={toggleNsfw}
+      characters={characters}
+      characterId={selectedCharId}
+      characterName={charName}
+      settings={settings}
+      memoryProfile={memoryProfile}
+      state={characterState}
+      assets={avatarAssets}
+      models={models}
+      onClose={closeRail}
+      onConversationCleared={handleConversationCleared}
+      onStateChanged={handleRailStateChanged}
+      onRefreshData={refreshDesktopData}
+      onSaveExperience={saveExperience}
+      onSaveTtsSettings={saveTtsSettings}
+      onSwitchTtsProvider={switchTtsProvider}
+      onSaveOpenClawSettings={saveOpenClawSettings}
+      onCharacterSwitch={handleCharacterSwitchWithNotice}
+      onFreshStart={handleFreshStart}
+      onApplyStagePreset={applyStagePreset}
+      onLive2DModelChange={handleLive2DModelChange}
+      onOpenLookStudio={openLookStudio}
+      lookStudioSummary={lookStudioSummary}
+    />
+  );
+
   return (
     <div className="lilly-shell">
+      {/* Futuristic ambient backdrop — slow aurora bloom + faint tech grid behind the floating islands. */}
+      <div className="lilly-ambient-field" aria-hidden />
       {/* Skip link — revealed on keyboard focus so screen-reader users can jump past the stage */}
       <a
-        href="#lilly-composer"
+        href={presenceOn ? "#lilly-presence-composer" : "#lilly-composer"}
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-full focus:bg-rose-500 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-xl"
       >
         Skip to message composer
@@ -2460,6 +2618,71 @@ function App() {
         </div>
       )}
 
+      {presenceOn ? (
+        <>
+          {/* ── Presence mode — full-bleed visual-novel layout ── */}
+          {/* Stage backdrop: the character fills the viewport behind everything */}
+          <div className="fixed inset-0 z-0">{renderStage("presence")}</div>
+
+          {/* Floating dock — companion panel (rail + character library), Look Studio, exit */}
+          <PresenceDock
+            railOpen={rightColumnOpen}
+            onToggleRail={toggleRail}
+            onOpenLookStudio={openLookStudio}
+            onExitPresence={exitPresence}
+          />
+
+          {/* Right-edge collapsed tab → slides out the FULL ChatPanel (history,
+              image creator, job cards, lightbox, branch/regen — all shared) */}
+          <PresenceHistoryDrawer
+            characterName={charName}
+            seedRequestId={pirateSeedRequest?.id ?? null}
+            activeJobCount={activePirateJobCount}
+          >
+            {renderChatPanel("fill")}
+          </PresenceHistoryDrawer>
+
+          {/* Her words appear FROM her — glass dialogue box + slim composer */}
+          <PresenceDialogue
+            characterName={charName}
+            messages={messages}
+            streamingText={streamingText}
+            loading={loading}
+            speaking={speaking}
+            pendingSpeech={pendingSpeech}
+            listening={listening}
+            expression={resolvedPortraitExpression ?? stageExpressionPreview ?? currentExpression}
+            mood={stateMoodLabel}
+            onSend={handleSend}
+            onTypingChange={handleTypingChange}
+            onMicToggle={handleMicToggle}
+            onPlayMessageVoice={handlePlayMessageVoice}
+            voiceBusyText={voiceBusyKey}
+            onRetry={handleRetryClick}
+          />
+
+          {/* Companion rail — always a floating overlay in presence mode */}
+          {rightColumnOpen && (
+            <>
+              <button
+                type="button"
+                aria-label="Close Lilly console"
+                onClick={closeRail}
+                className="fixed inset-0 z-[45] cursor-default bg-black/60 backdrop-blur-[6px] animate-scrim-in"
+              />
+              <div
+                className="fixed right-0 top-0 z-[46] h-full w-full max-w-md overflow-hidden p-3 sm:p-4 animate-slide-in-right"
+                role="dialog"
+                aria-label="Companion settings"
+                aria-modal="true"
+              >
+                {controlRailNode}
+              </div>
+            </>
+          )}
+        </>
+      ) : (
+        <>
       {/* Top strip */}
       <TopStrip
         characterName={charName}
@@ -2478,95 +2701,22 @@ function App() {
       />
 
       <div
-        className={`grid flex-1 gap-4 md:gap-5 ${
+        className={`grid flex-1 gap-5 md:gap-6 ${
           rightColumnOpen
             ? "xl:grid-cols-[minmax(0,1fr)_minmax(340px,360px)_56px]"
             : "xl:grid-cols-[minmax(0,1fr)_56px]"
         }`}
       >
         <main
-          className={`grid min-w-0 gap-4 md:gap-5 ${
+          className={`grid min-w-0 gap-5 md:gap-6 ${
             rightColumnOpen
               ? "xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.9fr)] xl:items-start"
               : "xl:grid-cols-[minmax(0,640px)_minmax(0,1fr)] xl:items-start"
           }`}
         >
-          <LillyStage
-            asset={activeAsset}
-            assets={avatarAssets}
-            characterName={charName}
-            currentExpression={stageRenderExpression}
-            forceTalkingVariant={stageTalkingPreview || textReplyTalking || pendingSpeech}
-            selectedModel={selectedModel}
-            live2dModels={live2dModels}
-            vrmModel={vrmModel}
-            speaking={speaking}
-            pendingSpeech={pendingSpeech}
-            userTyping={userTyping}
-            listening={listening}
-            state={characterState}
-            getAudioLevels={getAudioLevels}
-            getPendingSpeechLevel={getPendingSpeechLevel}
-            stageZoom={stageZoom}
-            stageFraming={stageFraming}
-            stageBackground={stageBackground}
-            stagePreset={stagePreset}
-            stageStyle={stageStyle}
-            onResolvedPortraitExpressionChange={setResolvedPortraitExpression}
-            onStageZoomChange={handleStageZoomChange}
-            onStageFramingChange={handleStageFramingChange}
-            onStageBackgroundChange={handleStageBackgroundChange}
-            onStagePresetChange={handleStagePresetChange}
-            onStageStyleChange={handleStageStyleChange}
-            onLive2DModelChange={handleLive2DModelChange}
-            onOpenLookStudio={openLookStudio}
-            onCreateLook={() => setPirateSeedRequest({ id: Date.now(), text: `${charName}, ` })}
-          />
+          {renderStage("panel")}
 
-          <ChatPanel
-            messages={messages}
-            totalMessageCount={totalMessageCount}
-            loading={loading}
-            streamingText={streamingText}
-            characterId={selectedCharId}
-            characterName={charName}
-            onSend={handleSend}
-            onClearConversation={handleConversationCleared}
-            onFreshStart={handleFreshStartWithReset}
-            onTypingChange={handleTypingChange}
-            listening={listening}
-            onMicToggle={handleMicToggle}
-            autoScrollEnabled={settings?.experience.auto_scroll ?? true}
-            onAutoScrollToggle={handleAutoScrollToggle}
-            composerModeHint={composerModeHint}
-            speaking={speaking}
-            pendingSpeech={pendingSpeech}
-            userTyping={userTyping}
-            visualNotice={visualNotice}
-            pirateJobs={chatPirateJobs}
-            pirateReferenceLabel={activeAssetId ? `active stage image (${activeAssetId})` : "no active stage image"}
-            pirateSeedRequest={pirateSeedRequest}
-            onRequestPirateImage={handlePirateMenuRequest}
-            onDraftPiratePrompt={handlePiratePromptDraft}
-            onPirateReplyCommand={handlePirateReplyCommand}
-            onPirateImportImage={handleImportPirateImageFromChat}
-            onOpenLookStudio={openLookStudio}
-            onPlayMessageVoice={handlePlayMessageVoice}
-            voiceBusyText={voiceBusyKey}
-            onBuildExactCommand={handleBuildExactCommand}
-            toneMode={settings?.experience.tone_mode ?? "adaptive"}
-            replyMode={settings?.experience.reply_mode ?? "text"}
-            mood={stateMoodLabel}
-            reactions={reactionByMessage}
-            onReact={handleReact}
-            onReactionReply={handleReactionReply}
-            onRetry={handleRetryClick}
-            branchName="Main"
-            branchCount={1}
-            onOpenBranches={handleOpenBranches}
-            onMessageAction={handleMessageAction}
-          onCancelPirateJob={handleCancelPirateJob}
-          />
+          {renderChatPanel("desktop")}
         </main>
 
         {rightColumnOpen && (
@@ -2584,32 +2734,7 @@ function App() {
               aria-label="Companion settings"
               aria-modal="true"
             >
-              <LillyControlRail
-                nsfwOn={nsfwOn}
-                onToggleNsfw={toggleNsfw}
-                characters={characters}
-                characterId={selectedCharId}
-                characterName={charName}
-                settings={settings}
-                memoryProfile={memoryProfile}
-                state={characterState}
-                assets={avatarAssets}
-                models={models}
-                onClose={closeRail}
-                onConversationCleared={handleConversationCleared}
-                onStateChanged={handleRailStateChanged}
-                onRefreshData={refreshDesktopData}
-                onSaveExperience={saveExperience}
-                onSaveTtsSettings={saveTtsSettings}
-                onSwitchTtsProvider={switchTtsProvider}
-                onSaveOpenClawSettings={saveOpenClawSettings}
-                onCharacterSwitch={handleCharacterSwitchWithNotice}
-                onFreshStart={handleFreshStart}
-                onApplyStagePreset={applyStagePreset}
-                onLive2DModelChange={handleLive2DModelChange}
-                onOpenLookStudio={openLookStudio}
-                lookStudioSummary={lookStudioSummary}
-              />
+              {controlRailNode}
             </div>
           </>
         )}
@@ -2617,7 +2742,7 @@ function App() {
           <button
             type="button"
             onClick={toggleRail}
-            className="surface-glass sticky top-4 mt-1 inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 text-white/75 transition hover:text-white"
+            className="lilly-island sticky top-4 mt-1 inline-flex h-12 w-12 items-center justify-center rounded-2xl text-white/75 transition hover:-translate-y-0.5 hover:text-white"
             title={rightColumnOpen ? "Collapse companion rail" : "Expand companion rail"}
             aria-label={rightColumnOpen ? "Collapse companion rail" : "Expand companion rail"}
           >
@@ -2625,6 +2750,8 @@ function App() {
           </button>
         </aside>
       </div>
+        </>
+      )}
 
       {lookStudioOpen && (
         <Suspense
@@ -2685,13 +2812,7 @@ interface TopStripProps {
   railOpen: boolean;
 }
 
-function TopStrip({ characterName, modelName, mood, visualSummary, voiceSupported, speaking, pendingSpeech, loading, listening, userTyping, openLookStudio, toggleRail, railOpen }: TopStripProps) {
-  const shortModel = useMemo(() => {
-    const pieces = modelName.split("/");
-    const tail = pieces[pieces.length - 1] ?? modelName;
-    return tail.length > 22 ? `${tail.slice(0, 20)}…` : tail;
-  }, [modelName]);
-
+function TopStrip({ characterName, mood, speaking, pendingSpeech, loading, listening, userTyping, toggleRail, railOpen }: TopStripProps) {
   const presence = speaking
     ? { label: "speaking", color: "bg-rose-400", text: "text-rose-200" }
     : pendingSpeech
@@ -2704,62 +2825,39 @@ function TopStrip({ characterName, modelName, mood, visualSummary, voiceSupporte
         ? { label: "composing", color: "bg-cyan-400", text: "text-cyan-200" }
       : { label: mood, color: "bg-emerald-400", text: "text-white/55" };
 
+  // Slim cyberpunk brand bar. The character name now lives on the stage; the rail
+  // toggle is the side ≡ on desktop, so here it is a clean icon shown only on mobile.
   return (
-    <header className="surface-glass flex items-center gap-3 rounded-[22px] px-3.5 py-3 animate-slide-up md:gap-4 md:px-5 md:py-3.5">
-      <div
-        className={`grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-rose-500 to-amber-400 text-base text-white font-[600] shadow-lg shadow-rose-500/30 transition-transform ${
-          speaking ? "animate-breathe" : ""
-        }`}
-        style={{ fontFamily: "Fraunces, serif" }}
-      >
-        {characterName[0]}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2 truncate">
-          <span
-            className="truncate text-[18px] font-semibold text-white"
-            style={{ fontFamily: "Fraunces, serif" }}
-          >
-            {characterName}
-          </span>
-          <span className={`hidden shrink-0 text-[10px] font-semibold uppercase tracking-[0.2em] sm:inline-flex sm:items-center sm:gap-1.5 ${presence.text}`}>
-            <span className={`inline-block h-1.5 w-1.5 rounded-full ${presence.color} ${speaking || pendingSpeech || listening || userTyping || loading ? "animate-pulse" : ""}`} />
-            {presence.label}
-          </span>
+    <header className="lilly-island flex items-center justify-between gap-3 rounded-[20px] px-4 py-2.5 animate-slide-up">
+      <div className="flex min-w-0 items-center gap-3">
+        <div
+          className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-rose-500 to-cyan-400 text-sm font-bold text-white shadow-[0_0_22px_-4px_var(--rose-500)] ${speaking ? "animate-breathe" : ""}`}
+          style={{ fontFamily: "Fraunces, serif" }}
+          aria-hidden
+        >
+          L
         </div>
-        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-white/55">
-          <span
-            className={`inline-block h-1.5 w-1.5 rounded-full ${voiceSupported ? "bg-emerald-400" : "bg-amber-400"}`}
-            title={voiceSupported ? "Voice ready" : "Voice limited"}
-          />
-          <span className="truncate tabular-nums">
-            {voiceSupported ? "voice ready" : "voice limited"} · {shortModel}
-          </span>
-        </div>
-        <div className="mt-1 truncate text-[10px] uppercase tracking-[0.18em] text-rose-100/75">
-          look · {visualSummary}
+        <div className="min-w-0 leading-tight">
+          <div className="text-[13px] font-semibold tracking-[0.30em] text-white">LILLY</div>
+          <div className="text-[8.5px] font-semibold uppercase tracking-[0.34em] text-cyan-200/55">Companion OS</div>
         </div>
       </div>
-      <button
-        type="button"
-        onClick={openLookStudio}
-        className="lilly-btn lilly-btn-ghost shrink-0 !px-3 !py-1.5 !text-[10px] !tracking-[0.18em] md:hidden"
-        aria-label="Open Look Studio"
-        title="Open Look Studio"
-      >
-        Look
-      </button>
-      <button
-        type="button"
-        onClick={toggleRail}
-        className="lilly-btn lilly-btn-ghost shrink-0 !px-3 !py-1.5 !text-[10px] !tracking-[0.18em]"
-        title={railOpen ? "Collapse the side rail (Ctrl+B)" : "Open companion settings rail (Ctrl+B)"}
-      >
-        <span>{railOpen ? "Hide Rail" : "Rail"}</span>
-        <span className="ml-1 hidden items-center gap-0.5 opacity-60 md:inline-flex">
-          <span className="kbd !py-0 !px-1 !text-[9px]">⌃B</span>
+      <div className="flex items-center gap-2.5">
+        <span className={`presence-pill ${presence.text}`} title={`${characterName} · ${presence.label}`}>
+          <span className={`pill-dot ${presence.color} ${speaking || pendingSpeech || listening || userTyping || loading ? "animate-pulse" : ""}`} />
+          <span className="pill-label">{characterName}</span>
+          <span className="pill-value">{presence.label}</span>
         </span>
-      </button>
+        <button
+          type="button"
+          onClick={toggleRail}
+          className="lilly-island grid h-9 w-9 shrink-0 place-items-center rounded-xl text-white/70 transition hover:text-white xl:hidden"
+          title={railOpen ? "Hide companion panel" : "Show companion panel"}
+          aria-label={railOpen ? "Hide companion panel" : "Show companion panel"}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+        </button>
+      </div>
     </header>
   );
 }

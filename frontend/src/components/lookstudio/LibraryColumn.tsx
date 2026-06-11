@@ -235,7 +235,7 @@ export const LibraryColumn = memo(function LibraryColumn({
     <div className="flex h-full min-h-0 flex-col gap-2.5">
       {/* 1. CURRENTLY APPLIED BANNER */}
       <section className="lilly-card order-2 flex items-center gap-2.5 !p-2.5">
-        <div className="grid h-11 w-10 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-[rgba(6,8,14,0.55)]">
+        <div className="grid h-11 w-10 shrink-0 -rotate-[1.6deg] place-items-center overflow-hidden rounded-[4px] border-2 border-[#efe6d2]/85 bg-[rgba(10,7,4,0.6)] shadow-[0_5px_12px_-4px_rgba(0,0,0,0.85)]">
           {appliedPreview ? (
             <img src={appliedPreview} alt={appliedName} className="h-full w-full object-cover object-top" decoding="async" />
           ) : (
@@ -288,9 +288,9 @@ export const LibraryColumn = memo(function LibraryColumn({
                   type="button"
                   onClick={() => onLookPackFilterChange(filter.id)}
                   title={`Show ${filter.label.toLowerCase()} look packs.`}
-                  className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                  className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                     active
-                      ? "border-cyan-300/45 bg-cyan-400/12 text-cyan-100"
+                      ? "border-amber-300/45 bg-amber-400/12 text-amber-100"
                     : "border-white/10 bg-white/[0.02] text-white/55 hover:text-white"
                 }`}
               >
@@ -326,8 +326,10 @@ export const LibraryColumn = memo(function LibraryColumn({
             return (
               <div
                 key={outfit.id}
-                className={`rounded-2xl border p-2.5 transition ${
-                  active ? "border-rose-300/45 bg-rose-500/10" : "border-white/10 bg-white/[0.02]"
+                className={`relative rounded-2xl border p-2.5 transition ${
+                  active
+                    ? "border-amber-300/55 bg-amber-400/[0.08] shadow-[0_0_18px_-6px_rgba(255,196,96,0.45)]"
+                    : "border-white/10 bg-white/[0.02]"
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -344,7 +346,7 @@ export const LibraryColumn = memo(function LibraryColumn({
                     <img
                       src={previewAsset.local_url}
                       alt={outfit.name}
-                      className="h-16 w-14 shrink-0 rounded-xl object-cover"
+                      className="h-16 w-14 shrink-0 rotate-[1.4deg] rounded-[4px] border-2 border-[#efe6d2]/85 object-cover shadow-[0_5px_12px_-4px_rgba(0,0,0,0.85)]"
                       loading="lazy"
                       decoding="async"
                     />
@@ -360,7 +362,7 @@ export const LibraryColumn = memo(function LibraryColumn({
                     type="button"
                     onClick={() => onApplyOutfit(outfit)}
                     title={`Apply ${outfit.name} to the stage.`}
-                    className="flex-1 rounded-xl border border-rose-300/45 bg-rose-500/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-rose-100 transition hover:bg-rose-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                    className="flex-1 rounded-xl border border-amber-300/45 bg-amber-400/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-amber-100 transition hover:bg-amber-400/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
                   >
                     Use
                   </button>
@@ -414,8 +416,8 @@ export const LibraryColumn = memo(function LibraryColumn({
             ))}
           </select>
         </div>
-        <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2.5 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
-          {filteredAssets.map((asset) => {
+        <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2.5 overflow-y-auto rounded-xl border border-amber-100/8 bg-[linear-gradient(180deg,rgba(20,15,10,0.55),rgba(10,7,4,0.65))] p-2 pr-2 shadow-[inset_0_1px_0_rgba(255,218,170,0.05)] scrollbar-thin scrollbar-rose">
+          {filteredAssets.map((asset, index) => {
             const active = activeAssetId === asset.id;
             const caption = (asset.prompt || "").trim().split(/\s+/).slice(0, 6).join(" ");
             const createdMs = asset.created_at ? new Date(asset.created_at).getTime() : 0;
@@ -429,6 +431,7 @@ export const LibraryColumn = memo(function LibraryColumn({
                 caption={caption}
                 isNew={isNew}
                 variantCount={variantCount}
+                frameIndex={index}
                 currentCharacterId={characterId}
                 characterName={characterName}
                 onSelect={() => onSelectAsset(asset.id)}
@@ -899,12 +902,43 @@ function OutfitOverflowMenu({
   );
 }
 
+/** Sprocket-hole strip for the contact-sheet / film-frame tiles. Pure decor. */
+function FilmEdge({ frameLabel }: { frameLabel?: string }) {
+  return (
+    <div aria-hidden className="relative flex h-[11px] w-full items-center overflow-hidden bg-[#0a0703]">
+      <div className="h-[5px] w-full bg-[radial-gradient(circle_at_center,rgba(243,233,210,0.38)_1.4px,transparent_1.9px)] bg-repeat-x [background-size:10px_5px]" />
+      {frameLabel && (
+        <span className="absolute right-1.5 top-1/2 -translate-y-1/2 bg-[#0a0703] pl-1 font-mono text-[7px] font-semibold tracking-[0.18em] text-amber-200/80">
+          {frameLabel}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Grease-pencil style selection ring drawn over the active contact-sheet frame. */
+function GreasePencilRing() {
+  return (
+    <>
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -inset-[3px] z-10 rotate-[-1.1deg] rounded-[14px] border-[2.5px] border-amber-300/90 shadow-[0_0_16px_-2px_rgba(255,196,96,0.55)] [filter:blur(0.4px)]"
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -inset-[5px] z-10 rotate-[0.9deg] rounded-[16px] border border-amber-200/45 [filter:blur(0.3px)]"
+      />
+    </>
+  );
+}
+
 interface AssetTileProps {
   asset: AvatarAsset;
   active: boolean;
   caption: string;
   isNew?: boolean;
   variantCount: number;
+  frameIndex?: number;
   currentCharacterId: string;
   characterName: string;
   onSelect: () => void;
@@ -922,6 +956,7 @@ function AssetTile({
   caption,
   isNew,
   variantCount,
+  frameIndex,
   currentCharacterId,
   characterName,
   onSelect,
@@ -937,6 +972,7 @@ function AssetTile({
   const assetLabel = `${asset.category || "look"}${caption ? `: ${caption}` : ""}`;
   const isExpressionImage = isExpressionAsset(asset);
   const ownershipChips = buildAssetOwnershipChips(asset, currentCharacterId, characterName);
+  const frameLabel = typeof frameIndex === "number" ? `#${String(frameIndex + 1).padStart(2, "0")}` : undefined;
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -967,22 +1003,24 @@ function AssetTile({
         onClick={onSelect}
         aria-label={`Select ${assetLabel}`}
         title={`Select ${asset.category || "look"}${asset.is_primary ? " base" : ""}${isExpressionImage ? " expression image" : ""}. ${caption || "Generated portrait."}`}
-        className={`group relative block w-full overflow-hidden rounded-[18px] border text-left transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+        className={`group relative block w-full overflow-hidden rounded-[10px] border bg-[#15100a] text-left shadow-[0_10px_26px_-14px_rgba(0,0,0,0.85)] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 ${
           active
-            ? "border-rose-300/60 shadow-[0_8px_32px_-6px_rgba(255,94,143,0.55)]"
+            ? "border-amber-300/60 shadow-[0_8px_32px_-6px_rgba(255,184,96,0.5)]"
             : isNew
               ? "border-emerald-300/60 shadow-[0_8px_32px_-6px_rgba(74,222,128,0.45)]"
-              : "border-white/10 hover:border-white/20"
+              : "border-[#2a2014] hover:border-amber-200/35"
         }`}
       >
-        <img
-          src={asset.local_url}
-          alt={asset.prompt}
-          loading="lazy"
-          decoding="async"
-          className="aspect-[4/5] w-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
-        />
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[rgba(0,0,0,0.9)] via-[rgba(0,0,0,0.35)] to-transparent px-2.5 py-1.5">
+        <FilmEdge />
+        <div className="relative border-y border-[#e8e0cf]/15">
+          <img
+            src={asset.local_url}
+            alt={asset.prompt}
+            loading="lazy"
+            decoding="async"
+            className="aspect-[4/5] w-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
+          />
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[rgba(0,0,0,0.9)] via-[rgba(0,0,0,0.35)] to-transparent px-2.5 py-1.5">
           <div className="flex items-center gap-1">
             {isNew && (
               <span className="rounded-full bg-emerald-400/95 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.2em] text-emerald-950 shadow">
@@ -1018,19 +1056,22 @@ function AssetTile({
               {caption}
             </div>
           )}
-          <div className="mt-1 flex flex-wrap gap-1">
-            {ownershipChips.map((chip) => (
-              <span
-                key={`${chip.kind}:${chip.label}`}
-                title={chip.title}
-                className={`max-w-full truncate rounded-full border px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.14em] ${chip.className}`}
-              >
-                {chip.label}
-              </span>
-            ))}
+            <div className="mt-1 flex flex-wrap gap-1">
+              {ownershipChips.map((chip) => (
+                <span
+                  key={`${chip.kind}:${chip.label}`}
+                  title={chip.title}
+                  className={`max-w-full truncate rounded-full border px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.14em] ${chip.className}`}
+                >
+                  {chip.label}
+                </span>
+              ))}
+            </div>
           </div>
         </div>
+        <FilmEdge frameLabel={frameLabel} />
       </button>
+      {active && <GreasePencilRing />}
       {!isExpressionImage && (
         <button
           type="button"
@@ -1038,7 +1079,7 @@ function AssetTile({
             event.stopPropagation();
             onOpenSet();
           }}
-          className="absolute left-1.5 top-1.5 rounded-full border border-cyan-200/25 bg-[rgba(6,18,24,0.74)] px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-cyan-50 shadow backdrop-blur transition hover:bg-cyan-400/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/60"
+          className="absolute left-1.5 top-[15px] rounded-full border border-amber-200/25 bg-[rgba(18,12,6,0.78)] px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-amber-50 shadow backdrop-blur transition hover:bg-amber-400/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-200/60"
           title={`Open this base set with ${variantCount} expression/talking variant${variantCount === 1 ? "" : "s"}.`}
         >
           Set {variantCount}
@@ -1050,7 +1091,7 @@ function AssetTile({
           event.stopPropagation();
           setMenuOpen((value) => !value);
         }}
-        className="absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-full border border-white/10 bg-[rgba(6,8,14,0.7)] text-[14px] text-white/75 backdrop-blur transition hover:bg-[rgba(6,8,14,0.9)] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+        className="absolute right-1.5 top-[15px] grid h-7 w-7 place-items-center rounded-full border border-white/10 bg-[rgba(14,9,5,0.72)] text-[14px] text-white/75 backdrop-blur transition hover:bg-[rgba(14,9,5,0.92)] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
         aria-label={`Asset actions for ${assetLabel}`}
         aria-haspopup="menu"
         aria-expanded={menuOpen}

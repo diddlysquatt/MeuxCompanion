@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ChatMessage, PirateJobNotice } from "../types";
 import { MicButton } from "./MicButton";
 import { QuickPrompts } from "./QuickPrompts";
@@ -13,7 +14,7 @@ import {
   type PirateRoute,
   styleById,
 } from "../data/pirateDiffusionPresets";
-import { PIRATE_CONCEPT_PRESETS, PIRATE_LORA_PRESETS, conceptPresetById, loraPresetById, renderDefaultsForConcept, type PirateConceptCategory } from "../data/pirateConceptCatalog";
+import { PIRATE_CONCEPT_PRESETS, PIRATE_LORA_PRESETS, PIRATE_VAE_PRESETS, conceptPresetById, renderDefaultsForConcept, suggestConceptForRequest, type PirateConceptCategory } from "../data/pirateConceptCatalog";
 
 /**
  * Parses a message for *stage directions*, **bold emphasis**, and `inline code`.
@@ -21,7 +22,7 @@ import { PIRATE_CONCEPT_PRESETS, PIRATE_LORA_PRESETS, conceptPresetById, loraPre
  * punchy, and inline code gets a monospace pill. This is a lightweight, no-HTML
  * parser that plays well with streaming text.
  */
-function renderWithStageDirections(text: string): React.ReactNode[] {
+export function renderWithStageDirections(text: string): React.ReactNode[] {
   // Split on our three forms: **bold**, *italic/stage*, `code`
   const regex = /(\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`)/g;
   const parts = text.split(regex);
@@ -67,6 +68,8 @@ interface Props {
   streamingText: string;
   characterId: string;
   characterName: string;
+  /** Active portrait of the character, shown beside her chat replies for a personal feel. */
+  characterPortraitUrl?: string;
   onSend: (text: string) => boolean | void | Promise<boolean | void>;
   onClearConversation?: () => void;
   onFreshStart?: () => void;
@@ -108,17 +111,22 @@ interface Props {
   voiceBusyText?: string | null;
   /** Resolve the exact studio command for the current settings so the user can review/edit it. */
   onBuildExactCommand?: (payload: PirateImageRequestPayload) => Promise<string | null | undefined> | string | null | undefined;
+  /**
+   * "desktop" (default) keeps the classic 3-zone sizing (incl. the xl dvh cap);
+   * "fill" stretches to the parent box — used inside the presence history drawer.
+   */
+  heightVariant?: "desktop" | "fill";
 }
 
 const REACTION_EMOJIS = ["❤️", "😘", "✨", "😊", "😳", "👍"];
 const PIRATE_CONCEPT_GROUPS: Array<{ id: PirateConceptCategory; label: string }> = [
-  { id: "sdxl", label: "SDXL base" },
+  { id: "semi_real", label: "Current semi-real / 3D" },
+  { id: "realistic", label: "Realistic SDXL" },
   { id: "illustrious", label: "Illustrious" },
   { id: "animagine", label: "Animagine" },
   { id: "noobai", label: "NoobAI" },
   { id: "pony", label: "Pony / hybrid" },
-  { id: "realistic", label: "Realistic SDXL" },
-  { id: "semi_real", label: "Semi-real" },
+  { id: "sdxl", label: "SDXL base" },
   { id: "flux", label: "Flux" },
   { id: "detailer", label: "Detail helpers" },
   { id: "legacy", label: "Older fallback" },
@@ -131,6 +139,7 @@ export const ChatPanel = memo(function ChatPanel({
   streamingText,
   characterId,
   characterName,
+  characterPortraitUrl,
   onSend,
   onClearConversation,
   onFreshStart,
@@ -169,6 +178,7 @@ export const ChatPanel = memo(function ChatPanel({
   onPlayMessageVoice,
   voiceBusyText,
   onBuildExactCommand,
+  heightVariant = "desktop",
 }: Props) {
   const [input, setInput] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -178,12 +188,20 @@ export const ChatPanel = memo(function ChatPanel({
   const [composerFocused, setComposerFocused] = useState(false);
   const [imageMenuOpen, setImageMenuOpen] = useState(false);
   const [imageIntent, setImageIntent] = useState<PirateImageIntent>("moment");
-  // Default to a strong photoreal model (RealVisXL V5) — not the weak generic
-  // <sdxl> base, which produced flat/uncanny results.
-  const [imageConceptId, setImageConceptId] = useState("realvis");
+  // Default to the current confirmed best-performing Pirate concept from the
+  // user's working prompt instead of the generic <sdxl> base.
+  const [imageConceptId, setImageConceptId] = useState("nova3dcg9");
+  // When on, the model is auto-matched to the natural-language request (e.g.
+  // "sexy anime girl" -> WAI Illustrious). Turned off the moment the user picks
+  // a model by hand, so the dropdown stays the source of truth.
+  const [imageModelAuto, setImageModelAuto] = useState(true);
   const [imageLoraId, setImageLoraId] = useState("none");
+  const [imageVaeId, setImageVaeId] = useState("auto");
   const [customImageLoras, setCustomImageLoras] = useState("");
-  const [imageCount, setImageCount] = useState(1);
+  // Graydient renders a whole batch inside ONE held render-server window, so 6
+  // images come back in roughly the time of 1 — default to a full batch so every
+  // request yields a spread to pick from (clamped 1-8).
+  const [imageCount, setImageCount] = useState(6);
   const [imageFraming, setImageFraming] = useState<PirateFraming>("three-quarter");
   const [imageUpscaleId, setImageUpscaleId] = useState("download");
   const [imageUseReference, setImageUseReference] = useState(false);
@@ -288,11 +306,42 @@ export const ChatPanel = memo(function ChatPanel({
 
   const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   const actionTargetLabel = (msg: ChatMessage) => (msg.role === "user" ? "your message" : `${characterName}'s reply`);
-  const visiblePirateJobs = pirateJobs.slice(0, 3);
+  // A small face beside her replies makes the chat feel like talking to her, not a bot.
+  const charMonogram = (characterName.trim()[0] ?? "?").toUpperCase();
+  const renderCharacterAvatar = (extraClass = "") =>
+    characterPortraitUrl ? (
+      <img
+        src={characterPortraitUrl}
+        alt={characterName}
+        loading="lazy"
+        className={`h-9 w-9 shrink-0 rounded-full object-cover object-top ring-1 ring-rose-300/35 ${extraClass}`}
+      />
+    ) : (
+      <div
+        className={`grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-rose-500/55 to-amber-400/35 text-xs font-semibold text-white/90 ring-1 ring-rose-300/35 ${extraClass}`}
+        style={{ fontFamily: "Fraunces, serif" }}
+        aria-hidden
+      >
+        {charMonogram}
+      </div>
+    );
+  const visiblePirateJobs = pirateJobs.slice(0, 6);
+  const selectablePirateConcepts = useMemo(() => PIRATE_CONCEPT_PRESETS.filter((preset) => preset.tokens.length > 0), []);
   const imageConcept = conceptPresetById(imageConceptId);
-  const imageLora = loraPresetById(imageLoraId);
+  const compatibleLoraPresets = useMemo(
+    () =>
+      PIRATE_LORA_PRESETS.filter(
+        (preset) =>
+          !preset.compatibleCategories?.length ||
+          preset.compatibleCategories.includes(imageConcept.category)
+      ),
+    [imageConcept.category]
+  );
+  const imageLora = compatibleLoraPresets.find((preset) => preset.id === imageLoraId) ?? PIRATE_LORA_PRESETS[0];
   const imageUpscale = PIRATE_UPSCALE_PRESETS.find((preset) => preset.id === imageUpscaleId) || PIRATE_UPSCALE_PRESETS[0];
   const imageDefaults = renderDefaultsForConcept(imageConcept);
+  const imageVae = PIRATE_VAE_PRESETS.find((preset) => preset.id === imageVaeId) || PIRATE_VAE_PRESETS[0];
+  const effectiveVae = imageVaeId === "auto" ? imageDefaults.vae : imageVae.value;
   const selectedConceptIsAnime = ["illustrious", "animagine", "noobai", "pony", "legacy"].includes(imageConcept.category);
   // The chosen MODEL/concept drives everything — there is no separate "style
   // route" picker to confuse people. Pick the prompt grammar (and therefore the
@@ -333,7 +382,33 @@ export const ChatPanel = memo(function ChatPanel({
     setInput(pirateSeedRequest.text);
     setImageMenuOpen(true);
     setImagePromptDirty(false);
+    // A fresh chat-driven request re-arms auto model matching.
+    setImageModelAuto(true);
   }, [pirateSeedRequest?.id, pirateSeedRequest?.text]);
+
+  // Auto-match the model to the natural-language request ("sexy anime girl" ->
+  // WAI Illustrious, "realistic photo" -> RealVis, etc). Keyed off the raw
+  // request `input`, NOT the engineered prompt (whose style prefix would skew
+  // every detection toward "photoreal"). User picks override this (see onChange).
+  useEffect(() => {
+    if (!imageModelAuto || !imageMenuOpen) return;
+    const suggested = suggestConceptForRequest(input);
+    if (suggested && suggested !== imageConceptId && selectablePirateConcepts.some((preset) => preset.id === suggested)) {
+      setImageConceptId(suggested);
+    }
+  }, [imageModelAuto, imageMenuOpen, input, imageConceptId, selectablePirateConcepts]);
+
+  useEffect(() => {
+    if (!selectablePirateConcepts.some((preset) => preset.id === imageConceptId)) {
+      setImageConceptId(selectablePirateConcepts[0]?.id ?? "sdxl_base");
+    }
+  }, [imageConceptId, selectablePirateConcepts]);
+
+  useEffect(() => {
+    if (!compatibleLoraPresets.some((preset) => preset.id === imageLoraId)) {
+      setImageLoraId("none");
+    }
+  }, [compatibleLoraPresets, imageLoraId]);
 
   const copyMessage = async (idx: number, text: string) => {
     try {
@@ -418,6 +493,7 @@ export const ChatPanel = memo(function ChatPanel({
       guidance: imageDefaults.guidance,
       karras: imageDefaults.karras,
       clipskip: imageDefaults.clipskip,
+      vae: effectiveVae || undefined,
     };
     const result = onRequestPirateImage?.(payload);
     void Promise.resolve(result).then((accepted) => {
@@ -448,6 +524,12 @@ export const ChatPanel = memo(function ChatPanel({
         framing: imageFraming,
         upscaleId: imageUpscale.id,
         appendIdentity: imageAppendIdentity,
+        sampler: imageDefaults.sampler,
+        steps: imageDefaults.steps,
+        guidance: imageDefaults.guidance,
+        karras: imageDefaults.karras,
+        clipskip: imageDefaults.clipskip,
+        vae: effectiveVae || undefined,
       });
       if (command) {
         setImageRawText(command);
@@ -513,7 +595,11 @@ export const ChatPanel = memo(function ChatPanel({
   return (
     <section
       aria-label={`Conversation with ${characterName}`}
-      className="surface-glass relative flex h-full min-h-[360px] flex-col overflow-hidden rounded-[28px] animate-fade-in md:min-h-[460px] xl:h-[calc(100dvh-150px)] xl:min-h-0"
+      className={`lilly-island lilly-island-rose relative flex h-full flex-col overflow-hidden rounded-[28px] animate-fade-in ${
+        heightVariant === "fill"
+          ? "min-h-0"
+          : "min-h-[360px] md:min-h-[460px] xl:h-[calc(100dvh-150px)] xl:min-h-0"
+      }`}
     >
       {/* Header */}
       <header className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3 md:px-5 md:py-4">
@@ -614,8 +700,8 @@ export const ChatPanel = memo(function ChatPanel({
           </div>
         )}
 
-        {selectedPirateImage && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xl animate-fade-in" onClick={() => setSelectedPirateImage(null)}>
+        {selectedPirateImage && createPortal((
+          <div className="fixed inset-0 z-[115] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xl animate-fade-in" onClick={() => setSelectedPirateImage(null)}>
             <div className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-[24px] border border-[color:var(--accent-image)]/35 bg-[var(--ink-850)] shadow-[0_40px_120px_-24px_rgba(0,0,0,0.85)] animate-slide-up" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center justify-between gap-3 border-b border-white/10 px-3 py-2">
                 <div className="min-w-0">
@@ -726,7 +812,7 @@ export const ChatPanel = memo(function ChatPanel({
               </div>
             </div>
           </div>
-        )}
+        ), document.body)}
 
         {messages.length === 0 && !streamingText && (
           <div className="mx-auto mt-10 max-w-md text-center animate-fade-in">
@@ -773,7 +859,8 @@ export const ChatPanel = memo(function ChatPanel({
             const reaction = reactions[i];
             const isLastAssistant = !isUser && i === messages.length - 1;
             return (
-              <li key={i} className={`flex ${isUser ? "justify-end" : "justify-start"} animate-slide-up`}>
+              <li key={i} className={`flex ${isUser ? "justify-end" : "justify-start gap-2.5"} animate-slide-up`}>
+                {!isUser && renderCharacterAvatar("mt-6")}
                 <div className={`group flex max-w-[82%] flex-col ${isUser ? "items-end" : "items-start"}`}>
                   <div className="mb-1 flex items-center gap-2 px-2">
                     <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">
@@ -1008,18 +1095,20 @@ export const ChatPanel = memo(function ChatPanel({
         </div>
       )}
 
-      {/* Composer */}
+      {/* Composer. NOTE: intentionally NOT position:relative — the create-image
+          overlay below uses absolute inset-0 to cover the whole chat <section>
+          (which IS relative), so it must not anchor to this composer. */}
       <form
         id="lilly-composer"
         onSubmit={handleSubmit}
         aria-label={`Message ${characterName}`}
-        className={`relative shrink-0 border-t border-white/[0.07] px-3 py-3 transition-colors duration-300 md:px-4 ${
+        className={`shrink-0 border-t border-white/[0.07] px-3 py-3 transition-colors duration-300 md:px-4 ${
           listening ? "bg-rose-500/[0.04]" : composerFocused ? "bg-white/[0.015]" : ""
         }`}
       >
         {/* Focus accent rail — subtle colored gradient that appears on focus */}
         <div
-          className={`pointer-events-none absolute inset-x-0 top-0 h-[1px] transition-opacity duration-300 ${
+          className={`pointer-events-none absolute inset-x-0 bottom-[64px] h-[1px] transition-opacity duration-300 ${
             composerFocused || listening ? "opacity-100" : "opacity-0"
           }`}
           style={{
@@ -1060,20 +1149,23 @@ export const ChatPanel = memo(function ChatPanel({
         )}
 
         {imageMenuOpen && (
-          <div className="mb-3 rounded-2xl border p-3.5 shadow-2xl" style={{ borderColor: "rgba(178,139,255,0.3)", background: "rgba(10,8,20,0.95)" }}>
-            <div className="flex items-start justify-between gap-3">
-              <div>
+          <div className="absolute inset-0 z-40 flex flex-col overflow-hidden rounded-[28px] animate-fade-in" style={{ background: "rgba(7,7,16,0.97)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)" }}>
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
+              <div className="min-w-0">
                 <div className="t-title">Create an image</div>
-                <div className="t-micro mt-0.5">Describe it — {characterName} sends it to the studio and the result appears right here.</div>
+                <div className="t-micro mt-0.5 truncate">Describe it — {characterName} sends it to the studio and the result appears right here.</div>
               </div>
               <button
                 type="button"
                 onClick={() => setImageMenuOpen(false)}
-                className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-white/55 hover:text-white"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-white/15 bg-white/[0.05] text-white/75 transition hover:border-rose-300/50 hover:bg-rose-500/15 hover:text-white"
+                aria-label="Close image creator"
+                title="Close image creator (Esc)"
               >
-                Close
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
               </button>
             </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 scrollbar-thin scrollbar-rose">
 
             {/* Tier 1 — the prompt and the few choices that matter */}
             <label className="mt-3 block t-eyebrow text-white/45">
@@ -1117,7 +1209,7 @@ export const ChatPanel = memo(function ChatPanel({
                 How many
                 <select value={imageCount} onChange={(event) => setImageCount(Number(event.target.value) || 1)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
-                    <option key={count} value={count}>{count}{count === 1 ? " image" : " images"}</option>
+                    <option key={count} value={count}>{count}{count === 1 ? " image" : " images"}{count === 6 ? " · full batch (recommended)" : ""}</option>
                   ))}
                 </select>
               </label>
@@ -1129,6 +1221,7 @@ export const ChatPanel = memo(function ChatPanel({
                 type="button"
                 onClick={submitImageMenu}
                 disabled={!onRequestPirateImage || isProcessing}
+                aria-label="Generate Pirate image from chat"
                 className="lilly-btn lilly-btn-primary"
                 style={{ background: "linear-gradient(135deg, var(--lilac-400), var(--rose-400))" }}
               >
@@ -1224,15 +1317,35 @@ export const ChatPanel = memo(function ChatPanel({
               </button>
             )}
 
-            {/* Model + finish + LoRAs — always visible (no Advanced disclosure) */}
+            {/* Model + finish + concept tokens — always visible (no Advanced disclosure) */}
             <div className="mt-3 border-t border-white/8 pt-3">
               <div className="t-eyebrow text-white/45">Model &amp; finish</div>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <label className="t-eyebrow text-white/45 sm:col-span-2">
-                  Model
-                  <select value={imageConceptId} onChange={(event) => setImageConceptId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-cyan-300/25 bg-[#08121a] px-3 py-2.5 text-[13px] normal-case tracking-normal text-cyan-50 outline-none">
+                  <span className="flex items-center justify-between gap-2">
+                    <span>Model{imageModelAuto ? " · auto-matched" : ""}</span>
+                    <button
+                      type="button"
+                      onClick={() => setImageModelAuto((value) => !value)}
+                      className={`rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] transition ${
+                        imageModelAuto ? "border-cyan-300/45 bg-cyan-500/15 text-cyan-100" : "border-white/15 bg-white/[0.04] text-white/55 hover:text-white"
+                      }`}
+                      title="Auto-pick the best model from what you ask for. Turn off to choose manually."
+                    >
+                      {imageModelAuto ? "✨ Auto" : "Manual"}
+                    </button>
+                  </span>
+                  <select
+                    value={imageConceptId}
+                    onChange={(event) => {
+                      setImageConceptId(event.target.value);
+                      setImageModelAuto(false);
+                    }}
+                    aria-label="Pirate image model"
+                    className="pirate-select mt-1 w-full rounded-xl border border-cyan-300/25 bg-[#08121a] px-3 py-2.5 text-[13px] normal-case tracking-normal text-cyan-50 outline-none"
+                  >
                     {PIRATE_CONCEPT_GROUPS.map((group) => {
-                      const concepts = PIRATE_CONCEPT_PRESETS.filter((preset) => preset.category === group.id);
+                      const concepts = selectablePirateConcepts.filter((preset) => preset.category === group.id);
                       if (!concepts.length) return null;
                       return (
                         <optgroup key={group.id} label={group.label}>
@@ -1247,17 +1360,40 @@ export const ChatPanel = memo(function ChatPanel({
                   </select>
                 </label>
                 <label className="t-eyebrow text-white/45 sm:col-span-2">
+                  VAE
+                  <select
+                    value={imageVaeId}
+                    onChange={(event) => setImageVaeId(event.target.value)}
+                    aria-label="Pirate VAE override"
+                    className="pirate-select mt-1 w-full rounded-xl border border-cyan-300/20 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-cyan-50 outline-none"
+                  >
+                    {PIRATE_VAE_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>{preset.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="t-eyebrow text-white/45 sm:col-span-2">
                   Finish
-                  <select value={imageUpscaleId} onChange={(event) => setImageUpscaleId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
+                  <select
+                    value={imageUpscaleId}
+                    onChange={(event) => setImageUpscaleId(event.target.value)}
+                    aria-label="Pirate finish action"
+                    className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none"
+                  >
                     {PIRATE_UPSCALE_PRESETS.map((preset) => (
                       <option key={preset.id} value={preset.id}>{preset.label}</option>
                     ))}
                   </select>
                 </label>
                 <label className="t-eyebrow text-white/45 sm:col-span-2">
-                  Extra LoRA stack
-                  <select value={imageLoraId} onChange={(event) => setImageLoraId(event.target.value)} className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none">
-                    {PIRATE_LORA_PRESETS.map((preset) => (
+                  Extra concept stack
+                  <select
+                    value={imageLoraId}
+                    onChange={(event) => setImageLoraId(event.target.value)}
+                    aria-label="Pirate helper concept stack"
+                    className="pirate-select mt-1 w-full rounded-xl border border-white/10 bg-[#08121a] px-3 py-2 text-[12px] normal-case tracking-normal text-white outline-none"
+                  >
+                    {compatibleLoraPresets.map((preset) => (
                       <option key={preset.id} value={preset.id}>
                         {preset.label}{preset.tokens.length ? ` - ${preset.tokens.join(" ")}` : ""}
                       </option>
@@ -1265,7 +1401,7 @@ export const ChatPanel = memo(function ChatPanel({
                   </select>
                 </label>
                 <label className="t-eyebrow text-white/45 sm:col-span-2">
-                  Custom LoRAs
+                  Custom Pirate tokens
                   <input
                     value={customImageLoras}
                     onChange={(event) => setCustomImageLoras(event.target.value)}
@@ -1289,8 +1425,17 @@ export const ChatPanel = memo(function ChatPanel({
               <div className="mt-2 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 t-micro leading-relaxed text-white/55">
                 <span className="font-semibold text-white/75">{imageConcept.label}</span>
                 {imageConcept.tokens.length ? <> — concept {imageConcept.tokens.join(" ")}</> : null}. {selectedConceptDefaults}{" "}
+                VAE: {effectiveVae ? effectiveVae : "model default/baked"}.{" "}
                 Reference: {imageUseReference ? pirateReferenceLabel : "off — text-to-image only"}. {imageLora.note} {imageUpscale.note}
               </div>
+            </div>
+              <button
+                type="button"
+                onClick={() => setImageMenuOpen(false)}
+                className="mt-4 w-full rounded-xl border border-white/15 bg-white/[0.05] px-4 py-2.5 text-[12px] font-semibold uppercase tracking-[0.18em] text-white/70 transition hover:border-rose-300/45 hover:bg-rose-500/12 hover:text-white"
+              >
+                Close image creator
+              </button>
             </div>
           </div>
         )}

@@ -49,6 +49,7 @@ class LoraPresetRequest(BaseModel):
     category: str | None = None
     modelFamily: str | None = None
     triggerWords: list[str] | None = None
+    compatibleCategories: list[str] | None = None
     hash: str | None = None
     installed: bool | None = None
 
@@ -61,6 +62,7 @@ class SelectedLoraRequest(BaseModel):
     category: str | None = None
     modelFamily: str | None = None
     triggerWords: list[str] | None = None
+    compatibleCategories: list[str] | None = None
     hash: str | None = None
     installed: bool | None = None
 

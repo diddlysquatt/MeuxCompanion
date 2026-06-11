@@ -17,35 +17,37 @@
   --ink-400: #586186;
   --ink-300: #8a92b4;
 
-  --rose-50: #fff1f5;
-  --rose-100: #ffd9e6;
-  --rose-200: #ffb8ce;
-  --rose-300: #ff8caf;
-  --rose-400: #ff5d92;
-  --rose-500: #ff2e72;
-  --rose-600: #e2125a;
-  --crimson-500: #c40d4d;
-  --crimson-700: #7a0530;
+  /* Cyberpunk neon: hot magenta primary, electric cyan + violet secondaries. */
+  --rose-50: #fff0f7;
+  --rose-100: #ffd4ec;
+  --rose-200: #ffa6d8;
+  --rose-300: #ff6fc0;
+  --rose-400: #ff2e96;
+  --rose-500: #ff0a82;
+  --rose-600: #e30070;
+  --crimson-500: #c30059;
+  --crimson-700: #6b0032;
   --gold-300: #ffe8a3;
   --gold-500: #f5b342;
-  --blush-200: #ffd0db;
+  --blush-200: #ffc4e0;
 
-  --amber-300: #ffc978;
-  --amber-400: #ffb04c;
-  --amber-500: #ff8b2a;
+  --amber-300: #ffd27a;
+  --amber-400: #ffae3d;
+  --amber-500: #ff7a1a;
 
-  --cyan-300: #7eeaff;
-  --cyan-400: #38d4ef;
+  --cyan-300: #8af6ff;
+  --cyan-400: #18dcff;
 
-  --lilac-300: #d5b9ff;
-  --lilac-400: #b28bff;
+  --lilac-300: #cba8ff;
+  --lilac-400: #9d6bff;
 
   /* Surface tokens (glass) */
-  --surface-glass: rgba(15, 19, 36, 0.62);
-  --surface-glass-strong: rgba(8, 11, 24, 0.82);
+  --surface-glass: rgba(10, 14, 28, 0.66);
+  --surface-glass-strong: rgba(6, 9, 20, 0.86);
   --surface-glass-light: rgba(255, 255, 255, 0.06);
-  --border-glass: rgba(255, 255, 255, 0.10);
-  --border-glass-strong: rgba(255, 255, 255, 0.14);
+  /* Crisp neon-tinted edges for a sharper, more technical cyberpunk read. */
+  --border-glass: rgba(136, 246, 255, 0.16);
+  --border-glass-strong: rgba(136, 246, 255, 0.26);
 
   /* Text tokens — tuned 2026-05-30 for crisper legibility while keeping a
      clear four-step hierarchy (primary > secondary > muted > dim). */
@@ -61,9 +63,12 @@
 
   /* Shadows */
   --shadow-lift: 0 28px 90px -22px rgba(0, 0, 0, 0.62), 0 8px 22px -10px rgba(0, 0, 0, 0.55);
+  /* Deeper, layered drop for detached "floating island" tiles. */
+  --shadow-float: 0 44px 130px -34px rgba(0, 0, 0, 0.74), 0 16px 40px -16px rgba(0, 0, 0, 0.6);
   --shadow-glow-rose: 0 0 44px -8px rgba(255, 94, 143, 0.5);
   --shadow-glow-cyan: 0 0 40px -8px rgba(56, 212, 239, 0.45);
   --shadow-glow-amber: 0 0 40px -8px rgba(255, 176, 76, 0.45);
+  --shadow-glow-lilac: 0 0 44px -8px rgba(178, 139, 255, 0.5);
 
   /* Radius scale */
   --r-pill: 999px;
@@ -88,6 +93,32 @@
   --accent-ok: #4ade80;
   --accent-warn: var(--amber-400);
   --accent-danger: #ff6b6b;
+
+  /* ── Skin plumbing tokens ──────────────────────────────────────────
+     Every value below defaults to the base (rose) look so the original
+     five themes render pixel-identical; the skin themes (velvet/cozy/
+     holo/y2k/midnight) override them for a full-app costume change. */
+  --font-display: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --accent-rgb: 255, 94, 143;        /* soft accent: pills, bubbles, focus rings */
+  --accent-hot-rgb: 255, 10, 130;    /* primary button under-glow */
+  --accent-hot-border: rgba(255, 46, 150, 0.55);
+  --accent-2-rgb: 24, 220, 255;      /* secondary neon glow */
+  --island-rim: linear-gradient(
+    135deg,
+    rgba(255, 94, 143, 0.55),
+    rgba(178, 139, 255, 0.34) 38%,
+    transparent 58%,
+    rgba(56, 212, 239, 0.3)
+  );
+  --ambient-aurora:
+    radial-gradient(40% 38% at 16% 20%, rgba(255, 10, 130, 0.18), transparent 70%),
+    radial-gradient(38% 40% at 84% 16%, rgba(157, 107, 255, 0.16), transparent 72%),
+    radial-gradient(46% 44% at 72% 88%, rgba(24, 220, 255, 0.13), transparent 74%);
+  --grid-line: rgba(136, 246, 255, 0.04);
+  --backdrop-ambient:
+    linear-gradient(135deg, rgba(255, 53, 114, 0.18), transparent 34%),
+    linear-gradient(230deg, rgba(56, 212, 239, 0.10), transparent 42%),
+    linear-gradient(180deg, var(--ink-900) 0%, #060710 58%, var(--ink-900) 100%);
 }
 
 html[data-ui-theme="violet"] {
@@ -171,6 +202,360 @@ html[data-ui-theme="mono"] {
   --shadow-glow-rose: 0 0 36px -10px rgba(148, 163, 184, 0.36);
 }
 
+/* ─── Skin themes ──────────────────────────────────────────────────────
+   Full-costume skins: each overrides surfaces, glass, borders, text,
+   the whole accent ramp, glows AND the ambient backdrop so switching
+   feels like redecorating the room, not just tinting the buttons. */
+
+/* VELVET LOUNGE — deep wine & burgundy, antique gold filigree,
+   candlelit ambient, serif display headers. */
+html[data-ui-theme="velvet"] {
+  --ink-900: #150409;
+  --ink-850: #1c0810;
+  --ink-800: #260c16;
+  --ink-700: #33121f;
+  --ink-600: #481b2d;
+  --ink-500: #5e2840;
+  --ink-400: #8d5670;
+  --ink-300: #b78a9e;
+  --rose-100: #ffdfe3;
+  --rose-200: #f6b6c0;
+  --rose-300: #e98a99;
+  --rose-400: #d85f75;
+  --rose-500: #c23c58;
+  --rose-600: #a02545;
+  --crimson-500: #8e1f3c;
+  --crimson-700: #4a0e20;
+  --gold-300: #f3dfa8;
+  --gold-500: #d4af37;
+  --blush-200: #f4c8cf;
+  --amber-300: #f0d894;
+  --amber-400: #ddb957;
+  --amber-500: #bb8f2d;
+  --cyan-300: #ecdcb6;
+  --cyan-400: #d8bc7e;
+  --lilac-300: #e5bcd6;
+  --lilac-400: #c687ae;
+  --surface-glass: rgba(33, 10, 19, 0.72);
+  --surface-glass-strong: rgba(22, 6, 12, 0.88);
+  --surface-glass-light: rgba(255, 233, 200, 0.05);
+  --border-glass: rgba(212, 175, 55, 0.2);
+  --border-glass-strong: rgba(212, 175, 55, 0.33);
+  --text-primary: #f9f0e4;
+  --text-secondary: rgba(249, 240, 228, 0.78);
+  --text-muted: rgba(249, 240, 228, 0.58);
+  --text-dim: rgba(249, 240, 228, 0.42);
+  --shadow-glow-rose: 0 0 46px -8px rgba(194, 60, 88, 0.55);
+  --shadow-glow-cyan: 0 0 40px -8px rgba(216, 188, 126, 0.4);
+  --shadow-glow-amber: 0 0 42px -8px rgba(212, 175, 55, 0.45);
+  --shadow-glow-lilac: 0 0 44px -8px rgba(198, 135, 174, 0.45);
+  --font-display: "Fraunces", "Georgia", serif;
+  --accent-rgb: 216, 95, 117;
+  --accent-hot-rgb: 194, 60, 88;
+  --accent-hot-border: rgba(212, 175, 55, 0.5);
+  --accent-2-rgb: 212, 175, 55;
+  --island-rim: linear-gradient(
+    135deg,
+    rgba(212, 175, 55, 0.62),
+    rgba(194, 60, 88, 0.4) 38%,
+    transparent 58%,
+    rgba(212, 175, 55, 0.34)
+  );
+  --ambient-aurora:
+    radial-gradient(42% 40% at 18% 22%, rgba(142, 31, 60, 0.3), transparent 70%),
+    radial-gradient(38% 40% at 84% 14%, rgba(212, 175, 55, 0.12), transparent 72%),
+    radial-gradient(46% 44% at 70% 88%, rgba(94, 40, 64, 0.26), transparent 74%);
+  --grid-line: rgba(212, 175, 55, 0.035);
+  --backdrop-ambient:
+    radial-gradient(ellipse 64% 50% at 20% 88%, rgba(212, 175, 55, 0.13), transparent 62%),
+    radial-gradient(ellipse 72% 56% at 82% 8%, rgba(142, 31, 60, 0.34), transparent 66%),
+    radial-gradient(ellipse 90% 70% at 50% 100%, rgba(74, 14, 32, 0.4), transparent 74%),
+    linear-gradient(180deg, #1d0810 0%, #140409 55%, #1a060e 100%);
+}
+
+/* DATE NIGHT (COZY) — warm dusk peach, amber & dusty rose; the softest,
+   warmest skin: creamy text, rounded warm glows. */
+html[data-ui-theme="cozy"] {
+  --ink-900: #231318;
+  --ink-850: #2b181d;
+  --ink-800: #362026;
+  --ink-700: #452b31;
+  --ink-600: #5a3a40;
+  --ink-500: #714b50;
+  --ink-400: #9a6e70;
+  --ink-300: #c29a97;
+  --rose-100: #ffe7dc;
+  --rose-200: #ffcab4;
+  --rose-300: #ffa288;
+  --rose-400: #f97e66;
+  --rose-500: #e75f4c;
+  --rose-600: #c8483a;
+  --crimson-500: #ad3f35;
+  --crimson-700: #5c211c;
+  --gold-300: #ffe9bd;
+  --gold-500: #f0b65e;
+  --blush-200: #ffd2c2;
+  --amber-300: #ffdca6;
+  --amber-400: #ffb968;
+  --amber-500: #ef9337;
+  --cyan-300: #cdead8;
+  --cyan-400: #93d3b0;
+  --lilac-300: #eccbe0;
+  --lilac-400: #d295bd;
+  --surface-glass: rgba(50, 28, 32, 0.62);
+  --surface-glass-strong: rgba(37, 19, 23, 0.84);
+  --surface-glass-light: rgba(255, 235, 220, 0.07);
+  --border-glass: rgba(255, 198, 168, 0.17);
+  --border-glass-strong: rgba(255, 198, 168, 0.3);
+  --text-primary: #fff4ea;
+  --text-secondary: rgba(255, 244, 234, 0.8);
+  --text-muted: rgba(255, 244, 234, 0.6);
+  --text-dim: rgba(255, 244, 234, 0.44);
+  --shadow-glow-rose: 0 0 52px -10px rgba(249, 126, 102, 0.5);
+  --shadow-glow-cyan: 0 0 44px -10px rgba(147, 211, 176, 0.35);
+  --shadow-glow-amber: 0 0 50px -10px rgba(255, 185, 104, 0.45);
+  --shadow-glow-lilac: 0 0 46px -10px rgba(210, 149, 189, 0.4);
+  --accent-rgb: 249, 126, 102;
+  --accent-hot-rgb: 231, 95, 76;
+  --accent-hot-border: rgba(255, 185, 104, 0.5);
+  --accent-2-rgb: 255, 185, 104;
+  --island-rim: linear-gradient(
+    135deg,
+    rgba(255, 185, 104, 0.5),
+    rgba(249, 126, 102, 0.36) 38%,
+    transparent 58%,
+    rgba(210, 149, 189, 0.3)
+  );
+  --ambient-aurora:
+    radial-gradient(42% 40% at 16% 20%, rgba(255, 150, 96, 0.2), transparent 70%),
+    radial-gradient(38% 40% at 84% 16%, rgba(210, 149, 189, 0.14), transparent 72%),
+    radial-gradient(46% 44% at 72% 88%, rgba(255, 185, 104, 0.14), transparent 74%);
+  --grid-line: rgba(255, 198, 168, 0.03);
+  --backdrop-ambient:
+    radial-gradient(ellipse 70% 52% at 14% 8%, rgba(255, 150, 96, 0.18), transparent 60%),
+    radial-gradient(ellipse 64% 50% at 88% 92%, rgba(231, 95, 76, 0.14), transparent 62%),
+    radial-gradient(ellipse 56% 44% at 90% 12%, rgba(255, 185, 104, 0.12), transparent 70%),
+    linear-gradient(180deg, #281419 0%, #1f0f14 55%, #251217 100%);
+}
+
+/* CYBERPUNK HOLOGRAM — deep blue-black, electric cyan primary with hot
+   magenta counter-accent, scanline ambient, hard neon edge glows. */
+html[data-ui-theme="holo"] {
+  --ink-900: #03060e;
+  --ink-850: #050a18;
+  --ink-800: #091023;
+  --ink-700: #0e1834;
+  --ink-600: #18254e;
+  --ink-500: #253871;
+  --ink-400: #455a99;
+  --ink-300: #7d92c6;
+  --rose-100: #d9fbff;
+  --rose-200: #aaf3ff;
+  --rose-300: #62e6ff;
+  --rose-400: #1bd2ff;
+  --rose-500: #00b3e6;
+  --rose-600: #008fc2;
+  --crimson-500: #007aa8;
+  --crimson-700: #083a55;
+  --gold-300: #ccfdff;
+  --gold-500: #43e9ff;
+  --blush-200: #b6f0ff;
+  --amber-300: #ff9fe4;
+  --amber-400: #ff4ecf;
+  --amber-500: #e215ad;
+  --cyan-300: #a3fcff;
+  --cyan-400: #2be2ff;
+  --lilac-300: #ffa5ec;
+  --lilac-400: #ff4ddd;
+  --surface-glass: rgba(4, 10, 26, 0.7);
+  --surface-glass-strong: rgba(2, 6, 16, 0.9);
+  --surface-glass-light: rgba(110, 240, 255, 0.05);
+  --border-glass: rgba(43, 226, 255, 0.22);
+  --border-glass-strong: rgba(43, 226, 255, 0.38);
+  --text-primary: #ecfcff;
+  --text-secondary: rgba(236, 252, 255, 0.8);
+  --text-muted: rgba(236, 252, 255, 0.6);
+  --text-dim: rgba(236, 252, 255, 0.42);
+  --shadow-glow-rose: 0 0 52px -6px rgba(27, 210, 255, 0.6);
+  --shadow-glow-cyan: 0 0 48px -6px rgba(43, 226, 255, 0.55);
+  --shadow-glow-amber: 0 0 48px -6px rgba(255, 78, 207, 0.55);
+  --shadow-glow-lilac: 0 0 50px -6px rgba(255, 77, 221, 0.55);
+  --accent-rgb: 27, 210, 255;
+  --accent-hot-rgb: 0, 179, 230;
+  --accent-hot-border: rgba(43, 226, 255, 0.6);
+  --accent-2-rgb: 255, 78, 207;
+  --island-rim: linear-gradient(
+    135deg,
+    rgba(43, 226, 255, 0.7),
+    rgba(255, 77, 221, 0.42) 38%,
+    transparent 58%,
+    rgba(43, 226, 255, 0.4)
+  );
+  --ambient-aurora:
+    radial-gradient(40% 38% at 16% 20%, rgba(0, 200, 255, 0.22), transparent 70%),
+    radial-gradient(38% 40% at 84% 16%, rgba(255, 45, 200, 0.16), transparent 72%),
+    radial-gradient(46% 44% at 72% 88%, rgba(40, 90, 255, 0.16), transparent 74%);
+  --grid-line: rgba(43, 226, 255, 0.07);
+  --backdrop-ambient:
+    radial-gradient(ellipse 76% 54% at 50% 102%, rgba(0, 200, 255, 0.17), transparent 64%),
+    radial-gradient(ellipse 58% 46% at 88% 6%, rgba(255, 45, 200, 0.13), transparent 66%),
+    radial-gradient(ellipse 54% 42% at 8% 14%, rgba(40, 90, 255, 0.14), transparent 68%),
+    linear-gradient(180deg, #020510 0%, #01030a 56%, #020611 100%);
+}
+
+/* Y2K SPARKLE — chrome & silver, bubblegum pink + baby blue, chunky
+   bevel edges; the ambient field shimmers pastel. */
+html[data-ui-theme="y2k"] {
+  --ink-900: #131022;
+  --ink-850: #181430;
+  --ink-800: #201b3f;
+  --ink-700: #2b2552;
+  --ink-600: #3a3470;
+  --ink-500: #4d478e;
+  --ink-400: #7773b2;
+  --ink-300: #a7a5d4;
+  --rose-100: #ffe3f4;
+  --rose-200: #ffbfe7;
+  --rose-300: #ff92d6;
+  --rose-400: #ff62c5;
+  --rose-500: #f438b2;
+  --rose-600: #d31a96;
+  --crimson-500: #ad1379;
+  --crimson-700: #570940;
+  --gold-300: #f1f4fc;
+  --gold-500: #c6cee6;
+  --blush-200: #ffcdec;
+  --amber-300: #c2e6ff;
+  --amber-400: #7fc6ff;
+  --amber-500: #4ea4f7;
+  --cyan-300: #c8f3ff;
+  --cyan-400: #72dbff;
+  --lilac-300: #ded3ff;
+  --lilac-400: #b49eff;
+  --surface-glass: rgba(28, 23, 52, 0.66);
+  --surface-glass-strong: rgba(17, 13, 34, 0.86);
+  --surface-glass-light: rgba(236, 240, 255, 0.07);
+  --border-glass: rgba(224, 229, 248, 0.22);
+  --border-glass-strong: rgba(238, 242, 255, 0.36);
+  --text-primary: #f8f6ff;
+  --text-secondary: rgba(248, 246, 255, 0.8);
+  --text-muted: rgba(248, 246, 255, 0.6);
+  --text-dim: rgba(248, 246, 255, 0.44);
+  --shadow-glow-rose: 0 0 48px -8px rgba(255, 98, 197, 0.55);
+  --shadow-glow-cyan: 0 0 44px -8px rgba(114, 219, 255, 0.5);
+  --shadow-glow-amber: 0 0 44px -8px rgba(127, 198, 255, 0.5);
+  --shadow-glow-lilac: 0 0 46px -8px rgba(180, 158, 255, 0.5);
+  --accent-rgb: 255, 98, 197;
+  --accent-hot-rgb: 244, 56, 178;
+  --accent-hot-border: rgba(238, 242, 255, 0.5);
+  --accent-2-rgb: 114, 219, 255;
+  --island-rim: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.75),
+    rgba(255, 98, 197, 0.45) 30%,
+    rgba(198, 206, 230, 0.5) 52%,
+    rgba(114, 219, 255, 0.45) 74%,
+    rgba(255, 255, 255, 0.55)
+  );
+  --ambient-aurora:
+    radial-gradient(40% 38% at 16% 20%, rgba(255, 98, 197, 0.2), transparent 70%),
+    radial-gradient(38% 40% at 84% 16%, rgba(114, 219, 255, 0.17), transparent 72%),
+    radial-gradient(46% 44% at 72% 88%, rgba(180, 158, 255, 0.16), transparent 74%);
+  --grid-line: rgba(238, 242, 255, 0.05);
+  --backdrop-ambient:
+    radial-gradient(ellipse 70% 50% at 12% 6%, rgba(255, 98, 197, 0.2), transparent 58%),
+    radial-gradient(ellipse 62% 50% at 90% 94%, rgba(114, 219, 255, 0.17), transparent 60%),
+    radial-gradient(ellipse 55% 45% at 92% 10%, rgba(180, 158, 255, 0.15), transparent 68%),
+    linear-gradient(180deg, #151126 0%, #0f0c1c 56%, #141023 100%);
+}
+
+/* PENTHOUSE MIDNIGHT — near-black, hairline borders, warm window-lamp
+   amber against cool city-glow blue; refined and dim. */
+html[data-ui-theme="midnight"] {
+  --ink-900: #040507;
+  --ink-850: #07080b;
+  --ink-800: #0b0d11;
+  --ink-700: #111419;
+  --ink-600: #1b1f26;
+  --ink-500: #292e38;
+  --ink-400: #49505d;
+  --ink-300: #7c838f;
+  --rose-100: #faeed8;
+  --rose-200: #f2d9a9;
+  --rose-300: #e7bd78;
+  --rose-400: #dba158;
+  --rose-500: #c4853c;
+  --rose-600: #a3692a;
+  --crimson-500: #8a5a24;
+  --crimson-700: #44300f;
+  --gold-300: #f2deb4;
+  --gold-500: #cfa45c;
+  --blush-200: #ecdfc8;
+  --amber-300: #ffe3ae;
+  --amber-400: #eeb260;
+  --amber-500: #cf8e35;
+  --cyan-300: #bedaf6;
+  --cyan-400: #82b6e9;
+  --lilac-300: #c8cfe6;
+  --lilac-400: #93a0c7;
+  --surface-glass: rgba(9, 11, 15, 0.72);
+  --surface-glass-strong: rgba(4, 5, 8, 0.9);
+  --surface-glass-light: rgba(255, 255, 255, 0.035);
+  --border-glass: rgba(255, 255, 255, 0.07);
+  --border-glass-strong: rgba(255, 255, 255, 0.12);
+  --text-primary: #f1efea;
+  --text-secondary: rgba(241, 239, 234, 0.75);
+  --text-muted: rgba(241, 239, 234, 0.55);
+  --text-dim: rgba(241, 239, 234, 0.38);
+  --shadow-glow-rose: 0 0 36px -12px rgba(219, 161, 88, 0.32);
+  --shadow-glow-cyan: 0 0 34px -12px rgba(130, 182, 233, 0.3);
+  --shadow-glow-amber: 0 0 36px -12px rgba(238, 178, 96, 0.32);
+  --shadow-glow-lilac: 0 0 34px -12px rgba(147, 160, 199, 0.3);
+  --accent-rgb: 219, 161, 88;
+  --accent-hot-rgb: 196, 133, 60;
+  --accent-hot-border: rgba(255, 255, 255, 0.14);
+  --accent-2-rgb: 130, 182, 233;
+  --island-rim: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.3),
+    rgba(219, 161, 88, 0.2) 38%,
+    transparent 58%,
+    rgba(130, 182, 233, 0.18)
+  );
+  --ambient-aurora:
+    radial-gradient(44% 40% at 14% 84%, rgba(219, 161, 88, 0.12), transparent 70%),
+    radial-gradient(40% 42% at 86% 12%, rgba(130, 182, 233, 0.1), transparent 72%),
+    radial-gradient(46% 44% at 70% 90%, rgba(60, 80, 110, 0.12), transparent 74%);
+  --grid-line: rgba(255, 255, 255, 0.022);
+  --backdrop-ambient:
+    radial-gradient(ellipse 62% 48% at 16% 92%, rgba(219, 161, 88, 0.1), transparent 60%),
+    radial-gradient(ellipse 60% 50% at 86% 6%, rgba(130, 182, 233, 0.09), transparent 62%),
+    linear-gradient(180deg, #030405 0%, #050609 56%, #020304 100%);
+}
+
+/* Skin-specific chrome: scanlines for holo, chunky chrome bevel for y2k,
+   filigree card edges for velvet. */
+html[data-ui-theme="holo"] .lilly-ambient-field::after {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(43, 226, 255, 0.03) 0 1px, transparent 1px 4px),
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 100% 4px, 40px 40px, 40px 40px;
+  opacity: 0.75;
+}
+html[data-ui-theme="y2k"] .lilly-island {
+  box-shadow:
+    var(--shadow-float),
+    inset 0 2px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 0 rgba(16, 8, 36, 0.55);
+}
+html[data-ui-theme="velvet"] .lilly-card {
+  border-color: rgba(212, 175, 55, 0.16);
+}
+html[data-ui-theme="velvet"] .lilly-card:hover {
+  border-color: rgba(212, 175, 55, 0.3);
+}
+
 /* ─── Base & Typography ─── */
 html,
 body {
@@ -186,14 +571,14 @@ body {
 }
 
 body {
-  /* Hotter default: pink-dominant wash with a touch of heat and a cool bloom
-     opposite it. NSFW mode pushes this further (see .nsfw-on below). */
+  /* Cyberpunk wash: hot magenta top-left, electric cyan bottom-right, a violet
+     bloom, over a near-black base. Sharper, cooler, more neon-city than warm. */
   background:
-    radial-gradient(ellipse 75% 50% at 15% 8%, rgba(255, 53, 114, 0.22), transparent 60%),
-    radial-gradient(ellipse 65% 50% at 88% 92%, rgba(255, 94, 143, 0.16), transparent 60%),
-    radial-gradient(ellipse 65% 45% at 92% 12%, rgba(255, 139, 42, 0.12), transparent 70%),
-    radial-gradient(ellipse 90% 70% at 50% 100%, rgba(178, 139, 255, 0.10), transparent 70%),
-    linear-gradient(180deg, var(--ink-900) 0%, #060710 60%, var(--ink-900) 100%);
+    radial-gradient(ellipse 70% 48% at 12% 6%, rgba(255, 10, 130, 0.20), transparent 58%),
+    radial-gradient(ellipse 62% 50% at 90% 94%, rgba(24, 220, 255, 0.16), transparent 60%),
+    radial-gradient(ellipse 55% 45% at 92% 10%, rgba(157, 107, 255, 0.13), transparent 68%),
+    radial-gradient(ellipse 90% 70% at 50% 100%, rgba(24, 220, 255, 0.07), transparent 72%),
+    linear-gradient(180deg, #05060e 0%, #04050b 58%, #06070f 100%);
   background-attachment: fixed;
 }
 
@@ -243,11 +628,44 @@ html.nsfw-on[data-ui-theme="mono"] {
   --shadow-glow-rose: 0 0 36px -10px rgba(148, 163, 184, 0.36);
 }
 
+/* Skin themes keep their own accents in NSFW mode (slightly hotter glow). */
+html.nsfw-on[data-ui-theme="velvet"] {
+  --rose-300: #e98a99;
+  --rose-400: #d85f75;
+  --rose-500: #c23c58;
+  --shadow-glow-rose: 0 0 52px -6px rgba(194, 60, 88, 0.62);
+}
+
+html.nsfw-on[data-ui-theme="cozy"] {
+  --rose-300: #ffa288;
+  --rose-400: #f97e66;
+  --rose-500: #e75f4c;
+  --shadow-glow-rose: 0 0 56px -8px rgba(249, 126, 102, 0.58);
+}
+
+html.nsfw-on[data-ui-theme="holo"] {
+  --rose-300: #62e6ff;
+  --rose-400: #1bd2ff;
+  --rose-500: #00b3e6;
+  --shadow-glow-rose: 0 0 56px -6px rgba(27, 210, 255, 0.66);
+}
+
+html.nsfw-on[data-ui-theme="y2k"] {
+  --rose-300: #ff92d6;
+  --rose-400: #ff62c5;
+  --rose-500: #f438b2;
+  --shadow-glow-rose: 0 0 52px -6px rgba(255, 98, 197, 0.62);
+}
+
+html.nsfw-on[data-ui-theme="midnight"] {
+  --rose-300: #e7bd78;
+  --rose-400: #dba158;
+  --rose-500: #c4853c;
+  --shadow-glow-rose: 0 0 40px -10px rgba(219, 161, 88, 0.4);
+}
+
 html[data-ui-backdrop="ambient"] body {
-  background:
-    linear-gradient(135deg, rgba(255, 53, 114, 0.18), transparent 34%),
-    linear-gradient(230deg, rgba(56, 212, 239, 0.10), transparent 42%),
-    linear-gradient(180deg, var(--ink-900) 0%, #060710 58%, var(--ink-900) 100%);
+  background: var(--backdrop-ambient);
   background-attachment: fixed;
 }
 
@@ -275,7 +693,7 @@ html[data-ui-backdrop="midnight"] body {
 }
 
 ::selection {
-  background: rgba(255, 94, 143, 0.35);
+  background: rgba(var(--accent-rgb), 0.35);
   color: #fff;
 }
 
@@ -283,6 +701,8 @@ html[data-ui-backdrop="midnight"] body {
 /* Shell padding stays tight to reclaim edge pixels; vertical rhythm is held
    by inner cards so the top bar sits close to the viewport edge. */
 .lilly-shell {
+  position: relative;
+  z-index: 0; /* establish a stacking context so .lilly-ambient-field (z-index:-1) sits behind content */
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
@@ -338,6 +758,89 @@ html[data-ui-density="compact"] .lilly-shell {
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
+/* ─── Floating islands ───────────────────────────────────────────────
+   Detached, elevated glass tiles that visibly hover over the body wash.
+   Used for the top-level shell regions (stage, chat, rail, top strip) and
+   the Look Studio columns so the UI reads as distinct futuristic panels
+   rather than one continuous sheet. A masked gradient ::before paints a
+   thin holographic rim-light on the top/left edge that brightens on hover. */
+.lilly-island {
+  position: relative;
+  border-radius: var(--r-card-lg);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.012)),
+    var(--surface-glass);
+  backdrop-filter: blur(28px) saturate(155%);
+  -webkit-backdrop-filter: blur(28px) saturate(155%);
+  border: 1px solid var(--border-glass-strong);
+  box-shadow: var(--shadow-float), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transition: box-shadow 320ms var(--ease-spring), border-color 320ms var(--ease-spring), transform 320ms var(--ease-spring);
+}
+.lilly-island::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--island-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.5;
+  pointer-events: none;
+  transition: opacity 320ms var(--ease-smooth);
+}
+.lilly-island:hover::before {
+  opacity: 0.85;
+}
+
+/* Per-region colored bloom so each island has its own identity. */
+.lilly-island-rose { box-shadow: var(--shadow-float), var(--shadow-glow-rose), inset 0 1px 0 rgba(255, 255, 255, 0.07); }
+.lilly-island-lilac { box-shadow: var(--shadow-float), var(--shadow-glow-lilac), inset 0 1px 0 rgba(255, 255, 255, 0.07); }
+.lilly-island-cyan { box-shadow: var(--shadow-float), var(--shadow-glow-cyan), inset 0 1px 0 rgba(255, 255, 255, 0.07); }
+.lilly-island-amber { box-shadow: var(--shadow-float), var(--shadow-glow-amber), inset 0 1px 0 rgba(255, 255, 255, 0.07); }
+
+html.nsfw-on .lilly-island {
+  border-color: rgba(255, 208, 219, 0.2);
+  box-shadow: var(--shadow-float), 0 0 60px -18px rgba(255, 10, 100, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+html[data-ui-density="compact"] .lilly-island {
+  border-radius: var(--r-card-md);
+}
+
+/* Full-shell ambient field: a slow aurora bloom + faint tech grid that sits
+   behind the floating islands for futuristic depth. Pointer-transparent. */
+.lilly-ambient-field {
+  position: fixed;
+  inset: 0;
+  z-index: -1; /* trapped behind .lilly-shell content by the shell's stacking context */
+  pointer-events: none;
+  overflow: hidden;
+}
+.lilly-ambient-field::before {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  background: var(--ambient-aurora);
+  background-size: 200% 200%;
+  animation: auroraShift 26s ease-in-out infinite;
+  filter: blur(8px);
+}
+.lilly-ambient-field::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* Crisp neon tech-grid for the cyberpunk read. */
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 82% 72% at 50% 38%, #000 26%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse 82% 72% at 50% 38%, #000 26%, transparent 80%);
+  opacity: 0.6;
+}
+
 /* ─── Scrollbars ─── */
 .scrollbar-thin::-webkit-scrollbar {
   width: 6px;
@@ -354,15 +857,15 @@ html[data-ui-density="compact"] .lilly-shell {
   background: rgba(255, 255, 255, 0.24);
 }
 .scrollbar-rose::-webkit-scrollbar-thumb {
-  background: rgba(255, 94, 143, 0.35);
+  background: rgba(var(--accent-rgb), 0.35);
 }
 .scrollbar-rose::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 94, 143, 0.55);
+  background: rgba(var(--accent-rgb), 0.55);
 }
 
 /* ─── Focus ring ─── */
 *:focus-visible {
-  outline: 2px solid rgba(255, 94, 143, 0.65);
+  outline: 2px solid rgba(var(--accent-rgb), 0.65);
   outline-offset: 2px;
   border-radius: 12px;
 }
@@ -426,10 +929,10 @@ select {
   color: var(--text-primary);
 }
 .lilly-pill-active {
-  background: linear-gradient(180deg, rgba(255, 94, 143, 0.22), rgba(255, 94, 143, 0.12));
-  border-color: rgba(255, 94, 143, 0.5);
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent-rgb), 0.12));
+  border-color: rgba(var(--accent-rgb), 0.5);
   color: #fff;
-  box-shadow: 0 4px 18px -4px rgba(255, 94, 143, 0.45);
+  box-shadow: 0 4px 18px -4px rgba(var(--accent-rgb), 0.45);
 }
 
 .lilly-btn {
@@ -462,14 +965,14 @@ select {
 }
 
 .lilly-btn-primary {
-  background: linear-gradient(135deg, var(--rose-400) 0%, var(--amber-500) 100%);
-  border-color: rgba(255, 94, 143, 0.5);
+  background: linear-gradient(120deg, var(--rose-500) 0%, var(--lilac-400) 100%);
+  border-color: var(--accent-hot-border);
   color: #fff;
-  box-shadow: 0 10px 30px -10px rgba(255, 73, 129, 0.7);
+  box-shadow: 0 10px 30px -10px rgba(var(--accent-hot-rgb), 0.6), 0 0 18px -6px rgba(var(--accent-2-rgb), 0.4);
 }
 .lilly-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--rose-300) 0%, var(--amber-400) 100%);
-  box-shadow: 0 14px 34px -8px rgba(255, 73, 129, 0.8);
+  background: linear-gradient(120deg, var(--rose-400) 0%, var(--lilac-300) 100%);
+  box-shadow: 0 14px 36px -8px rgba(var(--accent-hot-rgb), 0.72), 0 0 28px -6px rgba(var(--accent-2-rgb), 0.55);
 }
 
 .lilly-btn-hot {
@@ -560,9 +1063,9 @@ html[data-ui-density="compact"] .lilly-btn {
 }
 
 @keyframes pulseRing {
-  0% { box-shadow: 0 0 0 0 rgba(255, 94, 143, 0.55); }
-  70% { box-shadow: 0 0 0 14px rgba(255, 94, 143, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 94, 143, 0); }
+  0% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0.55); }
+  70% { box-shadow: 0 0 0 14px rgba(var(--accent-rgb), 0); }
+  100% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0); }
 }
 
 @keyframes moodRingSpin {
@@ -722,9 +1225,9 @@ html[data-ui-density="compact"] .lilly-btn {
 }
 .lilly-input:focus {
   outline: none;
-  border-color: rgba(255, 94, 143, 0.5);
+  border-color: rgba(var(--accent-rgb), 0.5);
   background: rgba(255, 255, 255, 0.07);
-  box-shadow: 0 0 0 3px rgba(255, 94, 143, 0.14);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.14);
 }
 
 .lilly-input::placeholder {
@@ -748,10 +1251,10 @@ html[data-ui-density="compact"] .lilly-btn {
   color: var(--text-primary);
 }
 .bubble-assistant {
-  background: linear-gradient(180deg, rgba(255, 94, 143, 0.14), rgba(255, 94, 143, 0.04));
-  border: 1px solid rgba(255, 94, 143, 0.2);
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.14), rgba(var(--accent-rgb), 0.04));
+  border: 1px solid rgba(var(--accent-rgb), 0.2);
   color: var(--text-primary);
-  box-shadow: 0 8px 40px -18px rgba(255, 94, 143, 0.5);
+  box-shadow: 0 8px 40px -18px rgba(var(--accent-rgb), 0.5);
 }
 html.nsfw-on .bubble-assistant {
   background: linear-gradient(180deg, rgba(196, 13, 77, 0.24), rgba(245, 179, 66, 0.07));
@@ -887,12 +1390,14 @@ input[type="checkbox"].lilly-check:checked::after {
   color: var(--text-secondary);
 }
 .t-title {
+  font-family: var(--font-display);
   font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 .t-h {
+  font-family: var(--font-display);
   font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.015em;
@@ -948,8 +1453,8 @@ input[type="checkbox"].lilly-check:checked::after {
   cursor: not-allowed;
 }
 .lilly-chip-active {
-  background: linear-gradient(180deg, rgba(255, 94, 143, 0.22), rgba(255, 94, 143, 0.1));
-  border-color: rgba(255, 94, 143, 0.5);
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent-rgb), 0.1));
+  border-color: rgba(var(--accent-rgb), 0.5);
   color: #fff;
 }
 
@@ -1140,7 +1645,7 @@ input[type="checkbox"].lilly-check:checked::after {
   bottom: 14px;
   width: 2px;
   border-radius: 2px;
-  background: linear-gradient(180deg, rgba(255, 94, 143, 0.55), rgba(255, 94, 143, 0.05));
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.55), rgba(var(--accent-rgb), 0.05));
 }
 .memory-item.memory-item-dynamic::before {
   background: linear-gradient(180deg, rgba(178, 139, 255, 0.55), rgba(178, 139, 255, 0.05));
@@ -1183,6 +1688,47 @@ input[type="checkbox"].lilly-check:checked::after {
   letter-spacing: 0.26em;
   text-transform: uppercase;
   color: var(--text-muted);
+}
+
+/* ─── Theme Wardrobe (skin switcher cards in the Advanced tab) ───────────
+   Each card paints a mini stage/chat/rail layout in its own skin's literal
+   colors (passed inline) — hover lifts the card with that skin's glow. */
+.theme-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  padding: 7px;
+  border-radius: var(--r-card-sm);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.025);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 240ms var(--ease-spring),
+    box-shadow 240ms var(--ease-spring),
+    border-color 240ms var(--ease-smooth);
+}
+.theme-card:hover {
+  transform: translateY(-2px) scale(1.03);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 16px 44px -16px var(--card-glow, rgba(255, 94, 143, 0.5));
+  z-index: 1;
+}
+.theme-card-active {
+  border-color: var(--card-accent, rgba(255, 94, 143, 0.7));
+  box-shadow:
+    0 0 0 1px var(--card-accent, rgba(255, 94, 143, 0.7)),
+    0 10px 36px -14px var(--card-glow, rgba(255, 94, 143, 0.5));
+}
+.theme-card-preview {
+  display: flex;
+  gap: 3px;
+  height: 62px;
+  border-radius: 9px;
+  padding: 4px;
+  overflow: hidden;
 }
 
 /* ─── Reduced-motion: respect the user's OS preference ───────────────────

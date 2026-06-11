@@ -2,7 +2,7 @@ from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 
-from backend.services.avatar_assets import delete_avatar_assets_for_character, list_avatar_assets
+from backend.services.avatar_assets import delete_avatar_assets_for_character, find_preview_asset
 from backend.services.character import (
     activate_character,
     create_character,
@@ -59,17 +59,7 @@ def get_characters():
     characters = list_characters()
     for character in characters:
         try:
-            assets = list_avatar_assets(character_id=character["id"])
-            preview = next(
-                (
-                    asset
-                    for asset in assets
-                    if not asset.get("expression_variant_of")
-                    and asset.get("image_usable", True)
-                    and not asset.get("hidden")
-                ),
-                None,
-            )
+            preview = find_preview_asset(character_id=character["id"])
             if preview:
                 character["preview_asset_id"] = preview.get("id")
                 character["preview_asset_url"] = preview.get("local_url")

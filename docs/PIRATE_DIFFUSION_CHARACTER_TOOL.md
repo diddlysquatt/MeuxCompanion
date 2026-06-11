@@ -62,7 +62,7 @@ Then it should send the documented edit/init-image command:
 /edit <positive prompt> /initimage:lccharacterasset
 ```
 
-Use this reference path for remix/edit/look-preservation work. Live testing on 2026-05-28 showed that invalid upload names cause the follow-up command to fail with `unknown /initimage:name`, so treat upload-name validation as part of the reference workflow. For exact likeness beyond reference editing, prefer a trained identity concept/LoRA or a private RunPod/ComfyUI workflow.
+Use this reference path for remix/edit/look-preservation work. Live testing on 2026-05-28 showed that invalid upload names cause the follow-up command to fail with `unknown /initimage:name`, so treat upload-name validation as part of the reference workflow. For exact likeness beyond reference editing, prefer a trained identity concept/LoRA or a Graydient-supported identity workflow rather than reintroducing local RunPod/FAL image routes.
 
 ## Character Prompt Rules
 
@@ -143,10 +143,14 @@ Keep extra LoRA weights low, usually around `0.2` to `0.5`, because heavy stacks
 
 Default parameter profiles used by the app:
 
-- Realistic SDXL / RealVis / EpicRealism / CyberRealistic: `/steps:30 /guidance:6 /sampler:dpm2m /karras /nofix`.
+- Realistic SDXL / RealVis / EpicRealism / CyberRealistic / Juggernaut: `/steps:30 /guidance:4.5 /sampler:dpm2m /karras`, with `/clipskip:2` for SDXL concepts. Do not force `/nofix` on these unless a specific concept needs it.
 - Realistic light models such as RealVis Light, Juggernaut Light, and Boltning: `/steps:10 /guidance:2 /sampler:dpm2m /karras`, no forced `/nofix`.
-- Semi-real / RealCartoon: `/steps:30 /guidance:6 /sampler:dpm2m /karras /nofix`.
-- Illustrious / NoobAI / Pony-style hybrids: score tags on, tag-first prompt grammar, `/steps:28 /guidance:5 /sampler:k_euler_a /nofix /clipskip:2`, no Karras.
+- Nova 3DCG 9: `/vae:GraydientPlatformAPI__bright-vae-xl /steps:50 /guidance:2 /sampler:k_euler_a /karras /nofix /clipskip:2`. This is the current LillyCompanion default because the model plus Bright VAE combination has produced the strongest toon-real outputs.
+- PhotoP0rn / PhotoP0rn 3: `/steps:40 /guidance:4 /sampler:k_euler_a /karras /nofix /clipskip:2`.
+- Semi-real / RealCartoon: `/steps:30 /guidance:6 /sampler:dpm2m /karras`.
+- WAI / Hassaku / Prefect Illustrious/Pony anime: score tags on, tag-first prompt grammar, `/steps:30 /guidance:6 /sampler:k_euler_a /nofix /clipskip:2`, no Karras.
+- Generic Illustrious / NoobAI / Pony-style hybrids: score tags on, tag-first prompt grammar, `/steps:28 /guidance:5 /sampler:k_euler_a /nofix /clipskip:2`, no Karras.
+- PonyRealism: score tags on, tag-first prompt grammar, `/steps:30 /guidance:6 /sampler:dpm2m /karras /clipskip:2`, no forced `/nofix`.
 - Animagine / older anime: anime tag grammar, `/steps:28 /guidance:5 /sampler:k_euler_a /nofix /clipskip:2`, no Karras.
 - LCM or other fast draft routes are special cases: use low steps and low guidance only when the selected concept is actually an LCM/fast concept.
 
@@ -158,7 +162,7 @@ Incorrect:
 
 ## Curated Concept Catalog
 
-Live `/concept /search` checks were refreshed on 2026-05-29 and saved in `data/pirate_results/concept_search_2026-05-29_045930.json`. The app dropdown focuses on SDXL, Illustrious, Animagine, NoobAI, Pony/hybrid, realistic SDXL, semi-real, and helper concepts, with newer/better-looking variants first and older fallbacks lower.
+Live `/concept /search` checks were refreshed on 2026-05-29 and saved in `data/pirate_results/concept_search_2026-05-29_045930.json`. The app dropdown focuses on SDXL, Illustrious, Animagine, NoobAI, Pony/hybrid, realistic SDXL, semi-real, and helper concepts, with newer/better-looking variants first and older fallbacks lower. Only concepts with confirmed angle-bracket tokens are selectable in the app; researched entries without confirmed Pirate tokens stay documented but hidden so they cannot generate `unknown /model` or `unknown /project` style failures.
 
 SDXL base and utility:
 
@@ -168,7 +172,11 @@ SDXL base and utility:
 
 Illustrious:
 
+- `<wai-nsfw12-ill-xl>` - current WAI Illustrious pick; concise booru tags, Euler A.
+- `<hassaku-ill12-xl>` - bright clean Hassaku Illustrious route.
+- `<prefect-ill2p-xl>` - confirmed Prefect Illustrious fallback.
 - `<illustrious-guided-xl>` - first Illustrious pick.
+- `<wai-nsfw7-ill-xl>` - older WAI Illustrious fallback.
 - `<jibmix-ill2-xl>` - working-history Illustrious trigger.
 - `<duelpony-animix-xl>` - working-history anime/Pony hybrid.
 - `<copycat-illustrious-xl>` - flexible modern anime output.
@@ -188,6 +196,7 @@ Animagine:
 NoobAI:
 
 - `<noobai135v3-xl>` - first NoobAI pick.
+- `<coco-noobai-xl>` - confirmed current Coco NoobAI token.
 - `<yomama-noobai25d-xl>` - working-history NoobAI/2.5D trigger.
 - `<noobai-xl>` - base NoobAI XL trigger.
 - `<noobai-epsilonpred1-xl>` - detailed anime variant.
@@ -201,6 +210,8 @@ NoobAI:
 Pony / hybrid:
 
 - `<ponyrealism23ultra-xl>` - current PonyRealism pick.
+- `<prefect5-xl>` - current Prefect Pony pick.
+- `<prefect4-xl>` - older Prefect Pony fallback.
 - `<ponyrealism22-xl>` - PonyRealism fallback.
 - `<pony-realism-enhancer2-xl>` - helper-style Pony realism trigger.
 
@@ -286,3 +297,61 @@ LillyCompanion should:
 - When the user chooses a Finish option in the image menu, store it as job metadata and send it automatically once the first Pirate result arrives; never inject it into the image prompt.
 - Import final selected outputs into Look Studio as drafts, not active looks.
 - Keep generated images visible both in chat and in Look Studio.
+
+## 2026-06-10 Live Concept Verification (scripts/pirate_concept_search.py)
+
+A live verification harness now exists: `python scripts/pirate_concept_search.py <term> [...]` sends `/concept /search:<term>` to the bot through the app's existing Telethon session and prints the replies (`--raw` sends verbatim commands like `/concept /recent`; `--urls` also prints the per-concept info links). Full transcript: `output/research/concept-search-results.txt`.
+
+### Country Western 2.0 — SOLVED: it is "WESTERN CARTOON 2.0" (`<western-cartoon2-xl>`)
+
+The round-1 hunt failed because the name was misremembered. The real model is **WESTERN CARTOON 2.0** — found live on 2026-06-10 via `/concept /search:western cartoon` as base token `<western-cartoon2-xl>`. `/concept /recent` maps it to Civitai 2331368: **"Event Horizon Cartoon — Western Cartoon v2.0" by ElectricDreams, an Illustrious checkpoint** (the "EH" heart logo on the promo poster = Event Horizon; red-hooded white-haired girl holding a cat, tagline "next level cartoon style"). Creator settings: Euler a, 20-30 steps, CFG 3-5, clip skip 1-2 (DMD2-LoRA fast lane: LCM, 12 steps, CFG 1-1.5). Wired into the catalog as `western_cartoon2` with a dedicated render-defaults branch (Euler A / 28 steps / CFG 4 / clipskip 2 / nofix) plus the style-LoRA preset `<western-cartoon-xl:0.6>`. `suggestConceptForRequest` now routes "cartoon" requests here instead of the anime lane. The old round-1 search log (country/cowboy/honkytonk/etc.) remains in `output/research/concept-search-results.txt` for the record; `<partist-realwestern>` stays as the photoreal-western base.
+
+### Newly live-verified base tokens (now wired in pirateConceptCatalog.ts)
+
+- Lustify line: `<lustify7-xl>` newest (NO v8 token), `<lustify6-olt-xl>`, `<lustify5-endgame-xl>`, `<lustify4dmd-xl>`
+- bigASP: `<bigasp2-xl>`, `<bigasp-xl>`, merge `<bigasp2lustify-xl>`
+- BigLust: `<biglust16-xl>`, `<biglust15-xl>`, LoRA `<biglust-lora-xl>`
+- epiCRealism XL: `<epicrealism-xl>` (no Pure_fix build; also finalkiss/lastfame/zeus/5-ultimate)
+- CyberRealistic XL: newest is `<cyberreal57-xl>` (v10 NOT hosted); Pony branch `<cyberrealpony18-xl>` (also 13/8)
+- WAI: `<wai-nsfw15-xl>` newest (v17 NOT hosted), `<wai-nsfw14-xl>`, `<wai-nsfw12-ill-xl>`, realistic `<wai-real10-xl>`
+- Hassaku: `<hassaku3p4-xl>` newest 3.x (also `<hassaku3p3-xl>`, `<hassaku31-xl>`)
+- Illustrious official 2.0: `<illustrious2-xl>`; NoobAI EPS 1.1: `<noobai-epsilon1p1-xl>`
+- One Obsession: `<oneobsession19-xl>`, `<oneobsession-bold20-xl>`, `<oneobsession18-xl>` (semi-real), `<oneobsession17red-xl>`, Mature line `<oneobsession-mature7eps-xl>`/`-mature4`/`-mature3` — CORRECTION: Mature line is EPS Illustrious per Civitai 1368727, NOT v-pred; no live v-pred One Obsession token exists
+- Mergestein: `<mergestein-reborn-xl>`, `<mergestein-animuplus-xl>`, `<mergestein-uncannyr2-xl>`
+- RealCartoon: `<realcartoon6-xl>` (XL; no V7), `<realcartoon-real12>`, `<realcartoon3d-17>`, `<realcartoonpony28d-xl>`
+- RealVis: `<realvis6>` is live (newest line)
+- Fluxed Up: `<fluxedup5-flux>`, `<fluxedup24-flux>` (Civitai 11.x NOT hosted)
+- Flux/Z-Image/Qwen: `<qwen>` base + `<qwen-edit>` instruct live; Z-Image family uses the `-zit` suffix (LoRAs only surfaced); Pony V7 base still has NO live token (only `<duc-pony7-xl>` merge); HiDream: nothing found
+- ZavyChroma: `<zavychroma10-xl>` (6-10 hosted). The actual Chroma base has no token — only `-chroma` suffixed LoRAs
+
+### Sampler/Karras + prefill rules (applied to frontend defaults AND backend profile)
+
+- Karras is only honored by `dpm2m`, `upms`, `k_euler`, `heun`. It does NOTHING with `k_euler_a`, so no profile pairs Euler A with `/karras` anymore (Nova 3DCG 9/Illus and PhotoP0rn kept their sampler/steps/CFG; only the junk flag was dropped).
+- V-pred rules unchanged: plain `k_euler`, no Karras, CFG 4, clipskip 2.
+- score_9/score_8_up/score_7_up prefills are PONY-only (Pony bases, PonyRealism, CyberRealistic Pony, Prefect Pony). Illustrious/NoobAI (incl. WAI, Hassaku, One Obsession) now get `masterpiece, best quality, amazing quality` instead.
+- LoRA weights: range -2..2, default 0.7 when omitted, 0.4-0.7 typical, character LoRAs 0.25-0.5, stack max 1-3. Every PIRATE_LORA_PRESETS entry declares compatibleCategories so helpers only attach to compatible model families.
+- Hand-fix trick from docs: load bad-hand embeddings negatively, e.g. `[[<bad-hands-v5:-1>]]`, `[[<negative-hands:-1.5>]]`.
+Late addition (search:biglust): newest BigLust is `<biglust17-xl>` (wired); also live: `<reallybiglust97-xl>`, `<biglustydonutmix12-xl>`.
+
+## 2026-06-10 Round 2: newest-model sweep + MODEL RECIPES
+
+### New live-verified bases wired into pirateConceptCatalog.ts
+
+- **Western Cartoon 2.0**: `<western-cartoon2-xl>` (see above) + sibling `<nova-cartoon6-xl>` (Nova Cartoon XL, Civitai 1570391)
+- **RouWei 0.8**: `<rouwei080-xl>` (v-pred — plain Euler, CFG 3-5), epsilon build `<rouwei-epsilon06-xl>`, merge `<wai-rouwei-xl>`
+- **Amanatsu**: `<amanatsu2-xl>` (also `<amanatsu11-xl>`)
+- **JANKU**: `<janku6p9>` (also `<janku-trained6-xl>`, `<janku4-stylea-xl>`)
+- **Nova family**: `<nova-anime14-xl>` (newest hosted Nova Anime IL), `<nova-orange12-xl>`, `<novareality5-xl>` (Illustrious-based photoreal; also `<novareality4-xl>`, `<nova-realityill-xl>`, `<nova-furry6b-xl>`)
+- **NTR MIX**: `<ntrmix-xiii-xl>` (also XII/777/4il/35il and `<n40naillous-xl>`)
+- **MiaoMiao Harem**: `<miaomiao-harem195-xl>` — 1.x line is ILLUSTRIOUS-based (verified via Civitai 934764; newest Anima-architecture builds NOT hosted); semi-real branch `<miaomiao-realskin1p3-xl>`, 3D branches also live
+- **WAI Shuffle Noob**: `<wai-shufflenoob-xl>`
+- **PhonyPonyPepperoni 5**: `<phonyponypepperoni5-xl>` (amateur-photo Pony)
+- **URPM Pony**: `<urpm-pony-xl>` (also `<urpm-hybridpony-xl>`, legacy SD15 `<urpm13>`)
+- **STOIQO**: `<stoiqo-pro-xl>`; related `<newreality4-xl>`, `<newreality-light-xl>`
+- **Afrodite (Flux)**: `<afrodite-flux>` — natural-language lane, no negatives/score tags
+- Not added (no live token): Flashpoint Toonforce, JANKU 7.77, Nova Anime IL v19, MiaoMiao Anima builds
+- Catalog corrections: `<3d-style-for-noobai-xl>` is actually an SDXL **LoRA** per `/concept /recent` (note updated + new LoRA preset); new LoRA presets `<western-cartoon-xl:0.6>` (cartoon style) and `<boring-reality4-xl:0.5>` (candid amateur photo realism)
+
+### MODEL RECIPES (backend/data/pirate_knowledge.md)
+
+21 new `recipe_*` sections cover ~28 models (RealVis, Juggernaut Ragnarok, Lustify/BigLust, bigASP v2, CyberRealistic XL+Pony, epiCRealism, PhotoP0rn 3, STOIQO/Afrodite, P-Artist RealWestern, WAI, NoobAI eps+v-pred, Hassaku, Animagine 4, Pony V6/Prefect, PonyRealism/PPP/URPM, One Obsession, RouWei, MiaoMiao, NTR MIX/Amanatsu/JANKU, Nova family, Western Cartoon/Nova Cartoon). Each holds 1-3 positive prompt skeletons, LoRA pairings with weights, negatives, and gotchas, distilled from creator pages and Civitai usage research. `backend/services/pirate_knowledge.py` keyword matching was extended so a model mention OR its raw token (e.g. `<lustify7-xl>`) retrieves its recipe inside the existing 1200-char injection cap; `infer_concept_category` learned the new token families. Section ids stay lowercase+underscore only — the parser regex rejects digits.

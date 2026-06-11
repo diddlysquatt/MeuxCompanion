@@ -129,11 +129,6 @@ TTS_PRESETS = {
         "needs_key": True,
         "default_voice": "shimmer",
     },
-    "xai_tts": {
-        "name": "xAI Grok TTS",
-        "needs_key": True,
-        "default_voice": "eve",
-    },
 }
 
 LLM_ENV_KEYS = {
@@ -149,7 +144,6 @@ LLM_ENV_KEYS = {
 TTS_ENV_KEYS = {
     "openai_tts": ("OPENAI_API_KEY",),
     "elevenlabs": ("ELEVENLABS_API_KEY",),
-    "xai_tts": ("XAI_API_KEY",),
 }
 
 GRAYDIENT_ENV_KEYS = ("GRAYDIENT_API_TOKEN", "GRAYDIENT_API_KEY", "PIRATE_DIFFUSION_API_TOKEN", "PIRATE_DIFFUSION_API_KEY")

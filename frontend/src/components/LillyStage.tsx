@@ -41,6 +41,17 @@ interface Props {
   onOpenLookStudio?: () => void;
   /** Open the chat image creator (used by the empty-stage CTA). */
   onCreateLook?: () => void;
+  /**
+   * "panel" (default) — the classic 3-zone stage card with header + toolbar.
+   * "presence" — full-bleed visual-novel backdrop: no chrome, no rounded
+   * frame; the avatar fills the container while the presence dialogue, dock
+   * and history drawer float on top of it.
+   */
+  variant?: "panel" | "presence";
+  /** Whether presence mode is currently active (for the toggle's aria state). */
+  presenceActive?: boolean;
+  /** Renders a PRESENCE toggle next to the Portrait/Live2D buttons (panel variant). */
+  onEnterPresence?: () => void;
 }
 
 const STAGE_STYLES: { id: StageStyle; label: string; hint: string }[] = [
@@ -178,7 +189,7 @@ const MOOD_BLOBS: Record<string, { primary: string; secondary: string; accent: s
   sad:      { primary: "rgba(120,140,200,0.20)", secondary: "rgba(56,212,239,0.16)",  accent: "rgba(178,139,255,0.14)" },
 };
 
-function moodBlobColor(mood: string, slot: "primary" | "secondary" | "accent"): string {
+export function moodBlobColor(mood: string, slot: "primary" | "secondary" | "accent"): string {
   return (MOOD_BLOBS[mood] ?? MOOD_BLOBS.neutral)[slot];
 }
 
@@ -217,7 +228,11 @@ export const LillyStage = memo(function LillyStage({
   onLive2DModelChange,
   onOpenLookStudio,
   onCreateLook,
+  variant = "panel",
+  presenceActive = false,
+  onEnterPresence,
 }: Props) {
+  const presence = variant === "presence";
   const [rigSaving, setRigSaving] = useState(false);
   const [showControls, setShowControls] = useState(false);
   const [stageIdle, setStageIdle] = useState(false);
@@ -450,7 +465,13 @@ export const LillyStage = memo(function LillyStage({
   }, [onOpenLookStudio]);
 
   return (
-    <section className="relative flex h-full min-h-[520px] flex-col overflow-hidden rounded-[32px] border border-white/[0.07] bg-[linear-gradient(180deg,rgba(20,14,30,0.85),rgba(10,10,18,0.95))] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] animate-fade-in">
+    <section
+      className={
+        presence
+          ? "relative flex h-full min-h-0 flex-col overflow-hidden bg-[linear-gradient(180deg,rgba(16,11,24,0.92),rgba(8,8,15,0.98))] animate-fade-in"
+          : "relative flex h-full min-h-[520px] flex-col overflow-hidden rounded-[32px] border border-[color:var(--lilac-400)]/18 bg-[linear-gradient(180deg,rgba(20,14,30,0.85),rgba(10,10,18,0.95))] shadow-[0_44px_130px_-32px_rgba(0,0,0,0.92),0_0_64px_-18px_rgba(178,139,255,0.35)] animate-fade-in"
+      }
+    >
       {/* Ambient backdrop — colors respond to current mood */}
       <div className="pointer-events-none absolute inset-0">
         <div className="aurora absolute inset-0 animate-aurora opacity-[0.26]" />
@@ -471,16 +492,24 @@ export const LillyStage = memo(function LillyStage({
       </div>
 
       <div className="relative flex flex-1 flex-col">
-        {/* Compact single-row stage header — no duplicate name, minimal chrome.
-            The character name lives in the global TopStrip; here we only surface
-            mood, expression, tagline, presence, and rendering style. */}
+        {/* Stage header — the character's NAME lives here, over her portrait
+            (the global top bar is now just the app brand). Expression + presence
+            sit beside it; the long tagline is kept to the library/rail.
+            Hidden entirely in presence variant — the dialogue's name plate and
+            the floating dock carry that job there. */}
+        {!presence && (
         <header className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 md:px-5 md:pt-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="section-label text-white/45">Stage</span>
-            <span className="lilly-pill !py-0.5 !px-2 !text-[9px] !tracking-[0.18em] !text-rose-200 !border-rose-300/40 !bg-rose-500/15">
-              · {stageExpressionLabel}
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              className="truncate text-[21px] font-semibold text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.7)]"
+              style={{ fontFamily: "Fraunces, serif" }}
+            >
+              {characterName}
             </span>
-            <span className="hidden truncate text-[11px] text-white/50 md:inline">{tagline}</span>
+            <span className="shrink-0 lilly-pill !py-0.5 !px-2 !text-[9px] !tracking-[0.18em] !text-rose-200 !border-rose-300/40 !bg-rose-500/15">
+              {stageExpressionLabel}
+            </span>
+            <span className="hidden truncate text-[11px] italic text-white/40 lg:inline">{tagline}</span>
           </div>
 
           <div className="shrink-0 flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/75">
@@ -529,6 +558,21 @@ export const LillyStage = memo(function LillyStage({
                   </button>
                 );
               })}
+              {onEnterPresence && (
+                <>
+                  <span className="mx-0.5 my-auto h-3.5 w-px bg-white/12" aria-hidden />
+                  <button
+                    type="button"
+                    onClick={onEnterPresence}
+                    className="min-h-6 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/70 transition-all hover:bg-white/5 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                    title={`Presence mode — ${characterName} fills the screen, her words float over her (visual-novel layout)`}
+                    aria-label="Enter presence mode"
+                    aria-pressed={presenceActive}
+                  >
+                    Presence
+                  </button>
+                </>
+              )}
             </div>
             {effectiveStyle === "live2d" && live2dModels.length > 0 && (
               <label className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-rose-300/35 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-100 sm:max-w-[260px]">
@@ -551,17 +595,23 @@ export const LillyStage = memo(function LillyStage({
             )}
           </div>
         </header>
+        )}
 
         {/* Stage canvas — portrait-friendly on desktop, compact+wide on mobile so
-            the avatar is visible but the chat below stays dominant. */}
+            the avatar is visible but the chat below stays dominant. In presence
+            variant it is the entire frame: full-bleed, no border, no margins. */}
         <div
-          className={`group/stage relative mx-3 mt-3 h-[280px] overflow-hidden rounded-[22px] border bg-[rgba(6,8,14,0.65)] shadow-inner transition-[box-shadow,border-color] duration-500 sm:h-[340px] md:mx-auto md:mb-4 md:mt-4 md:h-auto md:min-h-0 md:w-full md:max-w-[560px] md:flex-1 md:rounded-[26px] lg:max-w-[600px] xl:max-w-[640px] ${
-            voicePresence
-              ? "border-rose-300/40 shadow-[0_0_60px_-12px_rgba(255,94,143,0.55),inset_0_0_0_1px_rgba(255,94,143,0.18)]"
-              : listening
-                ? "border-cyan-300/35 shadow-[0_0_52px_-14px_rgba(56,212,239,0.45)]"
-                : "border-white/[0.06]"
-          }`}
+          className={
+            presence
+              ? "group/stage relative min-h-0 flex-1 overflow-hidden"
+              : `group/stage relative mx-3 mt-3 h-[280px] overflow-hidden rounded-[22px] border bg-[rgba(6,8,14,0.65)] shadow-inner transition-[box-shadow,border-color] duration-500 sm:h-[340px] md:mx-auto md:mb-4 md:mt-4 md:h-auto md:min-h-0 md:w-full md:max-w-[560px] md:flex-1 md:rounded-[26px] lg:max-w-[600px] xl:max-w-[640px] ${
+                  voicePresence
+                    ? "border-rose-300/40 shadow-[0_0_60px_-12px_rgba(255,94,143,0.55),inset_0_0_0_1px_rgba(255,94,143,0.18)]"
+                    : listening
+                      ? "border-cyan-300/35 shadow-[0_0_52px_-14px_rgba(56,212,239,0.45)]"
+                      : "border-white/[0.06]"
+                }`
+          }
         >
           <div
             className="absolute inset-0"
@@ -576,7 +626,7 @@ export const LillyStage = memo(function LillyStage({
               aria-hidden
             />
           )}
-          {onOpenLookStudio && (
+          {onOpenLookStudio && !presence && (
             <button
               type="button"
               onPointerDown={handleOpenLookStudio}
@@ -616,7 +666,7 @@ export const LillyStage = memo(function LillyStage({
                   userTyping={userTyping}
                   background={stageBackground}
                   zoom={stageZoom}
-                  framing={stageFraming}
+                  framing={presence ? "full" : stageFraming}
                   onZoomChange={onStageZoomChange}
                   onBackgroundChange={onStageBackgroundChange}
                   onFramingChange={onStageFramingChange}
@@ -635,23 +685,35 @@ export const LillyStage = memo(function LillyStage({
                   speaking={voicePresence}
                   userTyping={userTyping}
                   zoom={stageZoom}
-                  framing={stageFraming}
+                  framing={presence ? "full" : stageFraming}
                   background={stageBg}
                   getAudioLevels={getAudioLevels}
                 />
               </Suspense>
             ) : portraitDisplayAsset ? (
-              <div className={`relative flex h-full justify-center ${stageFraming === "full" ? "items-end" : "items-center"}`}>
+              <div className={`relative flex h-full justify-center ${presence || stageFraming === "full" ? "items-end" : "items-center"}`}>
+                {/* Presence: full-bleed VN framing — the portrait fills the viewport
+                    height bottom-anchored; sides crop tastefully on narrow screens.
+                    Panel: classic contained fit with the user's zoom applied. */}
                 <img
                   src={displayPortraitUrl ?? portraitDisplayAsset.local_url}
                   alt={characterName}
-                  className={`max-h-[94%] max-w-[94%] select-none object-contain drop-shadow-[0_30px_60px_rgba(0,0,0,0.6)] transition-[opacity,transform,filter] duration-500 ${
-                    portraitSwapPending ? "opacity-[0.92] saturate-95" : "opacity-100 saturate-100"
-                  }`}
-                  style={{
-                    transform: `scale(${assetScale}) scaleY(${1 + portraitAudioState.mouthOpen * 0.025})`,
-                    transformOrigin: stageFraming === "full" ? "bottom center" : "center",
-                  }}
+                  className={`select-none object-contain transition-[opacity,transform,filter] duration-500 ${
+                    presence
+                      ? "h-full max-w-none drop-shadow-[0_40px_90px_rgba(0,0,0,0.75)]"
+                      : "max-h-[94%] max-w-[94%] drop-shadow-[0_30px_60px_rgba(0,0,0,0.6)]"
+                  } ${portraitSwapPending ? "opacity-[0.92] saturate-95" : "opacity-100 saturate-100"}`}
+                  style={
+                    presence
+                      ? {
+                          transform: `scaleY(${1 + portraitAudioState.mouthOpen * 0.025})`,
+                          transformOrigin: "bottom center",
+                        }
+                      : {
+                          transform: `scale(${assetScale}) scaleY(${1 + portraitAudioState.mouthOpen * 0.025})`,
+                          transformOrigin: stageFraming === "full" ? "bottom center" : "center",
+                        }
+                  }
                   draggable={false}
                 />
               </div>
@@ -680,7 +742,10 @@ export const LillyStage = memo(function LillyStage({
             )}
           </div>
 
-          {/* Single consolidated bottom toolbar — preset chip · framing · zoom · background popover */}
+          {/* Single consolidated bottom toolbar — preset chip · framing · zoom · background popover.
+              Hidden in presence variant: the floating dock + dialogue own the screen there. */}
+          {!presence && (
+          <>
           <div className="absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 rounded-full border border-white/12 bg-[var(--ink-800)]/85 px-1 py-0.5 text-[10px] backdrop-blur">
               {STAGE_PRESETS.map((preset) => {
@@ -793,6 +858,8 @@ export const LillyStage = memo(function LillyStage({
                 ))}
               </div>
             </div>
+          )}
+          </>
           )}
         </div>
 

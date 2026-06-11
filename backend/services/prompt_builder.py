@@ -4,6 +4,7 @@ from backend.services.character import build_system_prompt, load_character
 from backend.services.expressions import GLOBAL_EXPRESSIONS
 from backend.services.memory_engine import format_memory_prompt, retrieve_relevant_memories
 from backend.services.memory_store import ensure_memory_store
+from backend.services.pirate_knowledge import chat_image_hint
 from backend.services.session_store import load_session_history
 from backend.services.state_store import format_state_prompt, load_character_state
 
@@ -35,6 +36,9 @@ def build_chat_prompt(
     relevant_memories = retrieve_relevant_memories(character_id, user_message, limit=memory_limit)
     memory_prompt = format_memory_prompt(relevant_memories)
     history = _trim_history_by_messages(load_session_history(character_id, limit=history_limit), history_limit)
+    # RAG-style Pirate Diffusion hint: injected for THIS turn only, and only when
+    # the message looks image-related, so the always-on prompt stays lean.
+    pirate_image_hint = chat_image_hint(user_message)
 
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
     sections: dict[str, Any] = {
@@ -42,6 +46,7 @@ def build_chat_prompt(
         "system_prompt": system_prompt,
         "state_prompt": state_prompt,
         "memory_prompt": memory_prompt,
+        "pirate_image_hint": pirate_image_hint,
         "state": state,
         "relevant_memories": relevant_memories,
         "history": history,
@@ -51,6 +56,8 @@ def build_chat_prompt(
         messages.append({"role": "system", "content": state_prompt})
     if memory_prompt:
         messages.append({"role": "system", "content": memory_prompt})
+    if pirate_image_hint:
+        messages.append({"role": "system", "content": pirate_image_hint})
     messages.extend(history)
     messages.append({"role": "user", "content": user_message})
 

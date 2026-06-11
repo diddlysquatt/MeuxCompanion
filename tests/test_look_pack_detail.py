@@ -30,8 +30,8 @@ class LookPackDetailTests(unittest.TestCase):
                     "id": "base_001",
                     "character_id": "lilly",
                     "kind": "base",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "signature base",
                     "tags": ["canonical", "portrait"],
                     "category": "canonical",
@@ -43,8 +43,8 @@ class LookPackDetailTests(unittest.TestCase):
                     "id": "soft_001",
                     "character_id": "lilly",
                     "kind": "edit",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "soft smile",
                     "tags": ["expression", "soft smile"],
                     "category": "soft",
@@ -58,8 +58,8 @@ class LookPackDetailTests(unittest.TestCase):
                     "id": "soft_talk_001",
                     "character_id": "lilly",
                     "kind": "edit",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "soft smile talk",
                     "tags": ["expression", "talking"],
                     "category": "soft",
@@ -100,3 +100,4 @@ class LookPackDetailTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AvatarAsset, LillySettings, RepairQueueItem } from "../../types";
 import {
   IMAGE_PROVIDER_PRESETS,
+  extractPirateConceptTokens,
   isPirateEndpoint,
   loadLoraLibrary,
   loadLoraSelection,
@@ -280,6 +281,7 @@ export function SettingsModal({
             category: preset.category,
             modelFamily: preset.modelFamily,
             triggerWords: preset.triggerWords,
+            compatibleCategories: preset.compatibleCategories,
           },
         ];
         persistLoras(loraLibrary, next);
@@ -315,7 +317,7 @@ export function SettingsModal({
     const path = customLoraPath.trim();
     if (!path) return;
     const id = `custom_${Date.now()}`;
-    const label = path.split("/").pop() || "custom LoRA";
+    const label = extractPirateConceptTokens(path)[0] || path.split("/").pop() || "custom concept";
     const next: SelectedLora[] = [
       ...loraSelection,
       { id, label, path, scale: customLoraScale, category: "custom", modelFamily: "unknown" },
@@ -323,7 +325,7 @@ export function SettingsModal({
     setLoraSelection(next);
     const nextLibrary: NsfwLoraPreset[] = [
       ...loraLibrary,
-      { id, label, path, defaultScale: customLoraScale, source: "user", blurb: "Custom LoRA URL.", category: "custom", modelFamily: "unknown" },
+      { id, label, path, defaultScale: customLoraScale, source: "user", blurb: "Custom Pirate concept tokens.", category: "custom", modelFamily: "unknown" },
     ];
     setLoraLibrary(nextLibrary);
     persistLoras(nextLibrary, next);
@@ -878,14 +880,14 @@ export function SettingsModal({
           {/* LORA STACK */}
           <section className="space-y-3 rounded-2xl border border-white/8 bg-white/[0.015] p-4">
             <div className="flex items-center justify-between">
-              <div className="section-label">LoRA Stack</div>
+              <div className="section-label">Concept Stack</div>
               <span className={`text-[9px] uppercase tracking-[0.22em] ${baseAcceptsLoras ? "text-rose-200" : "text-white/35"}`}>
                 {baseAcceptsLoras ? `${loraSelection.length} active` : "base ignores"}
               </span>
             </div>
             {!baseAcceptsLoras && (
               <div className="rounded-xl border border-amber-300/35 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-100">
-                The current base ({activeBasePreset.label}) doesn't accept LoRA URLs. Switch to Flux 1 Dev + LoRA or Flux 2 Dev + LoRA above to use this stack.
+                The current base ({activeBasePreset.label}) does not append Pirate concept tokens. Switch to a Pirate render route above to use this stack.
               </div>
             )}
             <div className="rounded-2xl border border-white/10 bg-black/15 p-3">
@@ -914,8 +916,8 @@ export function SettingsModal({
                     <button
                       type="button"
                       onClick={() => removeLora(entry.id)}
-                      aria-label={`Remove ${entry.label} from the LoRA stack`}
-                      title={`Remove ${entry.label} from the active LoRA stack.`}
+                      aria-label={`Remove ${entry.label} from the concept stack`}
+                      title={`Remove ${entry.label} from the active concept stack.`}
                       className="min-h-6 rounded-full border border-rose-400/35 bg-rose-500/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-rose-100 transition hover:bg-rose-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
                     >
                       Remove
@@ -940,7 +942,7 @@ export function SettingsModal({
               ))}
               {loraSelection.length === 0 && (
                 <div className="rounded-xl border border-dashed border-white/10 px-3 py-3 text-center text-[11px] text-white/45">
-                  No LoRAs stacked. Pick from the seed list below or paste a custom URL.
+                  No concept tokens stacked. Pick from the seed list below or paste custom Pirate tokens.
                 </div>
               )}
               </div>
@@ -953,8 +955,8 @@ export function SettingsModal({
                   value={loraCategoryFilter}
                   onChange={(event) => setLoraCategoryFilter(event.target.value)}
                   className="lilly-input max-w-[180px] !rounded-xl !py-1.5 !text-[11px]"
-                  aria-label="LoRA category filter"
-                  title="Filter the LoRA seed dropdown by category."
+                  aria-label="Concept token category filter"
+                  title="Filter the concept seed dropdown by category."
                 >
                   {loraCategories.map((category) => (
                     <option key={category} value={category} className="bg-[var(--ink-800)]">
@@ -970,8 +972,8 @@ export function SettingsModal({
                       value={selectedLoraPreset.id}
                       onChange={(event) => setSelectedLoraPresetId(event.target.value)}
                       className="lilly-input !rounded-xl !py-2 !text-sm"
-                      aria-label="LoRA seed preset"
-                      title="Choose a LoRA seed to add, inspect, or delete."
+                      aria-label="Concept token seed preset"
+                      title="Choose a Pirate concept seed to add, inspect, or delete."
                     >
                       {filteredLoraLibrary.map((preset) => (
                         <option key={preset.id} value={preset.id} className="bg-[var(--ink-800)]">
@@ -987,6 +989,11 @@ export function SettingsModal({
                         {selectedLoraPreset.modelFamily || "flux"}
                       </span>
                       <span className="rounded-full bg-white/5 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.16em] text-white/45">
+                        {selectedLoraPreset.compatibleCategories?.length
+                          ? selectedLoraPreset.compatibleCategories.join(", ")
+                          : "any model"}
+                      </span>
+                      <span className="rounded-full bg-white/5 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.16em] text-white/45">
                         {loraSelection.some((entry) => entry.id === selectedLoraPreset.id) ? "stacked" : selectedLoraPreset.path ? "ready" : "blank"}
                       </span>
                     </div>
@@ -1000,13 +1007,13 @@ export function SettingsModal({
                         onClick={() => addLoraFromPreset(selectedLoraPreset)}
                         disabled={!selectedLoraPreset.path || loraSelection.some((entry) => entry.id === selectedLoraPreset.id)}
                         className="lilly-btn lilly-btn-ghost !text-[11px]"
-                        aria-label={`Add ${selectedLoraPreset.label} to LoRA stack`}
+                        aria-label={`Add ${selectedLoraPreset.label} to concept stack`}
                         title={
                           loraSelection.some((entry) => entry.id === selectedLoraPreset.id)
-                            ? `${selectedLoraPreset.label} is already in the active LoRA stack.`
+                            ? `${selectedLoraPreset.label} is already in the active concept stack.`
                             : selectedLoraPreset.path
-                              ? `Add ${selectedLoraPreset.label} to the active LoRA stack.`
-                              : `${selectedLoraPreset.label} has no URL yet. Paste a custom LoRA URL below to use this slot.`
+                              ? `Add ${selectedLoraPreset.label} to the active concept stack.`
+                              : `${selectedLoraPreset.label} has no Pirate token yet. Paste custom concept tokens below to use this slot.`
                         }
                       >
                         Add
@@ -1015,8 +1022,8 @@ export function SettingsModal({
                         type="button"
                         onClick={() => deleteLoraPreset(selectedLoraPreset.id)}
                         className="lilly-btn lilly-btn-ghost !border-rose-300/30 !text-[11px] !text-rose-100"
-                        aria-label={`Delete ${selectedLoraPreset.label} from LoRA library`}
-                        title={`Delete ${selectedLoraPreset.label} from the LoRA seed library and active stack.`}
+                        aria-label={`Delete ${selectedLoraPreset.label} from concept library`}
+                        title={`Delete ${selectedLoraPreset.label} from the concept seed library and active stack.`}
                       >
                         Delete
                       </button>
@@ -1024,21 +1031,21 @@ export function SettingsModal({
                   </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-white/10 px-3 py-3 text-center text-[11px] text-white/45">
-                    No LoRA seeds in this category.
+                    No concept seeds in this category.
                   </div>
                 )}
               </div>
             </div>
 
             <div className="space-y-1.5 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Custom LoRA URL</div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Custom Pirate Tokens</div>
               <input
                 value={customLoraPath}
                 onChange={(event) => setCustomLoraPath(event.target.value)}
                 className="lilly-input"
-                placeholder="https://huggingface.co/.../lora.safetensors or CivitAI download URL"
-                aria-label="Custom LoRA URL"
-                title="Paste a Hugging Face, CivitAI, or direct safetensors LoRA URL."
+                placeholder="<concept-name-xl:0.35> <another-token:0.25>"
+                aria-label="Custom Pirate concept tokens"
+                title="Paste Pirate Diffusion concept tokens in angle brackets."
               />
               <div className="flex items-center gap-2 text-[10px] text-white/55">
                 <span className="uppercase tracking-[0.18em]">Scale</span>
@@ -1051,7 +1058,7 @@ export function SettingsModal({
                   onChange={(event) => setCustomLoraScale(parseFloat(event.target.value))}
                   className="lilly-range flex-1"
                   aria-label="Custom LoRA scale"
-                  title={`Set the strength for the custom LoRA before adding it. Current scale ${customLoraScale.toFixed(2)}.`}
+                  title={`Set the strength for the custom concept tokens before adding them. Current scale ${customLoraScale.toFixed(2)}.`}
                 />
                 <span className="w-10 text-right tabular-nums text-white/80">{customLoraScale.toFixed(2)}</span>
               </div>
@@ -1059,7 +1066,7 @@ export function SettingsModal({
                 type="button"
                 onClick={addCustomLora}
                 disabled={!customLoraPath.trim()}
-                title={customLoraPath.trim() ? "Add this custom LoRA URL to the active stack." : "Paste a custom LoRA URL first."}
+                title={customLoraPath.trim() ? "Add these custom Pirate concept tokens to the active stack." : "Paste a custom Pirate token first."}
                 className="lilly-btn lilly-btn-ghost w-full !text-[11px]"
               >
                 Add to stack
@@ -1068,7 +1075,7 @@ export function SettingsModal({
 
             <div className="space-y-1.5 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Local .safetensors</div>
+                <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">Legacy local .safetensors</div>
                 <span
                   className={`text-[9px] uppercase tracking-[0.18em] ${
                     localLoraState === "ok"
@@ -1092,7 +1099,7 @@ export function SettingsModal({
                 placeholder="C:\\Models\\loras\\my-lora.safetensors"
                 spellCheck={false}
                 aria-label="Local LoRA safetensors path"
-                title="Enter a Windows path to a local .safetensors LoRA file."
+                title="Legacy archive path only. Pirate Diffusion jobs send angle-bracket concept tokens, not local files."
               />
               {localLoraError && (
                 <div className="rounded-xl border border-rose-300/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100">
@@ -1107,7 +1114,7 @@ export function SettingsModal({
                   localLoraState === "importing"
                     ? "Local LoRA import is already running."
                     : localLoraPath.trim()
-                      ? "Import this local LoRA file and add it to the active stack."
+                      ? "Import this legacy local LoRA file and add it to the active stack."
                       : "Enter a Windows path to a local .safetensors file first."
                 }
                 className="lilly-btn lilly-btn-ghost w-full !text-[11px]"
@@ -1370,8 +1377,8 @@ function ProviderSelect({ label, value, onChange, kind, tones, highlight }: Prov
   const customValue = value && !active ? value : "";
   const providerFamily = isPirateEndpoint(value) ? "Pirate" : "Custom";
   const loraSupport = active?.acceptsLoras || value.toLowerCase().includes("lora")
-    ? "LoRA capable"
-    : "No LoRA input";
+    ? "Concept tokens"
+    : "No token stack";
   return (
     <label
       className={`grid gap-1.5 rounded-2xl border p-3.5 ${
@@ -1408,7 +1415,7 @@ function ProviderSelect({ label, value, onChange, kind, tones, highlight }: Prov
           {providerFamily}
         </span>
         <span className={`rounded-full border px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] ${
-          loraSupport === "LoRA capable"
+          loraSupport === "Concept tokens"
             ? "border-rose-300/25 bg-rose-500/10 text-rose-100/75"
             : "border-white/10 bg-white/[0.035] text-white/42"
         }`}>

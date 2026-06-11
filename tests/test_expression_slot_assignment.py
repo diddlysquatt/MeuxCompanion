@@ -27,8 +27,8 @@ class ExpressionSlotAssignmentTests(unittest.TestCase):
                     "id": "base_001",
                     "character_id": "lilly",
                     "kind": "base",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "base portrait",
                     "tags": ["canonical", "portrait"],
                     "category": "canonical",
@@ -41,8 +41,8 @@ class ExpressionSlotAssignmentTests(unittest.TestCase):
                     "id": "candidate_001",
                     "character_id": "lilly",
                     "kind": "edit",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "candidate smile",
                     "tags": ["soft", "portrait"],
                     "category": "soft",
@@ -94,3 +94,4 @@ class ExpressionSlotAssignmentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

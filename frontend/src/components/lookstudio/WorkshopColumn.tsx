@@ -10,9 +10,14 @@ import {
 import {
   IMAGE_PROVIDER_PRESETS,
   isPirateEndpoint,
+  selectedLoraCompatibleWithPirateCategory,
   type ImageProviderPreset,
   type SelectedLora,
 } from "../../data/imageProviders";
+import type {
+  PirateConceptPreset,
+  PirateRenderDefaults,
+} from "../../data/pirateConceptCatalog";
 import { VibeChipRail } from "./VibeChipRail";
 import { ExpressionPackProgress } from "./ExpressionPackProgress";
 import type {
@@ -65,7 +70,11 @@ interface WorkshopColumnProps {
   failedJobs: FailedExpressionJob[];
   savingAssetMetaId: string | null;
   mode: WorkshopMode;
+  pirateConceptId: string;
+  pirateConceptOptions: PirateConceptPreset[];
+  pirateDefaults: PirateRenderDefaults;
   onChangeMode: (mode: WorkshopMode) => void;
+  onChangePirateConcept: (conceptId: string) => void;
   onOpenSettings: () => void;
   onQuickSwitchModel: (kind: "base" | "edit", endpoint: string) => void;
   onQuickRemoveLora: (loraId: string) => void;
@@ -73,14 +82,34 @@ interface WorkshopColumnProps {
     prompt: string,
     tags: string[],
     slot: OutfitSlotId,
-    options: { loras: SelectedLora[]; baseModel: string }
+    options: {
+      loras: SelectedLora[];
+      baseModel: string;
+      conceptTokens: string[];
+      sampler: string;
+      steps: number;
+      guidance: number;
+      karras: boolean;
+      clipskip?: number;
+      vae?: string;
+    }
   ) => Promise<void> | void;
   onEditAsset: (
     assetId: string,
     prompt: string,
     tags: string[],
     slot: OutfitSlotId,
-    options: { loras: SelectedLora[]; baseModel: string }
+    options: {
+      loras: SelectedLora[];
+      baseModel: string;
+      conceptTokens: string[];
+      sampler: string;
+      steps: number;
+      guidance: number;
+      karras: boolean;
+      clipskip?: number;
+      vae?: string;
+    }
   ) => Promise<void> | void;
   onUpdateAssetMeta: (
     assetId: string,
@@ -119,7 +148,11 @@ export function WorkshopColumn({
   failedJobs,
   savingAssetMetaId,
   mode,
+  pirateConceptId,
+  pirateConceptOptions,
+  pirateDefaults,
   onChangeMode,
+  onChangePirateConcept,
   onOpenSettings,
   onQuickSwitchModel,
   onQuickRemoveLora,
@@ -183,17 +216,51 @@ export function WorkshopColumn({
     : settings?.avatar?.edit_model || "graydient:render";
   const activeBasePreset = findPresetByEndpoint(activeBaseEndpoint, "base");
   const activeEditPreset = findPresetByEndpoint(activeEditEndpoint, "edit");
+  const selectedPirateConcept =
+    pirateConceptOptions.find((preset) => preset.id === pirateConceptId) ??
+    pirateConceptOptions[0];
+  const pirateConceptTokens = selectedPirateConcept?.tokens ?? [];
   const baseAcceptsLoras =
     activeBasePreset.acceptsLoras || activeBaseEndpoint.toLowerCase().includes("lora");
   const editAcceptsLoras =
     activeEditPreset.acceptsLoras || activeEditEndpoint.toLowerCase().includes("lora");
   const effectiveBaseLoras = useMemo(
-    () => (baseAcceptsLoras ? loraSelection : []),
-    [baseAcceptsLoras, loraSelection]
+    () =>
+      baseAcceptsLoras && selectedPirateConcept
+        ? loraSelection.filter((entry) =>
+            selectedLoraCompatibleWithPirateCategory(entry, selectedPirateConcept.category)
+          )
+        : [],
+    [baseAcceptsLoras, loraSelection, selectedPirateConcept]
   );
   const effectiveEditLoras = useMemo(
-    () => (editAcceptsLoras ? loraSelection : []),
-    [editAcceptsLoras, loraSelection]
+    () =>
+      editAcceptsLoras && selectedPirateConcept
+        ? loraSelection.filter((entry) =>
+            selectedLoraCompatibleWithPirateCategory(entry, selectedPirateConcept.category)
+          )
+        : [],
+    [editAcceptsLoras, loraSelection, selectedPirateConcept]
+  );
+  const pirateRequestOptions = useMemo(
+    () => ({
+      conceptTokens: pirateConceptTokens,
+      sampler: pirateDefaults.sampler,
+      steps: pirateDefaults.steps,
+      guidance: pirateDefaults.guidance,
+      karras: pirateDefaults.karras,
+      clipskip: pirateDefaults.clipskip,
+      vae: pirateDefaults.vae,
+    }),
+    [
+      pirateConceptTokens,
+      pirateDefaults.clipskip,
+      pirateDefaults.guidance,
+      pirateDefaults.karras,
+      pirateDefaults.sampler,
+      pirateDefaults.steps,
+      pirateDefaults.vae,
+    ]
   );
 
   const toggleVibeChip = useCallback((chip: string) => {
@@ -214,9 +281,9 @@ export function WorkshopColumn({
         .map((tag) => tag.trim())
         .filter(Boolean),
       generateSlot,
-      { loras: effectiveBaseLoras, baseModel: activeBaseEndpoint }
+      { loras: effectiveBaseLoras, baseModel: activeBaseEndpoint, ...pirateRequestOptions }
     );
-  }, [activeBaseEndpoint, effectiveBaseLoras, generatePrompt, generateSlot, generateTags, onGenerateBase]);
+  }, [activeBaseEndpoint, effectiveBaseLoras, generatePrompt, generateSlot, generateTags, onGenerateBase, pirateRequestOptions]);
 
   const handleEdit = useCallback(() => {
     if (!selectedAsset) return;
@@ -228,8 +295,9 @@ export function WorkshopColumn({
     void onEditAsset(selectedAsset.id, promptText, tagsArr, editSlot, {
       loras: effectiveEditLoras,
       baseModel: activeEditEndpoint,
+      ...pirateRequestOptions,
     });
-  }, [activeEditEndpoint, editPrompt, editSlot, editTags, effectiveEditLoras, onEditAsset, selectedAsset]);
+  }, [activeEditEndpoint, editPrompt, editSlot, editTags, effectiveEditLoras, onEditAsset, pirateRequestOptions, selectedAsset]);
 
   const activePack = EXPRESSION_PACK_BY_ID.get(selectedExpressionPackId) ?? EXPRESSION_PACKS[0];
   const expressionLabel =
@@ -300,7 +368,7 @@ export function WorkshopColumn({
     generating
       ? {
           title: "Generating new look from scratch",
-          detail: `${activeBasePreset.label} · ${effectiveBaseLoras.length} LoRA${effectiveBaseLoras.length === 1 ? "" : "s"}`,
+          detail: `${activeBasePreset.label} · ${effectiveBaseLoras.length} concept token${effectiveBaseLoras.length === 1 ? "" : "s"}`,
           tone: "rose" as const,
         }
       : editing
@@ -325,9 +393,34 @@ export function WorkshopColumn({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pr-1 scrollbar-thin scrollbar-rose">
-      {/* Mode tabs */}
-      <div className="rounded-full border border-white/10 bg-white/[0.03] p-1">
-        <div className="flex">
+      {/* Decorative camera top plate — screws, badge, and trim knobs. Pure decor. */}
+      <div
+        aria-hidden
+        className="flex items-center justify-between rounded-xl border border-amber-100/10 bg-[linear-gradient(180deg,#1c140c_0%,#0d0905_100%)] px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,218,170,0.08),0_8px_20px_-14px_rgba(0,0,0,0.9)]"
+      >
+        <div className="flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 rounded-full border border-amber-100/25 bg-[#070503] shadow-[inset_0_1px_1px_rgba(0,0,0,0.9)]" />
+          <span className="h-1.5 w-1.5 rounded-full border border-amber-100/25 bg-[#070503] shadow-[inset_0_1px_1px_rgba(0,0,0,0.9)]" />
+        </div>
+        <span className="text-[8px] font-semibold uppercase tracking-[0.34em] text-amber-200/55">Studio Console</span>
+        <div className="flex items-center gap-1.5">
+          {[40, 150, 250].map((angle) => (
+            <span
+              key={angle}
+              className="grid h-4 w-4 place-items-center rounded-full border border-amber-100/25 bg-[#161009] shadow-[inset_0_1px_2px_rgba(0,0,0,0.85)]"
+            >
+              <span
+                className="h-[5px] w-[1.5px] rounded-full bg-amber-200/65"
+                style={{ transform: `rotate(${angle}deg)` }}
+              />
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* Mode tabs — camera mode selector */}
+      <div className="rounded-xl border border-amber-100/12 bg-[#0e0a06] p-1 shadow-[inset_0_1px_3px_rgba(0,0,0,0.7)]">
+        <div className="flex gap-1">
           {(
             [
               { id: "new_base", label: "1 · New Look" },
@@ -342,10 +435,10 @@ export function WorkshopColumn({
                 type="button"
                 onClick={() => onChangeMode(tab.id)}
                 title={`Switch Workshop to ${tab.label.replace(/^\d · /, "")}.`}
-                className={`flex-1 rounded-full px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
+                className={`flex-1 rounded-lg px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 ${
                   active
-                    ? "bg-gradient-to-br from-rose-500/85 to-amber-400/85 text-white shadow-[0_4px_14px_-4px_rgba(255,94,143,0.6)]"
-                    : "text-white/60 hover:text-white"
+                    ? "bg-gradient-to-b from-amber-200 to-amber-400 text-[#2a1708] shadow-[0_3px_12px_-3px_rgba(255,184,96,0.7)]"
+                    : "text-white/60 hover:bg-white/[0.04] hover:text-white"
                 }`}
               >
                 {tab.label}
@@ -365,17 +458,18 @@ export function WorkshopColumn({
         />
       )}
 
-      {/* Inline model + LoRA picker — scoped to the current operation so the user
-          sees exactly what this button will use. Full provider config stays in Settings. */}
-      <section className="rounded-2xl border border-white/8 bg-white/[0.015] p-2.5 space-y-2">
-        <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.22em] text-white/55">
+      {/* Inline model + concept-token picker — scoped to the current operation so the user
+          sees exactly what this button will use. Full provider config stays in Settings.
+          Styled as the camera back: matte plate, amber LCD readouts. */}
+      <section className="space-y-2 rounded-2xl border border-amber-100/12 bg-[linear-gradient(180deg,rgba(26,19,12,0.72),rgba(12,8,5,0.8))] p-2.5 shadow-[inset_0_1px_0_rgba(255,218,170,0.06)]">
+        <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.22em] text-amber-100/65">
           <span>Generation Setup</span>
           <button
             type="button"
             onClick={onOpenSettings}
-            className="inline-flex min-h-6 items-center rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[9px] font-semibold tracking-[0.22em] text-white/65 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
-            aria-label="Open Look Studio provider and LoRA settings"
-            title="Open Settings to manage provider endpoints, API keys, and the LoRA stack."
+            className="inline-flex min-h-6 items-center rounded-full border border-amber-100/15 bg-white/[0.03] px-2.5 py-1 text-[9px] font-semibold tracking-[0.22em] text-amber-100/70 transition hover:text-amber-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70"
+            aria-label="Open Look Studio provider and concept token settings"
+            title="Open Settings to manage provider endpoints, API keys, and the concept token stack."
           >
             Manage
           </button>
@@ -385,24 +479,9 @@ export function WorkshopColumn({
           <div className="mt-0.5 text-[12px] font-semibold text-white">{inputSourceLabel}</div>
           <div className="mt-0.5 text-[10px] leading-relaxed opacity-75">{inputSourceDetail}</div>
         </div>
-        <NextJobWillSendCard
-          route={resolvedRoute}
-          loading={routeLoading}
-          error={routeError}
-          fallbackProviderLabel={activeProviderName}
-          fallbackEndpoint={currentModelEndpoint}
-          fallbackInputSource={inputSourceLabel}
-          fallbackAdult={nsfwOn}
-        />
-        <PirateJobsCard
-          jobs={pirateJobs}
-          onRefresh={onRefreshPirateJob}
-          onSend={onSendPirateJob}
-          onImport={onImportPirateJob}
-        />
         {mode === "new_base" ? (
           <InlineModelRow
-            label="Model"
+            label="Route"
             highlight
             value={activeBaseEndpoint}
             kind="base"
@@ -412,7 +491,7 @@ export function WorkshopColumn({
           />
         ) : (
           <InlineModelRow
-            label="Model"
+            label="Route"
             highlight
             value={activeEditEndpoint}
             kind="edit"
@@ -421,27 +500,64 @@ export function WorkshopColumn({
             onChange={(endpoint) => onQuickSwitchModel("edit", endpoint)}
           />
         )}
+        {/* Prominent model dial — the one decision that changes the image the most. */}
+        <label className="grid gap-1.5 rounded-xl border border-amber-300/35 bg-[linear-gradient(180deg,rgba(255,184,96,0.12),rgba(18,12,7,0.5))] px-3 py-2.5 shadow-[0_0_20px_-9px_rgba(255,184,96,0.5)]">
+          <span className="flex items-center justify-between">
+            <span className="text-[9px] font-semibold uppercase tracking-[0.24em] text-amber-100/90">
+              Pirate image model
+            </span>
+            <span className="rounded-full border border-amber-200/30 bg-black/35 px-1.5 py-0.5 text-[7px] font-semibold uppercase tracking-[0.18em] text-amber-100/70">
+              Model dial
+            </span>
+          </span>
+          <select
+            value={pirateConceptId}
+            onChange={(event) => onChangePirateConcept(event.target.value)}
+            className="lilly-input !rounded-lg !border-amber-200/25 !py-2 !text-[12px] !font-semibold"
+            aria-label="Look Studio Pirate image model"
+            title="Choose the actual Graydient/Pirate concept token that this Look Studio job will send."
+          >
+            {pirateConceptOptions.map((preset) => (
+              <option key={preset.id} value={preset.id} className="bg-[var(--ink-800)]">
+                {preset.label}
+              </option>
+            ))}
+          </select>
+          <span className="font-mono text-[10px] leading-relaxed text-amber-100/65">
+            {pirateConceptTokens.join(" ") || "No model token"} · {pirateDefaults.sampler}, {pirateDefaults.steps} steps, CFG {pirateDefaults.guidance}
+            {pirateDefaults.vae ? ` · ${pirateDefaults.vae.replace("GraydientPlatformAPI__", "")}` : ""}
+          </span>
+        </label>
+        <NextJobWillSendCard
+          route={resolvedRoute}
+          loading={routeLoading}
+          error={routeError}
+          fallbackProviderLabel={activeProviderName}
+          fallbackEndpoint={currentModelEndpoint}
+          fallbackInputSource={inputSourceLabel}
+          fallbackAdult={nsfwOn}
+        />
         <div className="rounded-xl border border-white/8 bg-white/[0.015] px-2.5 py-2 text-[10px] leading-relaxed text-white/50">
           Current: <span className="text-white/75">{currentModelPreset.label}</span> ·{" "}
           <span className={currentAcceptsLoras ? "text-rose-100" : "text-white/45"}>
-            {currentAcceptsLoras ? `${currentLoraCount} LoRA${currentLoraCount === 1 ? "" : "s"} sent` : "LoRA stack ignored"}
+            {currentAcceptsLoras ? `${currentLoraCount} token${currentLoraCount === 1 ? "" : "s"} sent` : "concept stack ignored"}
           </span>
           {ignoredLoraCount > 0 && <span className="text-amber-100"> · {ignoredLoraCount} ignored</span>}
           <div className="mt-0.5 text-white/40">{currentModelEndpoint}</div>
         </div>
         {nsfwOn && currentModelPreset.tone === "sfw" && (
           <div className="rounded-xl border border-amber-300/35 bg-amber-400/10 px-2.5 py-2 text-[10px] leading-relaxed text-amber-50/80">
-            This is an SFW model while Adult Mode is on. Switch to a LoRA-capable endpoint before trying adult prompts.
+            This is an SFW model while Adult Mode is on. Switch to a Pirate route before trying adult prompts.
           </div>
         )}
         {currentAcceptsLoras && currentLoraCount === 0 && (
           <div className="rounded-xl border border-white/10 bg-white/[0.02] px-2.5 py-2 text-[10px] leading-relaxed text-white/50">
-            This model can use LoRAs, but no LoRA is stacked. Add one if you need stronger style, identity, or outfit control.
+            This route can append Pirate concept tokens, but none are stacked. Add one if you need stronger style, detail, outfit, or scene control.
           </div>
         )}
         <div>
-          <div className="flex items-center justify-between text-[9px] uppercase tracking-[0.22em] text-white/45">
-            <span>LoRA Stack</span>
+          <div className="flex items-center justify-between text-[9px] uppercase tracking-[0.22em] text-amber-100/55">
+            <span>Concept Stack</span>
             <span>
               {loraSelection.length} stacked
               {!baseAcceptsLoras && !editAcceptsLoras && loraSelection.length > 0 && (
@@ -455,27 +571,27 @@ export function WorkshopColumn({
                 type="button"
                 onClick={onOpenSettings}
                 className="min-h-6 rounded-full border border-dashed border-white/15 bg-white/[0.02] px-2.5 py-1 text-[10px] uppercase tracking-[0.18em] text-white/55 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
-                aria-label="Add a LoRA from Settings"
-                title="Add a LoRA from Settings before generating."
+                aria-label="Add a Pirate concept token from Settings"
+                title="Add a Pirate concept token from Settings before generating."
               >
-                + Add LoRA
+                + Add token
               </button>
             ) : (
               <>
                 {loraSelection.map((lora) => (
                   <span
                     key={lora.id}
-                    className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-full border border-rose-300/35 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-100"
+                    className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-100"
                     title={`${lora.path} · scale ${lora.scale.toFixed(2)}`}
                   >
                     <span className="min-w-0 truncate">{lora.label}</span>
-                    <span className="text-rose-100/70">·{lora.scale.toFixed(2)}</span>
+                    <span className="text-amber-100/70">·{lora.scale.toFixed(2)}</span>
                     <button
                       type="button"
                       onClick={() => onQuickRemoveLora(lora.id)}
-                      className="ml-0.5 -mr-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-rose-400/30 text-[11px] leading-none text-rose-50 transition hover:bg-rose-400/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-200/70"
-                      aria-label={`Remove LoRA ${lora.label}`}
-                      title={`Remove ${lora.label} from the active LoRA stack.`}
+                      className="ml-0.5 -mr-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-amber-400/30 text-[11px] leading-none text-amber-50 transition hover:bg-amber-400/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-200/70"
+                      aria-label={`Remove concept token ${lora.label}`}
+                      title={`Remove ${lora.label} from the active concept stack.`}
                     >
                       ×
                     </button>
@@ -485,8 +601,8 @@ export function WorkshopColumn({
                   type="button"
                   onClick={onOpenSettings}
                   className="grid min-h-6 min-w-6 place-items-center rounded-full border border-dashed border-white/15 bg-white/[0.02] px-2.5 py-1 text-[10px] uppercase tracking-[0.18em] text-white/55 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
-                  aria-label="Add another LoRA"
-                  title="Add another LoRA from the seed library or paste a custom URL."
+                  aria-label="Add another Pirate concept token"
+                  title="Add another Pirate concept token from the seed library or paste custom tokens."
                 >
                   +
                 </button>
@@ -494,6 +610,12 @@ export function WorkshopColumn({
             )}
           </div>
         </div>
+        <PirateJobsCard
+          jobs={pirateJobs}
+          onRefresh={onRefreshPirateJob}
+          onSend={onSendPirateJob}
+          onImport={onImportPirateJob}
+        />
       </section>
 
       {/* ---- NEW BASE TAB ---- */}
@@ -564,15 +686,14 @@ export function WorkshopColumn({
               </p>
             </div>
           </details>
-          <button
-            type="button"
+          <ShutterButton
             disabled={Boolean(generateDisabledReason)}
+            busy={generating}
             onClick={handleGenerate}
             title={generateDisabledReason || "Generate a new look without using the selected image as a reference."}
-            className="lilly-btn lilly-btn-primary w-full"
-          >
-            {generating ? "Generating from scratch..." : "Generate New Look From Scratch"}
-          </button>
+            label="Generate New Look From Scratch"
+            busyLabel="Generating from scratch..."
+          />
           {generateDisabledReason && (
             <p className="text-[10px] leading-relaxed text-white/45">{generateDisabledReason}</p>
           )}
@@ -702,15 +823,14 @@ export function WorkshopColumn({
                   </select>
                 </div>
               </details>
-              <button
-                type="button"
+              <ShutterButton
                 disabled={Boolean(editDisabledReason)}
+                busy={editing}
                 onClick={handleEdit}
                 title={editDisabledReason || "Create a new variant from the selected source image."}
-                className="lilly-btn lilly-btn-primary w-full"
-              >
-                {editing ? "Creating edited variant..." : "Create Edited Variant"}
-              </button>
+                label="Create Edited Variant"
+                busyLabel="Creating edited variant..."
+              />
               {editDisabledReason && (
                 <p className="text-[10px] leading-relaxed text-white/45">{editDisabledReason}</p>
               )}
@@ -883,17 +1003,14 @@ export function WorkshopColumn({
               : `Build ${activePack.label} Pack${includeTalking ? " + Talking" : ""}`}
           </button>
 
-          <button
-            type="button"
+          <ShutterButton
             disabled={Boolean(expressionDisabledReason)}
+            busy={generatingExpression === "pack"}
             onClick={() => onBuildFullSet({ includeTalking })}
             title={expressionDisabledReason || "Build every expression in the expression palette."}
-            className="lilly-btn lilly-btn-primary w-full"
-          >
-            {generatingExpression === "pack"
-              ? "BUILDING FULL SET..."
-              : `BUILD FULL ${EXPRESSION_PALETTE.length}${includeTalking ? " + TALKING" : ""}`}
-          </button>
+            label={`Build Full ${EXPRESSION_PALETTE.length}${includeTalking ? " + Talking" : ""}`}
+            busyLabel="Building full set..."
+          />
           {expressionDisabledReason && (
             <p className="text-[10px] leading-relaxed text-white/45">{expressionDisabledReason}</p>
           )}
@@ -919,7 +1036,7 @@ const ROUTE_WARNING_MESSAGES: Record<string, string> = {
   missing_reference_image: "Pick a reference image first, or turn off reference mode.",
   reference_image_broken: "The reference image file is missing or corrupt — choose another.",
   reference_image_hidden: "The reference image is hidden — unhide it or choose another.",
-  loras_ignored: "Some LoRAs were skipped because this provider doesn't support them.",
+  loras_ignored: "Some concept tokens were skipped because this provider doesn't support them.",
   adult_provider_refusal_risk: "This provider often refuses adult prompts — switch to one that allows them.",
 };
 
@@ -946,27 +1063,31 @@ function NextJobWillSendCard({
   const ignoredCount = route?.loras_ignored.length ?? 0;
   const warnings = route?.warnings ?? [];
   const isPirateRoute = route?.provider?.toLowerCase() === "graydient" || isPirateEndpoint(fallbackEndpoint);
+  // Camera-back LCD: dark glass, amber segments. Warnings brighten the plate.
   const tone = error || warnings.some((warning) => ["missing_provider_key", "unsupported_provider", "missing_reference_image"].includes(warning))
-    ? "border-amber-300/35 bg-amber-400/10 text-amber-50"
-    : "border-cyan-300/25 bg-cyan-400/8 text-cyan-50";
+    ? "border-amber-300/45 bg-amber-400/12 text-amber-50"
+    : "border-amber-200/18 bg-[#0b0805] text-amber-100/90 shadow-[inset_0_0_22px_rgba(0,0,0,0.55)]";
 
   return (
     <div className={`rounded-xl border px-2.5 py-2 ${tone}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="text-[9px] font-semibold uppercase tracking-[0.22em] opacity-70">Next Job Will Send</div>
-        <span className="rounded-full border border-current/20 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em]">
+        <span className={`rounded-full border border-current/20 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em] ${
+          loading ? "bg-white/5" : route?.route_ready ? "bg-emerald-400/15 text-emerald-200" : "bg-amber-400/15 text-amber-100"
+        }`}>
           {loading ? "resolving" : route?.route_ready ? "ready" : "review"}
         </span>
       </div>
       <div className="mt-1 grid grid-cols-2 gap-1.5 text-[10px] leading-relaxed sm:grid-cols-3">
         <RouteFact label="Provider" value={providerLabel} />
         <RouteFact label="Endpoint" value={endpoint} title={endpoint} />
+        <RouteFact label="Model" value={route?.model ?? "default"} title={route?.model ?? "default"} />
         <RouteFact label="Input" value={route?.input_source ?? fallbackInputSource} />
         <RouteFact label="Reference" value={route?.reference_image?.asset_id ?? "none"} />
         <RouteFact label="Adult" value={(route?.requested_adult_state ?? fallbackAdult) ? "on" : "off"} />
         <RouteFact label="Destination" value={destination} />
-        <RouteFact label="LoRA sent" value={`${sentCount}`} />
-        <RouteFact label="LoRA ignored" value={`${ignoredCount}`} />
+        <RouteFact label="Tokens sent" value={`${sentCount}`} />
+        <RouteFact label="Ignored" value={`${ignoredCount}`} />
         <RouteFact label="Risk" value={route?.refusal_risk ?? "unknown"} />
       </div>
       {isPirateRoute && (
@@ -976,7 +1097,7 @@ function NextJobWillSendCard({
       )}
       {route?.loras_ignored && route.loras_ignored.length > 0 && (
         <div className="mt-1.5 text-[10px] leading-relaxed opacity-80">
-          Ignored LoRAs: {route.loras_ignored.map((lora) => `${lora.label} (${lora.reason ?? "not sent"})`).join(", ")}
+          Ignored tokens: {route.loras_ignored.map((lora) => `${lora.label} (${lora.reason ?? "not sent"})`).join(", ")}
         </div>
       )}
       {warnings.length > 0 && (
@@ -996,9 +1117,12 @@ function NextJobWillSendCard({
 
 function RouteFact({ label, value, title }: { label: string; value: string; title?: string }) {
   return (
-    <div className="min-w-0 rounded-lg border border-current/10 bg-black/10 px-2 py-1" title={title ?? `${label}: ${value}`}>
-      <div className="text-[8px] font-semibold uppercase tracking-[0.2em] opacity-55">{label}</div>
-      <div className="mt-0.5 truncate text-[10px] font-semibold text-white">{value}</div>
+    <div
+      className="min-w-0 rounded-[5px] border border-amber-100/12 bg-black/45 px-2 py-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)]"
+      title={title ?? `${label}: ${value}`}
+    >
+      <div className="text-[7px] font-semibold uppercase tracking-[0.2em] text-amber-200/50">{label}</div>
+      <div className="mt-0.5 truncate font-mono text-[10px] font-semibold text-amber-50">{value}</div>
     </div>
   );
 }
@@ -1032,28 +1156,33 @@ function PirateJobsCard({
 
   return (
     <>
-    <div className="rounded-xl border border-cyan-300/25 bg-cyan-400/8 px-2.5 py-2 text-cyan-50">
+    <div className="rounded-xl border border-amber-100/15 bg-[#0b0805] px-2.5 py-2 text-amber-50 shadow-[inset_0_0_22px_rgba(0,0,0,0.55)]">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-[9px] font-semibold uppercase tracking-[0.22em] opacity-70">Pirate Jobs</div>
-        <span className="rounded-full border border-current/20 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em]">
+        <div className="text-[9px] font-semibold uppercase tracking-[0.22em] text-amber-200/70">Pirate Jobs</div>
+        <span className="rounded-full border border-amber-100/20 bg-white/5 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em] text-amber-100/80">
           {jobs.length} tracked
         </span>
       </div>
       <div className="mt-1.5 space-y-1.5">
         {visibleJobs.map((job) => {
           const status = String(job.status || "SUBMITTED").toUpperCase();
+          const statusClass = status.includes("FAIL") || status.includes("ERROR")
+            ? "text-rose-300"
+            : status.includes("COMPLETE") || status.includes("IMPORTED")
+              ? "text-emerald-300"
+              : "text-amber-200";
           const command = job.request?.telegram_command;
           const assets = job.local_record?.assets?.filter((asset) => asset.path && !asset.error) ?? [];
           const canImport = assets.length > 0 && !job.imported_asset_id;
           const canSend = Boolean(command) && ["COMMAND_READY", "DRAFTED", "TELEGRAM_NOT_READY", "TELEGRAM_READY"].includes(status);
           return (
-            <div key={job.id} className="rounded-lg border border-current/10 bg-black/10 p-2">
+            <div key={job.id} className="rounded-lg border border-amber-100/10 bg-black/35 p-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="truncate text-[11px] font-semibold text-white">
-                    {job.kind === "edit" ? "Pirate remix" : "Pirate look"} · {status}
+                    {job.kind === "edit" ? "Pirate remix" : "Pirate look"} · <span className={`font-mono ${statusClass}`}>{status}</span>
                   </div>
-                  <div className="mt-0.5 truncate text-[9px] text-white/50" title={job.id}>Job {job.id}</div>
+                  <div className="mt-0.5 truncate font-mono text-[9px] text-amber-100/40" title={job.id}>Job {job.id}</div>
                   {job.warning && <div className="mt-1 line-clamp-2 text-[10px] text-amber-100">{job.warning}</div>}
                   {job.error && <div className="mt-1 line-clamp-2 text-[10px] text-rose-100">{job.error}</div>}
                 </div>
@@ -1062,7 +1191,7 @@ function PirateJobsCard({
                     <button
                       type="button"
                       onClick={() => copyCommand(command)}
-                      className="rounded-full border border-cyan-200/35 bg-cyan-300/10 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-cyan-50 transition hover:bg-cyan-300/20"
+                      className="rounded-full border border-amber-200/35 bg-amber-300/10 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-amber-50 transition hover:bg-amber-300/20"
                       title="Copy the Telegram-ready Pirate Diffusion command."
                     >
                       Copy
@@ -1072,7 +1201,7 @@ function PirateJobsCard({
                     <button
                       type="button"
                       onClick={() => void onSend(job.id)}
-                      className="rounded-full border border-cyan-200/35 bg-cyan-300/10 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-cyan-50 transition hover:bg-cyan-300/20"
+                      className="rounded-full border border-amber-200/35 bg-amber-300/10 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.16em] text-amber-50 transition hover:bg-amber-300/20"
                       title="Send this prompt directly to the configured Telegram Hybrid/Pirate Diffusion bot."
                     >
                       Send
@@ -1100,7 +1229,7 @@ function PirateJobsCard({
                 </div>
               </div>
               {command && (
-                <div className="mt-1.5 line-clamp-2 rounded-lg border border-current/10 bg-black/10 px-2 py-1 text-[9px] leading-relaxed text-white/55" title={command}>
+                <div className="mt-1.5 line-clamp-2 rounded-lg border border-amber-100/10 bg-black/40 px-2 py-1 font-mono text-[9px] leading-relaxed text-amber-100/55" title={command}>
                   {command}
                 </div>
               )}
@@ -1125,7 +1254,7 @@ function PirateJobsCard({
                             qualityWarnings: asset.quality_warnings,
                           })
                         }
-                        className="group relative aspect-[3/4] overflow-hidden rounded-lg border border-cyan-100/10 bg-black/30 transition hover:border-cyan-100/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70"
+                        className="group relative aspect-[3/4] overflow-hidden rounded-lg border border-amber-100/10 bg-black/30 transition hover:border-amber-200/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-200/70"
                         title="Open this Pirate Diffusion result."
                       >
                         <img src={url} alt={`Pirate Diffusion result ${assetIndex + 1}`} className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]" />
@@ -1155,12 +1284,12 @@ function PirateJobsCard({
     {previewAsset && (
       <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md" onClick={() => setPreviewAsset(null)}>
         <div
-          className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-cyan-200/25 bg-[#08121a] shadow-2xl"
+          className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-200/25 bg-[#140d07] shadow-2xl"
           onClick={(event) => event.stopPropagation()}
         >
           <div className="flex items-center justify-between gap-3 border-b border-white/10 px-3 py-2">
             <div className="min-w-0">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-100/75">Pirate result</div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-amber-100/75">Pirate result</div>
               <div className="truncate text-[11px] text-white/45">
                 Job {previewAsset.jobId} · Image {previewAsset.index + 1}
                 {previewAsset.width && previewAsset.height ? ` · ${previewAsset.width}x${previewAsset.height}` : ""}
@@ -1217,12 +1346,12 @@ function InlineModelRow({
   return (
     <div
       className={`flex items-center gap-2 rounded-xl border px-2 py-1.5 ${
-        highlight ? "border-rose-300/40 bg-rose-500/8" : "border-white/10 bg-white/[0.02]"
+        highlight ? "border-amber-200/30 bg-amber-400/[0.06]" : "border-white/10 bg-white/[0.02]"
       }`}
     >
       <span
         className={`w-10 shrink-0 text-[9px] font-semibold uppercase tracking-[0.22em] ${
-          highlight ? "text-rose-100/85" : "text-white/55"
+          highlight ? "text-amber-100/85" : "text-white/55"
         }`}
       >
         {label}
@@ -1247,13 +1376,58 @@ function InlineModelRow({
       </select>
       <span
         className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.18em] ${
-          acceptsLoras ? "bg-rose-500/15 text-rose-100" : "bg-white/5 text-white/45"
+          acceptsLoras ? "bg-amber-400/15 text-amber-100" : "bg-white/5 text-white/45"
         }`}
-        title={acceptsLoras ? "This endpoint accepts the LoRA stack below." : "This endpoint ignores LoRAs."}
+        title={acceptsLoras ? "This endpoint appends the concept stack below." : "This endpoint ignores the concept stack."}
       >
-        LoRA
+        Tokens
       </span>
     </div>
+  );
+}
+
+interface ShutterButtonProps {
+  label: string;
+  busyLabel: string;
+  busy: boolean;
+  disabled: boolean;
+  title: string;
+  onClick: () => void;
+}
+
+/** Big camera shutter-release: the primary "take the shot" action of each tab. */
+function ShutterButton({ label, busyLabel, busy, disabled, title, onClick }: ShutterButtonProps) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      title={title}
+      className="group mx-auto flex w-full flex-col items-center gap-1.5 rounded-2xl py-1.5 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 disabled:cursor-not-allowed"
+    >
+      <span
+        className={`relative grid h-[68px] w-[68px] place-items-center rounded-full border border-amber-100/25 bg-[radial-gradient(circle_at_30%_25%,#3a2c1a,#16100a_72%)] shadow-[inset_0_2px_6px_rgba(0,0,0,0.75),0_12px_28px_-14px_rgba(0,0,0,0.95)] transition ${
+          disabled ? "opacity-45" : "group-hover:border-amber-200/50 group-hover:shadow-[inset_0_2px_6px_rgba(0,0,0,0.75),0_0_26px_-8px_rgba(255,168,76,0.55)]"
+        }`}
+      >
+        {/* knurled detent ring */}
+        <span aria-hidden className="absolute inset-[5px] rounded-full border border-dashed border-amber-100/20" />
+        <span
+          className={`grid h-11 w-11 place-items-center rounded-full bg-[radial-gradient(circle_at_32%_28%,#ff9d75,#e2452f_72%)] shadow-[0_0_18px_-3px_rgba(255,120,70,0.75),inset_0_-2px_5px_rgba(80,10,0,0.55)] transition ${
+            busy ? "animate-pulse" : disabled ? "" : "group-hover:brightness-110 group-active:scale-95"
+          }`}
+        >
+          {busy && <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white/90" />}
+        </span>
+      </span>
+      <span
+        className={`max-w-full px-2 text-center text-[10px] font-semibold uppercase leading-relaxed tracking-[0.24em] ${
+          disabled ? "text-white/40" : "text-amber-100 group-hover:text-amber-50"
+        }`}
+      >
+        {busy ? busyLabel : label}
+      </span>
+    </button>
   );
 }
 

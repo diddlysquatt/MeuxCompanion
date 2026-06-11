@@ -87,7 +87,7 @@ class LillySettingsTests(unittest.TestCase):
                     "openclaw": {"enabled": True, "agent_id": "main", "shadow_activity_in_prompt": True},
                     "supermemory": {"enabled": True, "container_tag": "lilly_companion"},
                     "mempalace": {"enabled": True, "auto_export": True, "auto_mine": False},
-                    "avatar": {"default_model": "fal-ai/ideogram/character"},
+                    "avatar": {"default_model": "graydient:render"},
                 }
                 save_response = client.post("/api/settings", json=payload)
                 self.assertEqual(save_response.status_code, 200)
@@ -114,7 +114,7 @@ class LillySettingsTests(unittest.TestCase):
         self.assertTrue(body["mempalace"]["enabled"])
         self.assertTrue(body["mempalace"]["auto_export"])
         self.assertFalse(body["mempalace"]["auto_mine"])
-        self.assertEqual(body["avatar"]["default_model"], "fal-ai/ideogram/character")
+        self.assertEqual(body["avatar"]["default_model"], "graydient:render")
 
     def test_switch_llm_restores_provider_scoped_keys(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -218,7 +218,6 @@ class LillySettingsTests(unittest.TestCase):
                     "OPENAI_API_KEY": "openai-env-secret",
                     "DEEPSEEK_API_KEY": "deepseek-env-secret",
                     "OPENROUTER_API_KEY": "openrouter-env-secret",
-                    "XAI_API_KEY": "xai-env-secret",
                     "GRAYDIENT_API_TOKEN": "graydient-env-secret",
                 },
                 clear=False,
@@ -235,8 +234,8 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(masked["graydient"]["api_key"], "gray...cret")
         self.assertEqual(config["llm_providers"]["deepseek"]["model"], "deepseek-v4-flash")
 
-    # Image generation now runs exclusively through chat /render (Pirate Diffusion).
-    # The legacy FAL/RunPod generation endpoints return a structured "moved" response.
+    # Image generation now runs exclusively through Pirate Diffusion / Graydient.
+    # Legacy synchronous avatar generation endpoints return a structured "moved" response.
 
     def test_generate_base_endpoint_reports_moved_to_chat(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -254,6 +253,39 @@ class LillySettingsTests(unittest.TestCase):
         self.assertEqual(body["reason"], "generation_moved_to_chat")
         self.assertIn("/render", body["detail"])
         self.assertIsNone(body["asset"])
+
+    def test_pirate_prompt_endpoint_preserves_render_defaults(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            with patch.object(config_service, "CONFIG_PATH", config_path):
+                client = TestClient(main_app.app)
+                response = client.post(
+                    "/api/image/pirate/prompt",
+                    json={
+                        "prompt": "<noobai135v3-xl> 1girl, solo, full body",
+                        "character_id": "jane",
+                        "nsfw": True,
+                        "route": "render",
+                        "sampler": "k_euler",
+                        "steps": 30,
+                        "guidance": 4,
+                        "karras": False,
+                        "clipskip": 2,
+                        "vae": "GraydientPlatformAPI__bright-vae-xl",
+                        "images": 4,
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        command = response.json()["prompt"]["telegram_command"]
+        self.assertIn("/sampler:k_euler", command)
+        self.assertNotIn("/sampler:k_euler_a", command)
+        self.assertNotIn("/karras", command)
+        self.assertIn("/vae:GraydientPlatformAPI__bright-vae-xl", command)
+        self.assertIn("/clipskip:2", command)
+        self.assertIn("/steps:30", command)
+        self.assertIn("/guidance:4", command)
+        self.assertIn("/images:4", command)
 
     def test_edit_endpoint_reports_moved_to_chat(self):
         with tempfile.TemporaryDirectory() as tmpdir:

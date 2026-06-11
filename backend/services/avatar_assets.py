@@ -454,6 +454,40 @@ def _normalize_record(record: dict) -> dict:
     return normalized
 
 
+def find_preview_asset(character_id: str = "lilly") -> dict | None:
+    """Cheap preview lookup for roster listings.
+
+    GET /api/characters only needs ONE thumbnail per character, but
+    list_avatar_assets parses every record and resolves every path — with a
+    946-asset character that is thousands of stat() calls per request, and
+    under disk contention (builds, antivirus) the roster endpoint blows past
+    the frontend's boot timeout. Walk the same newest-first metadata order the
+    full listing uses and stop at the first usable, visible base asset.
+    """
+    root = _asset_root(_normalize_character_id(character_id))
+    for metadata_file in sorted(root.glob("*.json"), reverse=True):
+        try:
+            record = json.loads(metadata_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        if record.get("expression_variant_of") or record.get("hidden"):
+            continue
+        if not record.get("image_usable", True):
+            continue
+        local_path = str(record.get("local_path") or "").strip()
+        if not local_path or not Path(local_path).exists():
+            continue
+        normalized_character = _normalize_character_id(record.get("character_id") or character_id)
+        return {
+            "id": str(record.get("id") or metadata_file.stem),
+            "local_url": f"/generated/avatar/{normalized_character}/{Path(local_path).name}",
+            "image_status": record.get("image_status"),
+        }
+    return None
+
+
 def list_avatar_assets(character_id: str = "lilly") -> list[dict]:
     assets: list[dict] = []
     normalized_character_id = _normalize_character_id(character_id)

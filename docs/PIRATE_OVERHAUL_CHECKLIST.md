@@ -5,13 +5,13 @@ FAL + RunPod + ComfyUI entirely. Image generation lives in chat. Redesign the UI
 feel intuitive and full of character. Keep iterating; verify generated images by eye.
 
 ## P0 — Provider purge (Pirate only)
-- [ ] Delete `backend/services/runpod_image.py`, `backend/services/comfy_workflows.py`.
-- [ ] Remove all `/api/image/runpod/*` routes from `backend/api/image_jobs.py`; keep `/api/image/pirate/*`.
-- [ ] Strip FAL generation from `backend/services/avatar_assets.py` + `backend/api/avatar.py` (keep asset library CRUD: store/list/import/outfits/expressions for Pirate results).
-- [ ] Remove `runpod` + `fal` sections from `backend/services/config.py` DEFAULT_CONFIG + env wiring.
-- [ ] Decide `lora_registry.py` / `adult_safety.py` fate (keep if Pirate uses; else trim).
-- [ ] Delete RunPod/FAL tests; keep/extend pirate tests.
-- [ ] Frontend: strip RunPod/FAL from `imageProviders.ts`, remove RunPod/FAL UI from Look Studio (Workshop/Settings/Library/Hero), remove RunPod job polling from `App.tsx`.
+- [x] Delete `backend/services/runpod_image.py`, `backend/services/comfy_workflows.py`.
+- [x] Remove all `/api/image/runpod/*` routes from `backend/api/image_jobs.py`; keep `/api/image/pirate/*`.
+- [x] Strip FAL generation from `backend/services/avatar_assets.py` + `backend/api/avatar.py` (keep asset library CRUD: store/list/import/outfits/expressions for Pirate results).
+- [x] Remove `runpod` + `fal` sections from `backend/services/config.py` DEFAULT_CONFIG + env wiring.
+- [x] Decide `lora_registry.py` / `adult_safety.py` fate (`lora_registry.py` removed; `adult_safety.py` kept for Pirate prompt guardrails).
+- [x] Delete RunPod/FAL tests; keep/extend pirate tests.
+- [x] Frontend: strip RunPod/FAL from `imageProviders.ts`, remove RunPod/FAL UI from Look Studio (Workshop/Settings/Library/Hero), remove RunPod job polling from `App.tsx`.
 - [ ] Verify: build + audit + smoke + full pytest green.
 
 ## P0 — Chat image generation (the new home)
@@ -44,7 +44,7 @@ feel intuitive and full of character. Keep iterating; verify generated images by
 - [ ] Show exact prompt + seed + size on each generated image for reproducibility.
 - [ ] "More like this" / variations from a result.
 - [ ] Consistent design language across all surfaces (tokens already in place).
-- [ ] Remove dead config/docs referencing FAL/RunPod.
+- [ ] Remove dead historical docs referencing FAL/RunPod.
 - [ ] Verify every generated image by eye; tune prompts (solo weighting, framing) per model behavior.
 
 ## Verification loop (every increment)
@@ -63,4 +63,4 @@ feel intuitive and full of character. Keep iterating; verify generated images by
 - [x] **Edit / Delete / Branch / Regenerate messages** — confirmed already wired.
 - [ ] Stage (left) redesign — IN PROGRESS (user's #1 ask).
 - [ ] Tagged character library + fast switching + seed characters.
-- [ ] Full dead-RunPod/FAL state + Look Studio UI removal.
+- [x] Full dead-RunPod/FAL state + Look Studio UI removal.

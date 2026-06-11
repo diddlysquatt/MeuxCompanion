@@ -1,0 +1,1010 @@
+[
+ {
+  "tag": "a",
+  "text": "Skip to message composer",
+  "aria": "",
+  "title": "",
+  "cls": "sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "PORTRAIT",
+  "aria": "Switch stage renderer to Portrait",
+  "title": "Generated look",
+  "cls": "min-h-6 rounded-full px-2.5 py-1 text-[10px] font-semibold u",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "LIVE2D",
+  "aria": "Switch stage renderer to Live2D",
+  "title": "2D rig",
+  "cls": "min-h-6 rounded-full px-2.5 py-1 text-[10px] font-semibold u",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "✿ | LOOK STUDIO",
+  "aria": "Open Look Studio",
+  "title": "Open Look Studio",
+  "cls": "absolute right-3 top-3 z-20 hidden items-center gap-1.5 roun",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "DEFAULT",
+  "aria": "Use Default stage preset",
+  "title": "Stage preset: Default",
+  "cls": "min-h-6 rounded-full px-2.5 py-1 text-[10px] font-semibold u",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "CLOSEUP",
+  "aria": "Use Closeup stage preset",
+  "title": "Stage preset: Closeup",
+  "cls": "min-h-6 rounded-full px-2.5 py-1 text-[10px] font-semibold u",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "SOFT",
+  "aria": "Use Soft stage preset",
+  "title": "Stage preset: Soft",
+  "cls": "min-h-6 rounded-full px-2.5 py-1 text-[10px] font-semibold u",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "PLAYFUL",
+  "aria": "Use Playful stage preset",
+  "title": "Stage preset: Playful",
+  "cls": "min-h-6 rounded-full px-2.5 py-1 text-[10px] font-semibold u",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "HALF",
+  "aria": "",
+  "title": "Switch to full body framing",
+  "cls": "rounded-full border border-white/12 bg-[var(--ink-800)]/85 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "−",
+  "aria": "Zoom out",
+  "title": "Zoom out",
+  "cls": "grid h-6 w-6 place-items-center rounded-full text-white/70 t",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "+",
+  "aria": "Zoom in",
+  "title": "Zoom in",
+  "cls": "grid h-6 w-6 place-items-center rounded-full text-white/70 t",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "BG",
+  "aria": "Open stage background menu",
+  "title": "Backgrounds",
+  "cls": "rounded-full border border-white/12 px-2.5 py-1.5 text-[10px",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "BRANCH | MAIN",
+  "aria": "Open conversation branches. Current branch: Main",
+  "title": "Conversation branches",
+  "cls": "inline-flex max-w-full items-center gap-1.5 rounded-full bor",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "",
+  "aria": "Copy the most recent assistant reply to clipboard",
+  "title": "Copy last reply",
+  "cls": "grid h-8 w-8 place-items-center rounded-full border border-w",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "",
+  "aria": "Autoscroll off — click to turn on",
+  "title": "Autoscroll off",
+  "cls": "grid h-8 w-8 place-items-center rounded-full border transiti",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "",
+  "aria": "Clear this conversation",
+  "title": "Clear chat (this session)",
+  "cls": "grid h-8 w-8 place-items-center rounded-full border border-w",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "FRESH START",
+  "aria": "",
+  "title": "Clear this chat only. Memories stay intact.",
+  "cls": "hidden items-center gap-1.5 rounded-full border border-rose-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Regen",
+  "aria": "Regenerate from Kira's reply",
+  "title": "Regenerate from this reply",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "▶ Voice",
+  "aria": "Play Kira's reply voice",
+  "title": "Play voice (replays instantly after the first time)",
+  "cls": "rounded-full border border-white/15 bg-white/[0.04] px-2 py-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "↻ Audio",
+  "aria": "Regenerate Kira's reply voice",
+  "title": "Re-synthesize this message's voice",
+  "cls": "rounded-full border border-white/15 bg-white/[0.04] px-2 py-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Branch",
+  "aria": "Branch from Kira's reply",
+  "title": "Branch from this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Copy",
+  "aria": "Copy Kira's reply",
+  "title": "Copy this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Delete",
+  "aria": "Delete Kira's reply",
+  "title": "Delete this message",
+  "cls": "rounded-full border border-rose-300/25 bg-[var(--ink-800)]/9",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "❤️",
+  "aria": "React with ❤️",
+  "title": "React with ❤️",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😘",
+  "aria": "React with 😘",
+  "title": "React with 😘",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "✨",
+  "aria": "React with ✨",
+  "title": "React with ✨",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😊",
+  "aria": "React with 😊",
+  "title": "React with 😊",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😳",
+  "aria": "React with 😳",
+  "title": "React with 😳",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "👍",
+  "aria": "React with 👍",
+  "title": "React with 👍",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Edit",
+  "aria": "Edit your message",
+  "title": "Edit this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Branch",
+  "aria": "Branch from your message",
+  "title": "Branch from this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Copy",
+  "aria": "Copy your message",
+  "title": "Copy this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Delete",
+  "aria": "Delete your message",
+  "title": "Delete this message",
+  "cls": "rounded-full border border-rose-300/25 bg-[var(--ink-800)]/9",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Regen",
+  "aria": "Regenerate from Kira's reply",
+  "title": "Regenerate from this reply",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "▶ Voice",
+  "aria": "Play Kira's reply voice",
+  "title": "Play voice (replays instantly after the first time)",
+  "cls": "rounded-full border border-white/15 bg-white/[0.04] px-2 py-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "↻ Audio",
+  "aria": "Regenerate Kira's reply voice",
+  "title": "Re-synthesize this message's voice",
+  "cls": "rounded-full border border-white/15 bg-white/[0.04] px-2 py-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Branch",
+  "aria": "Branch from Kira's reply",
+  "title": "Branch from this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Copy",
+  "aria": "Copy Kira's reply",
+  "title": "Copy this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Delete",
+  "aria": "Delete Kira's reply",
+  "title": "Delete this message",
+  "cls": "rounded-full border border-rose-300/25 bg-[var(--ink-800)]/9",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "❤️",
+  "aria": "React with ❤️",
+  "title": "React with ❤️",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😘",
+  "aria": "React with 😘",
+  "title": "React with 😘",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "✨",
+  "aria": "React with ✨",
+  "title": "React with ✨",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😊",
+  "aria": "React with 😊",
+  "title": "React with 😊",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😳",
+  "aria": "React with 😳",
+  "title": "React with 😳",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "👍",
+  "aria": "React with 👍",
+  "title": "React with 👍",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Edit",
+  "aria": "Edit your message",
+  "title": "Edit this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Branch",
+  "aria": "Branch from your message",
+  "title": "Branch from this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Copy",
+  "aria": "Copy your message",
+  "title": "Copy this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Delete",
+  "aria": "Delete your message",
+  "title": "Delete this message",
+  "cls": "rounded-full border border-rose-300/25 bg-[var(--ink-800)]/9",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Regen",
+  "aria": "Regenerate from Kira's reply",
+  "title": "Regenerate from this reply",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "▶ Voice",
+  "aria": "Play Kira's reply voice",
+  "title": "Play voice (replays instantly after the first time)",
+  "cls": "rounded-full border border-white/15 bg-white/[0.04] px-2 py-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "↻ Audio",
+  "aria": "Regenerate Kira's reply voice",
+  "title": "Re-synthesize this message's voice",
+  "cls": "rounded-full border border-white/15 bg-white/[0.04] px-2 py-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Branch",
+  "aria": "Branch from Kira's reply",
+  "title": "Branch from this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Copy",
+  "aria": "Copy Kira's reply",
+  "title": "Copy this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Delete",
+  "aria": "Delete Kira's reply",
+  "title": "Delete this message",
+  "cls": "rounded-full border border-rose-300/25 bg-[var(--ink-800)]/9",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "❤️",
+  "aria": "React with ❤️",
+  "title": "React with ❤️",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😘",
+  "aria": "React with 😘",
+  "title": "React with 😘",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "✨",
+  "aria": "React with ✨",
+  "title": "React with ✨",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😊",
+  "aria": "React with 😊",
+  "title": "React with 😊",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😳",
+  "aria": "React with 😳",
+  "title": "React with 😳",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "👍",
+  "aria": "React with 👍",
+  "title": "React with 👍",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Edit",
+  "aria": "Edit your message",
+  "title": "Edit this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Branch",
+  "aria": "Branch from your message",
+  "title": "Branch from this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Copy",
+  "aria": "Copy your message",
+  "title": "Copy this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Delete",
+  "aria": "Delete your message",
+  "title": "Delete this message",
+  "cls": "rounded-full border border-rose-300/25 bg-[var(--ink-800)]/9",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Regen",
+  "aria": "Regenerate from Kira's reply",
+  "title": "Regenerate from this reply",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "▶ Voice",
+  "aria": "Play Kira's reply voice",
+  "title": "Play voice (replays instantly after the first time)",
+  "cls": "rounded-full border border-white/15 bg-white/[0.04] px-2 py-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "↻ Audio",
+  "aria": "Regenerate Kira's reply voice",
+  "title": "Re-synthesize this message's voice",
+  "cls": "rounded-full border border-white/15 bg-white/[0.04] px-2 py-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Branch",
+  "aria": "Branch from Kira's reply",
+  "title": "Branch from this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Copy",
+  "aria": "Copy Kira's reply",
+  "title": "Copy this message",
+  "cls": "rounded-full border border-white/20 bg-[var(--ink-800)]/90 p",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Delete",
+  "aria": "Delete Kira's reply",
+  "title": "Delete this message",
+  "cls": "rounded-full border border-rose-300/25 bg-[var(--ink-800)]/9",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "❤️",
+  "aria": "React with ❤️",
+  "title": "React with ❤️",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😘",
+  "aria": "React with 😘",
+  "title": "React with 😘",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "✨",
+  "aria": "React with ✨",
+  "title": "React with ✨",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😊",
+  "aria": "React with 😊",
+  "title": "React with 😊",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "😳",
+  "aria": "React with 😳",
+  "title": "React with 😳",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "👍",
+  "aria": "React with 👍",
+  "title": "React with 👍",
+  "cls": "grid h-7 w-7 place-items-center rounded-full text-[14px] tra",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "",
+  "aria": "Create an image",
+  "title": "Create an image",
+  "cls": "grid h-10 w-10 shrink-0 place-items-center rounded-full bord",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "",
+  "aria": "Toggle quick prompts",
+  "title": "Quick prompts",
+  "cls": "grid h-10 w-10 shrink-0 place-items-center rounded-full bord",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "",
+  "aria": "Start voice input",
+  "title": "Start voice input",
+  "cls": "relative grid place-items-center rounded-full transition-all",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "",
+  "aria": "Send message",
+  "title": "Type a message first",
+  "cls": "group relative grid h-12 w-12 shrink-0 place-items-center ro",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Close",
+  "aria": "Close console",
+  "title": "",
+  "cls": "lilly-btn lilly-btn-ghost !px-2.5 !py-1 !text-[10px] !tracki",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "LOOK STUDIO | 0 ready / 10 needed faces · 0 look packs | ✿",
+  "aria": "",
+  "title": "",
+  "cls": "group relative w-full overflow-hidden rounded-2xl border bor",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "✦COMPANION",
+  "aria": "Companion",
+  "title": "Companion controls",
+  "cls": "rounded-full px-1.5 py-2 text-[9px] font-semibold uppercase ",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "◌VOICE",
+  "aria": "Voice",
+  "title": "Voice controls",
+  "cls": "rounded-full px-1.5 py-2 text-[9px] font-semibold uppercase ",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "⟡MEMORY",
+  "aria": "Memory",
+  "title": "Memory controls",
+  "cls": "rounded-full px-1.5 py-2 text-[9px] font-semibold uppercase ",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "⚙ADVANCED",
+  "aria": "Advanced",
+  "title": "Advanced controls",
+  "cls": "rounded-full px-1.5 py-2 text-[9px] font-semibold uppercase ",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "ADULT MODE ON",
+  "aria": "",
+  "title": "Adult image mode is on",
+  "cls": "inline-flex min-w-[128px] items-center justify-center gap-1.",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Kira | ACTIVE NOW",
+  "aria": "",
+  "title": "",
+  "cls": "group flex h-[88px] w-full min-w-0 items-center gap-3 overfl",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Open Library",
+  "aria": "",
+  "title": "",
+  "cls": "lilly-btn lilly-btn-primary !px-3 !py-2 !text-[10px]",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Kira | ACTIVE",
+  "aria": "",
+  "title": "Switch to Kira",
+  "cls": "min-w-[104px] rounded-2xl border px-3 py-2 text-left transit",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Lilly | ALLOY",
+  "aria": "",
+  "title": "Switch to Lilly",
+  "cls": "min-w-[104px] rounded-2xl border px-3 py-2 text-left transit",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Allie | ALLOY",
+  "aria": "",
+  "title": "Switch to Allie",
+  "cls": "min-w-[104px] rounded-2xl border px-3 py-2 text-left transit",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "girl | ALLOY",
+  "aria": "",
+  "title": "Switch to girl",
+  "cls": "min-w-[104px] rounded-2xl border px-3 py-2 text-left transit",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Jane | ALLOY",
+  "aria": "",
+  "title": "Switch to Jane",
+  "cls": "min-w-[104px] rounded-2xl border px-3 py-2 text-left transit",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "LOAD",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-xl border border-rose-400/35 bg-rose-500/10 px-3 py-",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Fresh Start",
+  "aria": "",
+  "title": "Clear this chat only. Memories stay intact.",
+  "cls": "lilly-btn !border-rose-400/40 !bg-rose-500/15 !text-rose-100",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "ADAPTIVE",
+  "aria": "",
+  "title": "reads the room",
+  "cls": "rounded-xl border px-2.5 py-2 text-left transition focus:out",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "PLAYFUL",
+  "aria": "",
+  "title": "light + teasing",
+  "cls": "rounded-xl border px-2.5 py-2 text-left transition focus:out",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "SOFT",
+  "aria": "",
+  "title": "gentle + close",
+  "cls": "rounded-xl border px-2.5 py-2 text-left transition focus:out",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "TEASING",
+  "aria": "",
+  "title": "little spicy",
+  "cls": "rounded-xl border px-2.5 py-2 text-left transition focus:out",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "GROUNDING",
+  "aria": "",
+  "title": "calm + rooted",
+  "cls": "rounded-xl border px-2.5 py-2 text-left transition focus:out",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "TASK",
+  "aria": "",
+  "title": "help get it done",
+  "cls": "rounded-xl border px-2.5 py-2 text-left transition focus:out",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "OFF",
+  "aria": "",
+  "title": "silent",
+  "cls": "rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold upp",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "LIGHT",
+  "aria": "",
+  "title": "~3 min",
+  "cls": "rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold upp",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "PLAYFUL",
+  "aria": "",
+  "title": "~2 min",
+  "cls": "rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold upp",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "ACTIVE",
+  "aria": "",
+  "title": "~1 min",
+  "cls": "rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold upp",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "DEFAULT",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold upp",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "CLOSEUP",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold upp",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "SOFT",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold upp",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "PLAYFUL",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-lg border px-1.5 py-1.5 text-[9px] font-semibold upp",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "Reset",
+  "aria": "",
+  "title": "Restore the default LillyCompanion appearance.",
+  "cls": "lilly-btn lilly-btn-ghost !px-2.5 !py-1.5 !text-[9px] !track",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "ROSE",
+  "aria": "Use Rose theme",
+  "title": "Use Rose theme",
+  "cls": "group grid min-h-12 place-items-center rounded-xl border p-1",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "CYAN",
+  "aria": "Use Cyan theme",
+  "title": "Use Cyan theme",
+  "cls": "group grid min-h-12 place-items-center rounded-xl border p-1",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "VIOLET",
+  "aria": "Use Violet theme",
+  "title": "Use Violet theme",
+  "cls": "group grid min-h-12 place-items-center rounded-xl border p-1",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "EMBER",
+  "aria": "Use Ember theme",
+  "title": "Use Ember theme",
+  "cls": "group grid min-h-12 place-items-center rounded-xl border p-1",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "MONO",
+  "aria": "Use Mono theme",
+  "title": "Use Mono theme",
+  "cls": "group grid min-h-12 place-items-center rounded-xl border p-1",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "AMBIENT",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-xl border px-2 py-2 text-[9px] font-semibold upperca",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "QUIET",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-xl border px-2 py-2 text-[9px] font-semibold upperca",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "STUDIO",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-xl border px-2 py-2 text-[9px] font-semibold upperca",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "MIDNIGHT",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-xl border px-2 py-2 text-[9px] font-semibold upperca",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "ROOMY",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-xl border px-2 py-2 text-[9px] font-semibold upperca",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "COMPACT",
+  "aria": "",
+  "title": "",
+  "cls": "rounded-xl border px-2 py-2 text-[9px] font-semibold upperca",
+  "visible": true
+ },
+ {
+  "tag": "summary",
+  "text": "MODEL & PROVIDER | OPENROUTER",
+  "aria": "",
+  "title": "",
+  "cls": "flex items-center justify-between px-4 py-3 text-[10px] font",
+  "visible": true
+ },
+ {
+  "tag": "summary",
+  "text": "OPENCLAW ACTIVITY | OFF",
+  "aria": "",
+  "title": "",
+  "cls": "flex items-center justify-between px-4 py-3 text-[10px] font",
+  "visible": true
+ },
+ {
+  "tag": "button",
+  "text": "×",
+  "aria": "Collapse companion rail",
+  "title": "Collapse companion rail",
+  "cls": "lilly-island sticky top-4 mt-1 inline-flex h-12 w-12 items-c",
+  "visible": true
+ }
+]

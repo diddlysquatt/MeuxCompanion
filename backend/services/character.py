@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 import yaml
 from pathlib import Path
 
@@ -166,12 +167,59 @@ def _get_lilly_persona_path() -> Path:
     return _get_openclaw_workspace() / "personas" / "lilly.md"
 
 
-def _load_lilly_overlay() -> dict | None:
+# The persona lives on the OpenClaw WSL share (\\wsl.localhost\...). When the
+# WSL VM is asleep, a bare exists()/read_text() blocks for 5-20s while the VM
+# wakes — or fails outright, silently dropping Lilly from the roster. Cache the
+# last good body in-process (short TTL) and mirror it to a local file so the
+# roster endpoint never stalls on, or loses Lilly to, a sleeping VM.
+_LILLY_PERSONA_TTL_SECONDS = 30.0
+_LILLY_PERSONA_LOCAL_MIRROR = ROOT_DIR / "data" / "cache" / "lilly_persona.md"
+_lilly_persona_cache: dict | None = None
+
+
+def _read_lilly_persona() -> str | None:
+    global _lilly_persona_cache
+
+    cache = _lilly_persona_cache
+    now = time.monotonic()
+    if cache and now - cache["fetched_at"] < _LILLY_PERSONA_TTL_SECONDS:
+        return cache["body"]
+
     persona_path = _get_lilly_persona_path()
-    if not persona_path.exists():
+    try:
+        if persona_path.exists():
+            body = persona_path.read_text(encoding="utf-8").strip()
+            if body:
+                _lilly_persona_cache = {"body": body, "fetched_at": now}
+                try:
+                    _LILLY_PERSONA_LOCAL_MIRROR.parent.mkdir(parents=True, exist_ok=True)
+                    _LILLY_PERSONA_LOCAL_MIRROR.write_text(body, encoding="utf-8")
+                except OSError:
+                    pass
+                return body
+    except OSError:
+        pass
+
+    # WSL unreachable (or persona empty): serve the last good copy.
+    if cache:
+        cache["fetched_at"] = now  # back off — don't re-hit the dead share per request
+        return cache["body"]
+    try:
+        if _LILLY_PERSONA_LOCAL_MIRROR.exists():
+            body = _LILLY_PERSONA_LOCAL_MIRROR.read_text(encoding="utf-8").strip()
+            if body:
+                _lilly_persona_cache = {"body": body, "fetched_at": now}
+                return body
+    except OSError:
+        pass
+    return None
+
+
+def _load_lilly_overlay() -> dict | None:
+    body = _read_lilly_persona()
+    if not body:
         return None
 
-    body = persona_path.read_text(encoding="utf-8").strip()
     return {
         "id": "lilly",
         "name": "Lilly",

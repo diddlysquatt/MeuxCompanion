@@ -37,6 +37,10 @@ class PiratePromptRequest(BaseModel):
     size: Optional[str] = None
     steps: Optional[int] = None
     guidance: Optional[float] = None
+    sampler: Optional[str] = None
+    karras: Optional[bool] = None
+    clipskip: Optional[int] = None
+    vae: Optional[str] = None
     images: Optional[int] = None
     append_identity: bool = False
 
@@ -61,6 +65,9 @@ class PirateJobRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
     slot: Optional[str] = None
     kind: str = "base"
+    expression_key: Optional[str] = None
+    expression_variant_of: Optional[str] = None
+    talk_variant: bool = False
     reference_asset_id: Optional[str] = None
     route: Optional[str] = None
     size: Optional[str] = None
@@ -69,6 +76,7 @@ class PirateJobRequest(BaseModel):
     sampler: Optional[str] = None
     karras: Optional[bool] = None
     clipskip: Optional[int] = None
+    vae: Optional[str] = None
     images: Optional[int] = None
     postprocess_command: Optional[str] = None
     append_identity: bool = False
@@ -86,6 +94,9 @@ class PirateImportRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
     slot: Optional[str] = None
     kind: str = "base"
+    expression_key: Optional[str] = None
+    expression_variant_of: Optional[str] = None
+    talk_variant: bool = False
     asset_index: int = 0
     prefer_best: bool = True
     allow_preview: bool = False
@@ -146,6 +157,10 @@ def create_pirate_prompt(body: PiratePromptRequest):
                 size=body.size,
                 steps=body.steps,
                 guidance=body.guidance,
+                sampler=body.sampler,
+                karras=body.karras,
+                clipskip=body.clipskip,
+                vae=body.vae,
                 images=body.images,
                 reference_asset_id=body.reference_asset_id,
                 append_identity=body.append_identity,
@@ -189,6 +204,9 @@ def create_pirate_render_job(body: PirateJobRequest):
             tags=body.tags,
             slot=body.slot,
             kind=body.kind,
+            expression_key=body.expression_key,
+            expression_variant_of=body.expression_variant_of,
+            talk_variant=body.talk_variant,
             reference_asset_id=body.reference_asset_id,
             route=body.route,
             size=body.size,
@@ -197,6 +215,7 @@ def create_pirate_render_job(body: PirateJobRequest):
             sampler=body.sampler,
             karras=body.karras,
             clipskip=body.clipskip,
+            vae=body.vae,
             images=body.images,
             postprocess_command=body.postprocess_command,
             append_identity=body.append_identity,
@@ -265,6 +284,9 @@ def import_pirate_render_job(job_id: str, body: PirateImportRequest):
             tags=body.tags,
             slot=body.slot,
             kind=body.kind,
+            expression_key=body.expression_key,
+            expression_variant_of=body.expression_variant_of,
+            talk_variant=body.talk_variant,
             asset_index=body.asset_index,
             prefer_best=body.prefer_best,
             allow_preview=body.allow_preview,

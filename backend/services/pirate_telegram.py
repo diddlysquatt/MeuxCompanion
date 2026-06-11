@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -231,6 +232,10 @@ def resolve_pirate_telegram_settings() -> dict[str, Any]:
         "poll_timeout_seconds": int(telegram.get("poll_timeout_seconds") or 180),
         "poll_interval_seconds": int(telegram.get("poll_interval_seconds") or 5),
         "stale_after_minutes": int(telegram.get("stale_after_minutes") or 8),
+        # How many render jobs may be in flight to the bot at once. 0/unset =>
+        # _max_concurrent_telegram_jobs() default. Graydient is a shared queue
+        # farm, so a small fan-out is fine; raise/lower per plan tolerance.
+        "max_concurrent": int(telegram.get("max_concurrent") or 0),
         "telethon_installed": TelegramClient is not None,
     }
 
@@ -299,8 +304,17 @@ def pirate_telegram_status() -> dict[str, Any]:
     return status
 
 
-ACTIVE_TELEGRAM_STATUSES = {"TELEGRAM_SENT", "TELEGRAM_WAITING"}
+ACTIVE_TELEGRAM_STATUSES = {"TELEGRAM_SENDING", "TELEGRAM_SENT", "TELEGRAM_WAITING"}
 TERMINAL_TELEGRAM_STATUSES = {"TELEGRAM_COMPLETE", "TELEGRAM_FAILED", "TELEGRAM_STALE"}
+
+# One process-wide lock per send lane. The free-slot check and the status flip
+# must be atomic: without a lock two concurrent API calls can both see a free
+# slot and both fire at Telegram (check-then-send TOCTOU), which breaks the
+# second job on the one-render-at-a-time plan. The actual network send happens
+# OUTSIDE the lock — the record is first written in a slot-claimed state
+# (TELEGRAM_SENDING) so other callers count it as active.
+_RENDER_LANE_LOCK = threading.Lock()
+_POSTPROCESS_LANE_LOCK = threading.Lock()
 
 
 def _parse_iso_datetime(value: Any) -> datetime | None:
@@ -365,8 +379,30 @@ def _iter_local_pirate_job_records() -> list[dict[str, Any]]:
     return records
 
 
-def _active_telegram_job_id(exclude_job_id: str = "") -> str:
+def _max_concurrent_telegram_jobs() -> int:
+    """How many Telegram render jobs may be in flight at once.
+
+    DEFAULT 1 (strict serial): the $16 Pirate plan only renders one job in
+    parallel, and firing several at once interleaves the bot's replies so the
+    app mismatches images and "fucks up" the batch. So a new request WAITS in the
+    on-app queue and is only sent to Telegram once the prior job's images have
+    come back (its record reaches a terminal/with-assets state). Prefer raising
+    /images:N within ONE job (a batch is one render unit) over many jobs. Override
+    via config graydient.telegram.max_concurrent (clamped 1-8) if the plan allows.
+    """
+    try:
+        configured = int(resolve_pirate_telegram_settings().get("max_concurrent") or 0)
+    except Exception:
+        configured = 0
+    if configured <= 0:
+        configured = 1
+    return max(1, min(8, configured))
+
+
+def _active_telegram_job_ids(exclude_job_id: str = "") -> list[str]:
+    """Job ids currently holding a render slot (sent/waiting, not stale, no assets)."""
     exclude = str(exclude_job_id or "")
+    active: list[str] = []
     for record in _iter_local_pirate_job_records():
         job_id = str(record.get("id") or "")
         if job_id == exclude:
@@ -376,8 +412,13 @@ def _active_telegram_job_id(exclude_job_id: str = "") -> str:
                 continue
             if _is_stale_active_record(record):
                 continue
-            return job_id
-    return ""
+            active.append(job_id)
+    return active
+
+
+def _active_telegram_job_id(exclude_job_id: str = "") -> str:
+    active = _active_telegram_job_ids(exclude_job_id)
+    return active[0] if active else ""
 
 
 def _next_queued_telegram_job_id() -> str:
@@ -402,13 +443,32 @@ def _queue_pirate_job_record(record: dict[str, Any], active_job_id: str) -> dict
 
 
 def _send_next_queued_telegram_job() -> dict[str, Any] | None:
-    next_job_id = _next_queued_telegram_job_id()
-    if not next_job_id:
-        return None
-    try:
-        return send_pirate_job_to_telegram(next_job_id)
-    except Exception:
-        return None
+    """Release queued jobs until the concurrency limit is filled.
+
+    Re-reads the active count each pass (a just-sent job immediately counts
+    toward the limit) and is bounded so a stuck send can never loop forever.
+    Slot claiming itself is serialized inside send_pirate_job_to_telegram via
+    _RENDER_LANE_LOCK, so two refreshes draining at once cannot double-send.
+    """
+    first_result: dict[str, Any] | None = None
+    limit = _max_concurrent_telegram_jobs()
+    for _ in range(limit + 4):
+        if len(_active_telegram_job_ids()) >= limit:
+            break
+        next_job_id = _next_queued_telegram_job_id()
+        if not next_job_id:
+            break
+        try:
+            result = send_pirate_job_to_telegram(next_job_id)
+        except Exception:
+            break
+        # If it came back still queued (slot race) or claimed by another
+        # thread mid-send (TELEGRAM_SENDING), stop rather than spin.
+        if str(result.get("status") or "").upper() in {"TELEGRAM_QUEUED", "TELEGRAM_SENDING"}:
+            break
+        if first_result is None:
+            first_result = result
+    return first_result
 
 
 def request_telegram_login_code(*, api_id: int | None = None, api_hash: str | None = None, phone: str | None = None) -> dict[str, Any]:
@@ -481,14 +541,24 @@ def complete_telegram_login(*, code: str, password: str | None = None, phone: st
 
 def send_pirate_job_to_telegram(job_id: str) -> dict[str, Any]:
     settings = resolve_pirate_telegram_settings()
-    record = _read_job_record(job_id, _telegram_graydient_settings())
-    active_job_id = _active_telegram_job_id(exclude_job_id=job_id)
-    if active_job_id:
-        return _sanitize_response(_queue_pirate_job_record(record, active_job_id))
-    request = record.get("request") if isinstance(record.get("request"), dict) else {}
-    command = str(request.get("telegram_command") or "").strip()
-    if not command:
-        raise RuntimeError("Pirate job has no Telegram command to send.")
+    with _RENDER_LANE_LOCK:
+        record = _read_job_record(job_id, _telegram_graydient_settings())
+        if str(record.get("status") or "").upper() == "TELEGRAM_SENDING" and not _is_stale_active_record(record):
+            # Another thread already claimed the render slot for this exact job
+            # and its network send is in flight — don't fire a duplicate.
+            return _sanitize_response(record)
+        active_ids = _active_telegram_job_ids(exclude_job_id=job_id)
+        if len(active_ids) >= _max_concurrent_telegram_jobs():
+            return _sanitize_response(_queue_pirate_job_record(record, active_ids[0]))
+        request = record.get("request") if isinstance(record.get("request"), dict) else {}
+        command = str(request.get("telegram_command") or "").strip()
+        if not command:
+            raise RuntimeError("Pirate job has no Telegram command to send.")
+        # Claim the slot BEFORE the network send (which must not happen under
+        # the lock): _active_telegram_job_ids counts TELEGRAM_SENDING, closing
+        # the check-then-send window where two callers both saw a free slot.
+        record["status"] = "TELEGRAM_SENDING"
+        _write_job_record(record, _telegram_graydient_settings())
     reference_upload_name = str(request.get("reference_upload_name") or "").strip()
     reference_asset_id = str(request.get("reference_asset_id") or "").strip()
     character_id = str(request.get("character_id") or "").strip()
@@ -527,7 +597,14 @@ def send_pirate_job_to_telegram(job_id: str) -> dict[str, Any]:
         finally:
             await client.disconnect()
 
-    return _sanitize_response(_run(send()))
+    try:
+        return _sanitize_response(_run(send()))
+    except Exception:
+        # Roll back the slot claim so a failed send (login, transport) cannot
+        # wedge the render lane until staleness — the job re-enters the on-app
+        # queue and the next refresh retries it.
+        _queue_pirate_job_record(record, "")
+        raise
 
 
 def _resolve_reference_upload_file(reference_asset_id: str, *, character_id: str) -> Path:
@@ -548,8 +625,14 @@ def _resolve_reference_upload_file(reference_asset_id: str, *, character_id: str
 
 ALLOWED_REPLY_COMMANDS = {
     "/highdef",
+    "/facelift",
     "/facelift /photo",
     "/facelift /anime",
+    # Generic upscale + restore-faces are the workflow slugs confirmed in
+    # Graydient's API docs — keep them as reliable fallbacks alongside the
+    # named SUPIR/PID/Remacri/SRPO routes (which may be account-specific slugs).
+    "/workflow /run:upscale",
+    "/workflow /run:restore-faces",
     "/workflow /run:upscale-supir",
     "/workflow /run:upscale-pid",
     "/workflow /run:upscale-remacri",
@@ -558,55 +641,215 @@ ALLOWED_REPLY_COMMANDS = {
 }
 
 
+ACTIVE_POSTPROCESS_STATUSES = {"TELEGRAM_SENDING", "TELEGRAM_SENT"}
+
+
+def _postprocess_entry_is_stale(entry: dict[str, Any], *, stale_after_minutes: int | None = None) -> bool:
+    """Whether a sent postprocess entry has waited too long for its result.
+
+    Mirrors _is_stale_active_record for the upscale lane: a HighDef/SUPIR reply
+    that never produced media must stop holding the single postprocess slot.
+    """
+    if str(entry.get("status") or "").upper() not in ACTIVE_POSTPROCESS_STATUSES:
+        return False
+    if _coerce_int(entry.get("result_telegram_message_id")):
+        return False
+    threshold = max(5, int(stale_after_minutes or resolve_pirate_telegram_settings().get("stale_after_minutes") or 8))
+    sent_at = _parse_iso_datetime(entry.get("sent_at"))
+    if not sent_at:
+        return False
+    return (datetime.now(UTC) - sent_at).total_seconds() >= threshold * 60
+
+
+def _postprocess_entry_is_active(entry: Any, *, stale_after_minutes: int | None = None) -> bool:
+    """Whether this entry currently holds the single upscale/postprocess slot."""
+    if not isinstance(entry, dict):
+        return False
+    if str(entry.get("status") or "").upper() not in ACTIVE_POSTPROCESS_STATUSES:
+        return False
+    if _coerce_int(entry.get("result_telegram_message_id")):
+        return False
+    return not _postprocess_entry_is_stale(entry, stale_after_minutes=stale_after_minutes)
+
+
+def _active_postprocess_entry() -> dict[str, Any] | None:
+    """The postprocess entry currently holding the upscale lane, if any.
+
+    The plan runs exactly ONE upscale/postprocess at a time account-wide (a
+    second concurrent one breaks both), so this scans EVERY job record — the
+    lane is global, not per-job — and is independent of the render slot.
+    """
+    stale_after = int(resolve_pirate_telegram_settings().get("stale_after_minutes") or 8)
+    for record in _iter_local_pirate_job_records():
+        postprocess = record.get("postprocess") if isinstance(record.get("postprocess"), list) else []
+        for entry in postprocess:
+            if _postprocess_entry_is_active(entry, stale_after_minutes=stale_after):
+                return {"job_id": str(record.get("id") or ""), "entry": entry}
+    return None
+
+
+def _next_queued_postprocess() -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Oldest QUEUED postprocess entry across all job records, with its record."""
+    oldest: tuple[str, dict[str, Any], dict[str, Any]] | None = None
+    for record in _iter_local_pirate_job_records():
+        postprocess = record.get("postprocess") if isinstance(record.get("postprocess"), list) else []
+        for entry in postprocess:
+            if not isinstance(entry, dict) or str(entry.get("status") or "").upper() != "QUEUED":
+                continue
+            queued_at = str(entry.get("queued_at") or "")
+            if oldest is None or queued_at < oldest[0]:
+                oldest = (queued_at, record, entry)
+    if oldest is None:
+        return None
+    return oldest[1], oldest[2]
+
+
+def _refreshed_record_for_entry(record: dict[str, Any], entry: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Re-read the job record and find this claimed entry inside it.
+
+    Another reply command may have appended its own QUEUED entry to the same
+    job file while this send was on the network; writing back the stale
+    in-memory snapshot would silently drop that queued upscale.
+    """
+    job_id = str(record.get("id") or "")
+    fresh = _read_job_record(job_id, resolve_graydient_settings()) if job_id else record
+    postprocess = fresh.get("postprocess")
+    if not isinstance(postprocess, list):
+        return record, entry
+    for candidate in postprocess:
+        if candidate is entry:
+            return fresh, candidate
+        if (
+            isinstance(candidate, dict)
+            and str(candidate.get("status") or "").upper() == "TELEGRAM_SENDING"
+            and candidate.get("command") == entry.get("command")
+            and candidate.get("reply_to_telegram_message_id") == entry.get("reply_to_telegram_message_id")
+            and candidate.get("sent_at") == entry.get("sent_at")
+        ):
+            return fresh, candidate
+    return record, entry
+
+
+def _send_claimed_postprocess_entry(record: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
+    """Fire a lane-claimed postprocess entry as a Telegram reply and finalize it.
+
+    The entry must already be written as TELEGRAM_SENDING (the slot claim) so
+    the network send happens OUTSIDE _POSTPROCESS_LANE_LOCK; on failure it
+    rolls back to QUEUED instead of holding the lane until staleness.
+    """
+    settings = resolve_pirate_telegram_settings()
+    cleaned_command = str(entry.get("command") or "")
+    asset_index = int(entry.get("asset_index") or 0)
+    reply_to_message_id = _coerce_int(entry.get("reply_to_telegram_message_id"))
+
+    async def send_reply() -> Any:
+        client = await _authorized_client(settings)
+        try:
+            entity = await client.get_entity(settings["bot_username"])
+            return await client.send_message(entity, cleaned_command, reply_to=reply_to_message_id)
+        finally:
+            await client.disconnect()
+
+    try:
+        message = _run(send_reply())
+    except Exception:
+        record, entry = _refreshed_record_for_entry(record, entry)
+        entry["status"] = "QUEUED"
+        entry.pop("sent_at", None)
+        entry.setdefault("queued_at", _now_iso())
+        _write_job_record(record, resolve_graydient_settings())
+        raise
+    record, entry = _refreshed_record_for_entry(record, entry)
+    entry["sent_message_id"] = getattr(message, "id", None)
+    entry["sent_at"] = _now_iso()
+    entry["status"] = "TELEGRAM_SENT"
+    record["warning"] = f"Sent {cleaned_command} as a reply to Pirate image {asset_index + 1}. Refresh the bot chat if it returns a new file."
+    return _write_job_record(record, resolve_graydient_settings())
+
+
+def _send_next_queued_postprocess() -> dict[str, Any] | None:
+    """Release the oldest queued upscale/postprocess once the lane frees up.
+
+    Counterpart of _send_next_queued_telegram_job for the reply-command lane.
+    Safe to call opportunistically from refresh: it no-ops while a postprocess
+    is still active, and it claims the lane under the lock before the network
+    send so two concurrent refreshes cannot both fire a queued upscale. Send
+    failures roll the entry back to QUEUED and are swallowed — a flaky upscale
+    must never break the refresh that triggered the drain.
+    """
+    with _POSTPROCESS_LANE_LOCK:
+        if _active_postprocess_entry():
+            return None
+        queued = _next_queued_postprocess()
+        if not queued:
+            return None
+        record, entry = queued
+        entry["status"] = "TELEGRAM_SENDING"
+        entry["sent_at"] = _now_iso()
+        _write_job_record(record, _telegram_graydient_settings())
+    try:
+        return _send_claimed_postprocess_entry(record, entry)
+    except Exception:
+        return None
+
+
 def send_pirate_reply_command(job_id: str, *, command: str, asset_index: int = 0) -> dict[str, Any]:
     cleaned_command = re.sub(r"\s+", " ", str(command or "").strip())
     if cleaned_command not in ALLOWED_REPLY_COMMANDS:
         raise RuntimeError("Unsupported Pirate reply command.")
 
-    settings = resolve_pirate_telegram_settings()
-    record = _read_job_record(job_id, resolve_graydient_settings())
-    assets = record.get("assets") if isinstance(record.get("assets"), list) else []
-    usable_assets = [asset for asset in assets if isinstance(asset, dict) and asset.get("path") and not asset.get("error")]
-    if not usable_assets:
-        raise RuntimeError("Pirate job has no Telegram image to reply to yet.")
-    selected = usable_assets[min(max(int(asset_index or 0), 0), len(usable_assets) - 1)]
-    reply_to_message_id = _coerce_int(selected.get("telegram_message_id"))
-    if not reply_to_message_id:
-        raise RuntimeError("Selected Pirate image does not have a Telegram message id.")
+    # Everything from the record read to the queue/claim write happens under
+    # the lane lock: the read must see any entry a concurrent caller just
+    # appended to this job file, and the free-lane check + claim must be
+    # atomic — an unlocked check-then-send here would be the same TOCTOU race
+    # the render slot had.
+    with _POSTPROCESS_LANE_LOCK:
+        record = _read_job_record(job_id, resolve_graydient_settings())
+        assets = record.get("assets") if isinstance(record.get("assets"), list) else []
+        usable_assets = [asset for asset in assets if isinstance(asset, dict) and asset.get("path") and not asset.get("error")]
+        if not usable_assets:
+            raise RuntimeError("Pirate job has no Telegram image to reply to yet.")
+        selected = usable_assets[min(max(int(asset_index or 0), 0), len(usable_assets) - 1)]
+        reply_to_message_id = _coerce_int(selected.get("telegram_message_id"))
+        if not reply_to_message_id:
+            raise RuntimeError("Selected Pirate image does not have a Telegram message id.")
 
-    async def send_reply() -> dict[str, Any]:
-        client = await _authorized_client(settings)
-        try:
-            entity = await client.get_entity(settings["bot_username"])
-            message = await client.send_message(entity, cleaned_command, reply_to=reply_to_message_id)
-            postprocess = record.setdefault("postprocess", [])
-            if not isinstance(postprocess, list):
-                postprocess = []
-                record["postprocess"] = postprocess
-            postprocess.append(
-                {
-                    "command": cleaned_command,
-                    "asset_index": asset_index,
-                    "reply_to_telegram_message_id": reply_to_message_id,
-                    "sent_message_id": getattr(message, "id", None),
-                    "sent_at": _now_iso(),
-                    "status": "TELEGRAM_SENT",
-                }
+        postprocess = record.setdefault("postprocess", [])
+        if not isinstance(postprocess, list):
+            postprocess = []
+            record["postprocess"] = postprocess
+        entry: dict[str, Any] = {
+            "command": cleaned_command,
+            "asset_index": asset_index,
+            "reply_to_telegram_message_id": reply_to_message_id,
+        }
+        active = _active_postprocess_entry()
+        if active:
+            entry["status"] = "QUEUED"
+            entry["queued_at"] = _now_iso()
+            postprocess.append(entry)
+            record["warning"] = (
+                f"Queued behind the active upscale on Pirate job {active['job_id']}. "
+                f"{cleaned_command} will be sent automatically once it finishes."
             )
-            record["warning"] = f"Sent {cleaned_command} as a reply to Pirate image {asset_index + 1}. Refresh the bot chat if it returns a new file."
-            return _write_job_record(record, resolve_graydient_settings())
-        finally:
-            await client.disconnect()
-
-    return _sanitize_response(_run(send_reply()))
+            return _sanitize_response(_write_job_record(record, resolve_graydient_settings()))
+        entry["status"] = "TELEGRAM_SENDING"
+        entry["sent_at"] = _now_iso()
+        postprocess.append(entry)
+        _write_job_record(record, resolve_graydient_settings())
+    return _sanitize_response(_send_claimed_postprocess_entry(record, entry))
 
 
 def refresh_pirate_telegram_job(job_id: str, *, limit: int = 30) -> dict[str, Any]:
     settings = resolve_pirate_telegram_settings()
     record = _read_job_record(job_id, resolve_graydient_settings())
-    if str(record.get("status") or "").upper() == "TELEGRAM_QUEUED":
+    status = str(record.get("status") or "").upper()
+    if status == "TELEGRAM_QUEUED" or (status == "TELEGRAM_SENDING" and _is_stale_active_record(record)):
+        # Queued jobs self-advance. A stale TELEGRAM_SENDING claim means the
+        # process died between claiming the slot and finishing the network
+        # send, so retry the send instead of wedging the lane forever.
         queued = send_pirate_job_to_telegram(job_id)
-        if str(queued.get("status") or "").upper() == "TELEGRAM_QUEUED":
+        if str(queued.get("status") or "").upper() in {"TELEGRAM_QUEUED", "TELEGRAM_SENDING"}:
             return queued
         return refresh_pirate_telegram_job(job_id, limit=limit)
     telegram = record.get("telegram") if isinstance(record.get("telegram"), dict) else {}
@@ -838,17 +1081,36 @@ def refresh_pirate_telegram_job(job_id: str, *, limit: int = 30) -> dict[str, An
             else:
                 record["status"] = "TELEGRAM_WAITING"
                 record["warning"] = "No image media has appeared in the Telegram bot chat for this job yet."
+            # A sent postprocess that never produced media must release the
+            # single upscale lane after the staleness window, the same way
+            # stale renders release the render slot — otherwise one lost
+            # HighDef wedges every queued upscale behind it.
+            for entry in postprocess:
+                if isinstance(entry, dict) and _postprocess_entry_is_stale(
+                    entry, stale_after_minutes=int(settings.get("stale_after_minutes") or 8)
+                ):
+                    entry["status"] = "TELEGRAM_STALE"
             record["telegram"] = {**telegram, "last_refreshed_at": _now_iso(), "reply_texts": reply_texts[-5:]}
-            updated = _write_job_record(record, resolve_graydient_settings())
-            if str(updated.get("status") or "").upper() in TERMINAL_TELEGRAM_STATUSES:
-                next_job = _send_next_queued_telegram_job()
-                if next_job:
-                    updated["next_queued_job_sent"] = next_job.get("id")
-            return updated
+            return _write_job_record(record, resolve_graydient_settings())
         finally:
             await client.disconnect()
 
-    return _sanitize_response(_run(refresh()))
+    updated = _sanitize_response(_run(refresh()))
+    # Queue drains happen OUT here at sync level on purpose: _run() refuses to
+    # start a nested event loop, so a send fired from inside the refresh
+    # coroutine always failed silently and queued jobs only advanced when the
+    # frontend happened to poll them directly.
+    if str(updated.get("status") or "").upper() in TERMINAL_TELEGRAM_STATUSES:
+        next_job = _send_next_queued_telegram_job()
+        if next_job:
+            updated["next_queued_job_sent"] = next_job.get("id")
+    # The upscale lane drains on every refresh: a postprocess completing or
+    # going stale above frees the slot, and the helper no-ops while one is
+    # still active, so the opportunistic call is always safe.
+    next_postprocess = _send_next_queued_postprocess()
+    if next_postprocess:
+        updated["next_queued_postprocess_sent"] = next_postprocess.get("id")
+    return updated
 
 
 # Phrases the Pirate/Graydient bot uses for genuine command failures. Kept

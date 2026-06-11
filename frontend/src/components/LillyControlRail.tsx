@@ -9,6 +9,7 @@ import type {
   ShadowMemoryNote,
 } from "../types";
 import { CharacterSwitcher } from "./rail/CharacterSwitcher";
+import { ThemeWardrobe, WARDROBE_THEMES } from "./rail/ThemeWardrobe";
 
 const MemoryStatePanel = lazy(() => import("./MemoryStatePanel").then((m) => ({ default: m.MemoryStatePanel })));
 
@@ -72,7 +73,6 @@ const REPLY_MODES = [
 
 const TTS_PROVIDER_OPTIONS = [
   { id: "openai_tts", label: "OpenAI", defaultVoice: "shimmer", requiresKey: true },
-  { id: "xai_tts", label: "xAI Grok", defaultVoice: "eve", requiresKey: true },
   { id: "elevenlabs", label: "ElevenLabs", defaultVoice: "EXAVITQu4vr4xnSDxMaL", requiresKey: true },
   { id: "tiktok", label: "Fast Alt", defaultVoice: "en_us_001", requiresKey: false },
 ] as const;
@@ -82,14 +82,6 @@ const STAGE_PRESETS = [
   { id: "close", label: "Closeup" },
   { id: "soft_portrait", label: "Soft" },
   { id: "playful", label: "Playful" },
-];
-
-const UI_THEMES = [
-  { id: "rose", label: "Rose", swatch: "linear-gradient(135deg,#ff5e8f,#ffb04c)" },
-  { id: "cyan", label: "Cyan", swatch: "linear-gradient(135deg,#22d3ee,#f59e0b)" },
-  { id: "violet", label: "Violet", swatch: "linear-gradient(135deg,#9b7cff,#5be1f2)" },
-  { id: "ember", label: "Ember", swatch: "linear-gradient(135deg,#ef4444,#f59e0b)" },
-  { id: "mono", label: "Mono", swatch: "linear-gradient(135deg,#64748b,#3b82f6)" },
 ];
 
 const UI_BACKDROPS = [
@@ -636,7 +628,7 @@ export const LillyControlRail = memo(function LillyControlRail({
   }`;
 
   return (
-    <aside className="surface-glass flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[24px] border border-white/8">
+    <aside className="lilly-island lilly-island-cyan flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[24px]">
       <header className="flex flex-col gap-3 border-b border-white/5 px-5 pb-3 pt-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -851,7 +843,7 @@ export const LillyControlRail = memo(function LillyControlRail({
                 <div>
                   <div className="section-label">Appearance</div>
                   <div className="mt-1 text-[11px] text-white/45">
-                    {UI_THEMES.find((item) => item.id === uiTheme)?.label ?? uiTheme} ·{" "}
+                    {WARDROBE_THEMES.find((item) => item.id === uiTheme)?.label ?? uiTheme} ·{" "}
                     {UI_BACKDROPS.find((item) => item.id === uiBackdrop)?.label ?? uiBackdrop}
                   </div>
                 </div>
@@ -865,29 +857,11 @@ export const LillyControlRail = memo(function LillyControlRail({
                 </button>
               </div>
               <div>
-                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/40">Theme</div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {UI_THEMES.map((theme) => {
-                    const active = uiTheme === theme.id;
-                    return (
-                      <button
-                        key={theme.id}
-                        type="button"
-                        onClick={() => void onSaveExperience({ ui_theme: theme.id })}
-                        className={`group grid min-h-12 place-items-center rounded-xl border p-1 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 ${
-                          active ? "border-white/45 bg-white/[0.08]" : "border-white/10 bg-white/[0.02] hover:border-white/20"
-                        }`}
-                        title={`Use ${theme.label} theme`}
-                        aria-label={`Use ${theme.label} theme`}
-                      >
-                        <span className="h-5 w-5 rounded-full border border-white/25 shadow" style={{ background: theme.swatch }} />
-                        <span className="mt-1 text-[8px] font-semibold uppercase tracking-[0.1em] text-white/60 group-hover:text-white">
-                          {theme.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.2em] text-white/40">Theme Wardrobe</div>
+                <ThemeWardrobe
+                  activeTheme={uiTheme}
+                  onApply={(themeId) => void onSaveExperience({ ui_theme: themeId })}
+                />
               </div>
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_96px]">
                 <div>

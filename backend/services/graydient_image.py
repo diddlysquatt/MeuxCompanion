@@ -28,16 +28,19 @@ from backend.services.avatar_assets import (
 from backend.services.character import load_character
 from backend.services.config import ROOT_DIR, load_config
 from backend.services.llm import chat as llm_chat
+from backend.services.pirate_knowledge import infer_concept_category, relevant_knowledge
 
 GRAYDIENT_TIMEOUT_SECONDS = 45
 GRAYDIENT_DEFAULT_BASE_URL = "https://app.graydient.ai/api/v3"
 GRAYDIENT_RESULT_DIR = "data/pirate_results"
+GRAYDIENT_BRIGHT_SDXL_VAE = "GraydientPlatformAPI__bright-vae-xl"
 GRAYDIENT_NEGATIVE_PROMPT = (
     "different person, wrong gender, multiple people, duplicate person, twins, character sheet, turnaround sheet, "
     "split view, collage, repeated body, extra face, face-only closeup, heavy blush, low quality, bad anatomy, "
     "deformed hands, extra limbs, visible braces, metallic teeth, oversized teeth, exaggerated grin, scary smile, "
     "distorted mouth, text, watermark, blurry, censored, childlike proportions"
 )
+PIRATE_CONCEPT_TOKEN_RE = re.compile(r"<[A-Za-z0-9_.-]+(?::[-+]?\d+(?:\.\d+)?)?>")
 ANIME_CONCEPT_MARKERS = (
     # Anime / illustration SDXL families (substring-matched against the concept
     # token in the prompt). Current as of 2026-05: NoobAI (eps + v-pred),
@@ -49,7 +52,11 @@ ANIME_CONCEPT_MARKERS = (
     "noob",
     "vpred",
     "v-pred",
-    "wai",
+    # WAI anime tokens only — bare "wai" would substring-match "waist-up" and
+    # flip realistic prompts into the anime lane. <wai-real10-xl> is photoreal
+    # and intentionally NOT matched here.
+    "wai-nsfw",
+    "wai-ani",
     "hassaku",
     "prefect",
     "plantmilk",
@@ -69,7 +76,26 @@ ANIME_CONCEPT_MARKERS = (
     "pony7",
     "pony-v7",
 )
-SCORE_TAG_CONCEPT_MARKERS = ("noobai", "noob", "illustrious", "pony", "wai", "hassaku", "prefect")
+# Karras is only valid with exactly these samplers on Pirate Diffusion (per the
+# official samplers guide); with k_euler_a (ancestral) the /karras flag is a
+# silent no-op, so profiles must never pair k_euler_a with karras=True.
+KARRAS_COMPATIBLE_SAMPLERS = ("dpm2m", "upms", "k_euler", "heun")
+# score_9 prefills are a PONY-family convention only. Illustrious/NoobAI (incl.
+# WAI, Hassaku, One Obsession) take masterpiece/booru quality tags instead —
+# bare "pony"/"wai" substrings are intentionally avoided ("ponytail", "waist").
+SCORE_TAG_CONCEPT_MARKERS = (
+    "<pony",
+    "duelpony",
+    "ponyrealism",
+    "pony-realism",
+    "urpm-pony",
+    "ponymix",
+    "ponydiffusion",
+    "cyberrealpony",
+    "realcartoonpony",
+    "prefect4",
+    "prefect5",
+)
 VPRED_CONCEPT_MARKERS = (
     # V-prediction models (NoobAI v-pred line, e.g. <noobai135v3-xl>, and anything
     # explicitly tagged vpred). These MUST use plain Euler (not ancestral) and MUST
@@ -81,7 +107,7 @@ VPRED_CONCEPT_MARKERS = (
     "noobai135",
     "noobai-135",
 )
-SEMI_REAL_CONCEPT_MARKERS = ("realcartoon",)
+SEMI_REAL_CONCEPT_MARKERS = ("realcartoon", "nova3dcg", "nova-unreal", "photop0rn")
 SDXL_CONCEPT_MARKERS = ("<sdxl>", "sdxl")
 LIGHT_MODEL_MARKERS = (
     # Fast low-step models (Lightning / Turbo / Hyper / LCM / DMD): use dpm2m at
@@ -96,6 +122,41 @@ LIGHT_MODEL_MARKERS = (
     "lcm",
 )
 _JOB_WRITE_LOCK = threading.Lock()
+
+
+def _safe_pirate_vae(value: str | None) -> str:
+    clean = _collapse_spaces(value or "")
+    if not clean:
+        return ""
+    if re.match(r"^[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+$", clean):
+        return clean
+    return ""
+
+
+def _extract_pirate_concept_tokens(text: str | None) -> list[str]:
+    """Return ordered Pirate/Graydient angle-bracket concept tokens."""
+    tokens = [match.group(0) for match in PIRATE_CONCEPT_TOKEN_RE.finditer(str(text or ""))]
+    return list(dict.fromkeys(tokens))
+
+
+def _pirate_route_summary(prompt_summary: dict[str, Any]) -> dict[str, Any]:
+    profile = prompt_summary.get("render_profile") if isinstance(prompt_summary.get("render_profile"), dict) else {}
+    return {
+        "provider": "graydient",
+        "route": prompt_summary.get("route"),
+        "style": profile.get("style"),
+        "model_tokens": prompt_summary.get("model_tokens") or _extract_pirate_concept_tokens(str(prompt_summary.get("positive_prompt") or "")),
+        "sampler": profile.get("sampler"),
+        "steps": profile.get("steps"),
+        "guidance": profile.get("guidance"),
+        "karras": profile.get("karras"),
+        "nofix": profile.get("nofix"),
+        "clipskip": profile.get("clipskip"),
+        "vae": profile.get("vae"),
+        "images": prompt_summary.get("images"),
+        "size": prompt_summary.get("size"),
+        "reference_mode": prompt_summary.get("reference_mode") or "text_only",
+    }
 
 
 def _now_iso() -> str:
@@ -240,7 +301,7 @@ def _with_reference_upload_command(command: str, *, upload_name: str, positive_p
     prompt = _collapse_spaces(positive_prompt or re.sub(r"^/(?:render|edit)\s+", "", clean, flags=re.IGNORECASE))
     prompt = re.sub(r"\s*\[\[.*?\]\]\s*", " ", prompt)
     prompt = re.sub(
-        r"\s+/(?:size|steps|guidance|sampler|images|seed|clipskip):[^\s]+|\s+/(?:karras|nofix|parser:new)\b",
+        r"\s+/(?:size|steps|guidance|sampler|images|seed|clipskip|vae):[^\s]+|\s+/(?:karras|nofix|parser:new)\b",
         " ",
         prompt,
         flags=re.IGNORECASE,
@@ -255,25 +316,61 @@ def _with_reference_upload_command(command: str, *, upload_name: str, positive_p
     return _collapse_spaces(f"/edit {size_part}{prompt} /initimage:{upload_name}")
 
 
+PIRATE_ACTIVE_DISPLAY_STATUSES = {
+    "SUBMITTED",
+    "TELEGRAM_READY",
+    "TELEGRAM_SENT",
+    "TELEGRAM_WAITING",
+    "TELEGRAM_QUEUED",
+}
+
+
+def _job_updated_timestamp(record: dict[str, Any], path: Path) -> float:
+    for key in ("updated_at", "created_at"):
+        text = str(record.get(key) or "").strip()
+        if not text:
+            continue
+        if text.endswith("Z"):
+            text = f"{text[:-1]}+00:00"
+        try:
+            return datetime.fromisoformat(text).timestamp()
+        except ValueError:
+            continue
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def list_pirate_jobs(limit: int = 12, character_id: str | None = None) -> list[dict[str, Any]]:
     root = _result_root()
-    records: list[dict[str, Any]] = []
+    records: list[tuple[dict[str, Any], Path, float]] = []
     normalized_character_id = _normalize_character_id(character_id or "")
     for path in sorted((root / "jobs").glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
-        if len(records) >= limit:
-            break
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             continue
         if normalized_character_id and _job_character_id(record) != normalized_character_id:
             continue
+        records.append((record, path, _job_updated_timestamp(record, path)))
+
+    ordered = sorted(
+        records,
+        key=lambda item: (
+            str(item[0].get("status") or "").upper() not in PIRATE_ACTIVE_DISPLAY_STATUSES,
+            -item[2],
+        ),
+    )
+
+    visible: list[dict[str, Any]] = []
+    for record, path, _timestamp in ordered[: max(1, int(limit or 12))]:
         record["local_record"] = {
             "path": str(path),
             "assets": _capped_job_assets(record),
         }
-        records.append(_sanitize_response(record))
-    return records
+        visible.append(_sanitize_response(record))
+    return visible
 
 
 def _sanitize_response(value: Any) -> Any:
@@ -385,6 +482,28 @@ def _plain_unknown_slash_tokens(text: str) -> str:
 
     converted = re.sub(r"/([A-Za-z][A-Za-z0-9_-]*)(:?)(?=\b)", replace, str(text or ""))
     return re.sub(r"(?<=[A-Za-z0-9])<", " <", converted)
+
+
+def _strip_inline_negative_blocks(text: str) -> str:
+    """Remove user-supplied Pirate negative blocks from the positive prompt lane."""
+    clean = re.sub(r"\[\[.*?\]\]", " ", str(text or ""), flags=re.DOTALL)
+    return _collapse_spaces(clean).strip(" ,")
+
+
+def _strip_render_flags_from_positive(text: str) -> str:
+    """Keep render parameters out of the positive text; the builder owns them."""
+    clean = str(text or "")
+    clean = re.sub(r"^\s*/(?:render|more|remix)\b", " ", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"\s*/lpw\b", " ", clean, flags=re.IGNORECASE)
+    clean = re.sub(
+        r"\s+/(?:size|steps|guidance|sampler|images|seed|clipskip|strength|scale|vae|recipe|style):[^\s,]+",
+        " ",
+        clean,
+        flags=re.IGNORECASE,
+    )
+    clean = re.sub(r"\s+/(?:karras|nofix|parser:new|parser:old|parser)\b", " ", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"(?:\s*,\s*){2,}", ", ", clean)
+    return _collapse_spaces(clean).strip(" ,")
 
 
 def _strip_sensitive_prompt_bits(text: str) -> str:
@@ -533,11 +652,85 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
     # unless an explicit SD1.5-only marker is present.
     is_sd15 = any(marker in lowered for marker in ("sd15", "sd1.5", "<photon", "<epicphotogasm", "realcartoon-real"))
     realistic_clipskip = None if is_sd15 else 2
+    if "nova3dcg9" in lowered:
+        return {
+            "style": "semi_real",
+            "quality": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest, scenery",
+            "sampler": "k_euler_a",
+            # Karras is a no-op with k_euler_a (only dpm2m/upms/k_euler/heun
+            # honor it), so never emit the junk flag.
+            "karras": False,
+            "nofix": True,
+            "steps": 50,
+            "guidance": 2.0,
+            "clipskip": 2,
+            "vae": GRAYDIENT_BRIGHT_SDXL_VAE,
+        }
+    if "nova3dcg-illus" in lowered:
+        return {
+            "style": "anime",
+            "quality": "score_9, score_8_up, score_7_up, masterpiece, best quality, amazing quality, very aesthetic",
+            "sampler": "k_euler_a",
+            "karras": False,  # no-op with k_euler_a; see KARRAS_COMPATIBLE_SAMPLERS
+            "nofix": True,
+            "steps": 40,
+            "guidance": 4.0,
+            "clipskip": 2,
+            "vae": GRAYDIENT_BRIGHT_SDXL_VAE,
+        }
+    if "photop0rn" in lowered:
+        return {
+            "style": "semi_real",
+            "quality": "masterpiece, best quality, very aesthetic, absurdres, ultra detailed",
+            "sampler": "k_euler_a",
+            "karras": False,  # no-op with k_euler_a; see KARRAS_COMPATIBLE_SAMPLERS
+            "nofix": True,
+            "steps": 40,
+            "guidance": 4.0,
+            "clipskip": 2,
+            "vae": None,
+        }
+    if "ponyrealism" in lowered or "cyberrealpony" in lowered:
+        # Photoreal Pony merges: score tags + DPM2M Karras. CyberRealistic Pony
+        # is documented at CFG 5; PonyRealism stays at its known-good CFG 6.
+        return {
+            "style": "anime",
+            "quality": "score_9, score_8_up, score_7_up, masterpiece, best quality",
+            "sampler": "dpm2m",
+            "karras": True,
+            "nofix": False,
+            "steps": 30,
+            "guidance": 5.0 if "cyberrealpony" in lowered else 6.0,
+            "clipskip": 2,
+            "vae": None,
+        }
+    if any(marker in lowered for marker in ("wai-nsfw", "hassaku", "prefect")):
+        # Prefect Pony (prefect4/prefect5) keeps the Pony score-tag prefill;
+        # WAI/Hassaku (and prefect-ill*) are Illustrious and take the
+        # masterpiece/booru quality convention instead.
+        is_pony_prefect = "prefect4" in lowered or "prefect5" in lowered
+        return {
+            "style": "anime",
+            "quality": (
+                "score_9, score_8_up, score_7_up, masterpiece, best quality, amazing quality"
+                if is_pony_prefect
+                else "masterpiece, best quality, amazing quality, very aesthetic"
+            ),
+            "sampler": "k_euler_a",
+            "karras": False,
+            "nofix": True,
+            "steps": 30,
+            "guidance": 6.0,
+            "clipskip": 2,
+            "vae": None,
+        }
     if is_anime:
+        # Pony family → score_9 prefill; Illustrious/NoobAI → masterpiece/booru
+        # quality tags (score tags are a Pony convention and do nothing there).
         quality = (
             "score_9, score_8_up, score_7_up, masterpiece, best quality"
             if is_score_tagged
-            else "masterpiece, best quality, detailed"
+            else "masterpiece, best quality, amazing quality"
         )
         if is_vpred:
             # V-prediction lane: plain Euler (NOT ancestral), NO Karras, lower CFG.
@@ -552,6 +745,7 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
                 "steps": 30,
                 "guidance": 4.0,
                 "clipskip": 2,
+                "vae": None,
             }
         return {
             "style": "anime",
@@ -562,6 +756,7 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
             "steps": 28,
             "guidance": 5.0,
             "clipskip": 2,
+            "vae": None,
         }
     if is_light:
         return {
@@ -573,6 +768,7 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
             "steps": 10,
             "guidance": 2.0,
             "clipskip": realistic_clipskip,
+            "vae": None,
         }
     if is_semi_real:
         return {
@@ -583,7 +779,8 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
             "nofix": False,
             "steps": 30,
             "guidance": 6.0,
-            "clipskip": None,
+            "clipskip": 2,
+            "vae": None,
         }
     return {
         "style": "realistic",
@@ -596,6 +793,7 @@ def _pirate_render_profile(prompt: str) -> dict[str, Any]:
         # most lifelike at CFG ~3-5; 6+ "deep-fries" skin/eyes into the uncanny look.
         "guidance": 4.5,
         "clipskip": realistic_clipskip,
+        "vae": None,
     }
 
 
@@ -855,7 +1053,7 @@ def _sanitize_drafted_image_prompt(text: str) -> str:
     clean = re.sub(r"```$", "", clean).strip()
     clean = re.sub(r"^(?:positive\s+prompt|image\s+prompt|prompt)\s*[:\-]\s*", "", clean, flags=re.IGNORECASE)
     clean = re.sub(
-        r"/(?:render|edit|size|steps|guidance|sampler|karras|images|seed|parser|nofix|clipskip|project|initimage)(?::[^\s,]+)?",
+        r"/(?:render|edit|size|steps|guidance|sampler|karras|images|seed|parser|nofix|clipskip|vae|project|initimage)(?::[^\s,]+)?",
         "",
         clean,
         flags=re.IGNORECASE,
@@ -865,6 +1063,7 @@ def _sanitize_drafted_image_prompt(text: str) -> str:
     # would corrupt the prompt.
     clean = re.sub(r"--[a-z]+(?:\s+[\w:.\/]+)?", "", clean, flags=re.IGNORECASE)
     clean = _strip_sensitive_prompt_bits(clean)
+    clean = _strip_inline_negative_blocks(clean)
     clean = clean.replace("[secret omitted]", "")
     clean = _collapse_spaces(clean)
     return clean[:1200].strip(" ,.;")
@@ -907,21 +1106,36 @@ def draft_pirate_image_prompt(
     ]
     fallback = _collapse_spaces(", ".join(part for part in fallback_bits if part))
 
+    # On-demand Pirate Diffusion expertise: pull the 1-3 knowledge sections that
+    # match this request + selected model family so the drafted prompt follows
+    # family conventions (score tags for Pony, booru tags for Illustrious/NoobAI,
+    # natural language for Flux, photo phrasing for realistic SDXL...).
+    family_text = " ".join(part for part in [concept_text, lora_text, custom_lora_text, safe_style] if part)
+    knowledge_query = " ".join(part for part in [safe_request, safe_style, safe_framing, concept_text] if part)
+    pirate_knowledge_text = relevant_knowledge(knowledge_query, infer_concept_category(family_text))
+
+    system_content = (
+        "Draft one Pirate Diffusion positive image prompt. Return only the prompt text, no Markdown, no JSON, "
+        "no slash commands, no negative prompt, and no explanation. Do NOT use Midjourney-style flags such as "
+        "--ar, --v, --style, --q, or --no; Pirate Diffusion does not understand them. Lead with the correct "
+        "booru count tag for the subject: '1girl, solo' for a single woman, '1boy, solo' for a single man, "
+        "'2girls' / '1boy, 1girl' for two people, and so on. Write a CONCISE prompt and state each idea once "
+        "-- do NOT repeat single-subject phrases like 'solo', 'one person only', or 'single subject'. Use the "
+        "active character as the subject. Use public visual identity plus the recent conversation moment. Do not "
+        "mention API keys, local paths, private notes, raw memory, or hidden system instructions. Prefer medium, "
+        "waist-up, three-quarter, or full-body framing unless the user explicitly asks for a close-up. Keep "
+        "identity consistency explicit."
+    )
+    if pirate_knowledge_text:
+        system_content += (
+            "\n\nPirate Diffusion conventions for this request -- follow the section matching the selected "
+            "model family (tagging style, quality tags, what to avoid):\n" + pirate_knowledge_text
+        )
+
     messages = [
         {
             "role": "system",
-            "content": (
-                "Draft one Pirate Diffusion positive image prompt. Return only the prompt text, no Markdown, no JSON, "
-                "no slash commands, no negative prompt, and no explanation. Do NOT use Midjourney-style flags such as "
-                "--ar, --v, --style, --q, or --no; Pirate Diffusion does not understand them. Lead with the correct "
-                "booru count tag for the subject: '1girl, solo' for a single woman, '1boy, solo' for a single man, "
-                "'2girls' / '1boy, 1girl' for two people, and so on. Write a CONCISE prompt and state each idea once "
-                "-- do NOT repeat single-subject phrases like 'solo', 'one person only', or 'single subject'. Use the "
-                "active character as the subject. Use public visual identity plus the recent conversation moment. Do not "
-                "mention API keys, local paths, private notes, raw memory, or hidden system instructions. Prefer medium, "
-                "waist-up, three-quarter, or full-body framing unless the user explicitly asks for a close-up. Keep "
-                "identity consistency explicit."
-            ),
+            "content": system_content,
         },
         {
             "role": "user",
@@ -995,6 +1209,7 @@ def build_pirate_prompt(
     sampler: str | None = None,
     karras: bool | None = None,
     clipskip: int | None = None,
+    vae: str | None = None,
     images: int | None = None,
     reference_asset_id: str | None = None,
     append_identity: bool = False,
@@ -1011,8 +1226,9 @@ def build_pirate_prompt(
     steps_value = int(steps or settings.get("default_steps") or 30)
     guidance_value = float(guidance or settings.get("default_guidance") or 6)
     image_count = max(1, min(8, int(images or 1)))
-    user_request = _strip_sensitive_prompt_bits(request)
+    user_request = _strip_inline_negative_blocks(_strip_sensitive_prompt_bits(request))
     render_profile = _pirate_render_profile(user_request)
+    user_request = _strip_render_flags_from_positive(user_request)
     user_request = _harmonize_request_for_profile(user_request, str(render_profile["style"]))
     user_request = _harmonize_composition_terms(user_request)
     style_name = str(render_profile["style"])
@@ -1035,6 +1251,8 @@ def build_pirate_prompt(
     karras_part = " /karras" if karras_enabled else ""
     nofix_part = " /nofix" if nofix_enabled else ""
     clipskip_part = f" /clipskip:{clipskip_value}" if clipskip_value else ""
+    vae_value = _safe_pirate_vae(vae or render_profile.get("vae"))
+    vae_part = f" /vae:{vae_value}" if vae_value else ""
 
     composition = _composition_guidance(user_request, style_name)
     gender_anchor = str(character.get("gender_anchor") or "").strip()
@@ -1085,7 +1303,7 @@ def build_pirate_prompt(
     api_positive = _join_unique_prompt_clauses([quality_prefix, positive])
     api_prompt = (
         f"{api_positive} "
-        f"[[{negative}]] /size:{size_value} /steps:{steps_value} /guidance:{guidance_value:g} "
+        f"[[{negative}]] /size:{size_value}{vae_part} /steps:{steps_value} /guidance:{guidance_value:g} "
         f"/sampler:{sampler_value}{karras_part}{nofix_part}{clipskip_part} /images:{image_count}"
     )
     if workflow_id == "any2real":
@@ -1094,7 +1312,7 @@ def build_pirate_prompt(
         telegram_command = f"/workflow /run:zimage-turbo /size:{size_value} /seed:{uuid.uuid4().int % 900000 + 100000} /images:{image_count} {positive}"
     elif route_name in {"pie", "pie_anime", "pony_pie"}:
         telegram_command = (
-            f"/render /size:{size_value} /sampler:k_euler_a /guidance:4.0 /images:{image_count} /parser:new "
+            f"/render /size:{size_value}{vae_part} /sampler:k_euler_a /guidance:4.0 /images:{image_count} /parser:new "
             f"/nofix /steps:30 /clipskip:2 /karras score_9, score_8_up, score_7_up, high quality, "
             f"masterpiece, ultra-high-definition, {positive} <psytrip3-xl> "
             f"<conceptpony-background-xl:1.0> <hyperrealistic-detail-xl:0.2> "
@@ -1136,6 +1354,7 @@ def build_pirate_prompt(
         "telegram_command": telegram_command,
         "positive_prompt": positive,
         "negative_prompt": negative,
+        "model_tokens": _extract_pirate_concept_tokens(positive),
         "size": size_value,
         "reference_size": reference_size,
         "images": image_count,
@@ -1145,6 +1364,7 @@ def build_pirate_prompt(
             "karras": karras_enabled,
             "nofix": nofix_enabled,
             "clipskip": clipskip_value,
+            "vae": vae_value or None,
             "steps": steps_value,
             "guidance": guidance_value,
         },
@@ -1173,6 +1393,9 @@ def submit_pirate_render(
     tags: list[str] | None = None,
     slot: str | None = None,
     kind: str = "base",
+    expression_key: str | None = None,
+    expression_variant_of: str | None = None,
+    talk_variant: bool = False,
     reference_asset_id: str | None = None,
     route: str | None = None,
     size: str | None = None,
@@ -1181,6 +1404,7 @@ def submit_pirate_render(
     sampler: str | None = None,
     karras: bool | None = None,
     clipskip: int | None = None,
+    vae: str | None = None,
     images: int | None = None,
     postprocess_command: str | None = None,
     append_identity: bool = False,
@@ -1203,10 +1427,11 @@ def submit_pirate_render(
             "telegram_command": safe_command,
             "positive_prompt": safe_command,
             "negative_prompt": "",
+            "model_tokens": _extract_pirate_concept_tokens(safe_command),
             "size": size or "",
             "reference_size": "",
             "images": max(1, min(8, int(images or 1))),
-            "render_profile": {"style": "raw", "sampler": sampler or "", "karras": bool(karras), "nofix": False, "clipskip": clipskip, "steps": steps or 0, "guidance": guidance or 0},
+            "render_profile": {"style": "raw", "sampler": sampler or "", "karras": bool(karras), "nofix": False, "clipskip": clipskip, "vae": _safe_pirate_vae(vae) or None, "steps": steps or 0, "guidance": guidance or 0},
             "reference_asset": None,
             "reference_mode": "text_only",
             "warnings": [] if settings.get("has_api_key") else ["missing_provider_key"],
@@ -1224,6 +1449,7 @@ def submit_pirate_render(
             sampler=sampler,
             karras=karras,
             clipskip=clipskip,
+            vae=vae,
             images=images,
             reference_asset_id=reference_asset_id,
             append_identity=append_identity,
@@ -1240,9 +1466,18 @@ def submit_pirate_render(
             "telegram_command": prompt_summary["telegram_command"],
             "character_id": prompt_summary["character_id"],
             "nsfw": bool(nsfw),
+            "route": prompt_summary["route"],
+            "style": prompt_summary["render_profile"]["style"],
+            "size": prompt_summary["size"],
+            "positive_prompt": prompt_summary["positive_prompt"],
+            "negative_prompt": prompt_summary["negative_prompt"],
+            "model_tokens": prompt_summary.get("model_tokens") or [],
             "tags": tags or ["pirate", "draft"],
             "slot": slot or "fullbody",
             "kind": kind,
+            "expression_key": expression_key,
+            "expression_variant_of": expression_variant_of,
+            "talk_variant": bool(talk_variant),
             "reference_asset_id": reference_asset_id,
             "reference_upload_name": (prompt_summary.get("reference_asset") or {}).get("telegram_upload_name"),
             "postprocess_command": postprocess_command,
@@ -1251,13 +1486,20 @@ def submit_pirate_render(
             "guidance": prompt_summary["render_profile"]["guidance"],
             "karras": prompt_summary["render_profile"]["karras"],
             "clipskip": prompt_summary["render_profile"]["clipskip"],
+            "vae": prompt_summary["render_profile"].get("vae"),
             "images": prompt_summary["images"],
+            "reference_mode": prompt_summary.get("reference_mode") or "text_only",
+            "render_profile": prompt_summary["render_profile"],
+            "route_summary": _pirate_route_summary(prompt_summary),
             "metadata": {
                 "client": {
                     "character_id": prompt_summary["character_id"],
                     "tags": tags or [],
                     "slot": slot,
                     "kind": kind,
+                    "expression_key": expression_key,
+                    "expression_variant_of": expression_variant_of,
+                    "talk_variant": bool(talk_variant),
                     "images": prompt_summary["images"],
                     "postprocess_command": postprocess_command,
                 }
@@ -1265,6 +1507,9 @@ def submit_pirate_render(
         },
         "assets": [],
     }
+    record["reference_mode"] = prompt_summary.get("reference_mode") or "text_only"
+    if prompt_summary.get("raw"):
+        record["raw"] = True
     if reference_asset_id and record["request"].get("reference_upload_name"):
         record["request"]["reference_workflow"] = "edit-initimage"
         record["request"]["reference_size"] = prompt_summary.get("reference_size") or prompt_summary.get("size")
@@ -1472,6 +1717,9 @@ def import_pirate_result_asset(
     tags: list[str] | None = None,
     slot: str | None = None,
     kind: str = "base",
+    expression_key: str | None = None,
+    expression_variant_of: str | None = None,
+    talk_variant: bool = False,
     asset_index: int = 0,
     prefer_best: bool = True,
     allow_preview: bool = False,
@@ -1534,6 +1782,9 @@ def import_pirate_result_asset(
         "seed": None,
         "parent_asset_id": None,
         "graydient_job_id": job_id,
+        "expression_key": expression_key,
+        "expression_variant_of": expression_variant_of,
+        "talk_variant": bool(talk_variant),
     }
     saved = _save_asset_record(record_asset)
     record["imported_asset_id"] = saved["id"]

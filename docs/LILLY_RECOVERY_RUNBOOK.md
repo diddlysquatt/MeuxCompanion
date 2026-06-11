@@ -104,9 +104,9 @@ Use Look Studio first:
 
 Known backend failure reasons from `backend/api/avatar.py`:
 
-- `missing_provider_key`: open Look Studio Settings -> Provider token and paste the missing FAL key, or switch to a configured endpoint.
-- `invalid_provider_endpoint`: check the image endpoint format. Current Look Studio presets should use `fal-ai/...` endpoints until RunPod is funded and wired.
-- `unsupported_provider`: choose a supported FAL or RunPod endpoint.
+- `missing_provider_key`: open Look Studio Settings -> Pirate / Graydient token and paste the Graydient API token, or use the Telegram bridge path.
+- `invalid_provider_endpoint`: check the image endpoint format. Current Look Studio presets should use `graydient:render` or `graydient:skill`.
+- `unsupported_provider`: choose a supported Pirate / Graydient endpoint.
 - `missing_source_image`: pick a repaired library image with a saved source URL, or generate a fresh base portrait before editing.
 - `no_image_returned`: retry with a simpler prompt or switch provider endpoints.
 - `image_validation_failed`: open Repair. The broken image should be hidden for review instead of becoming active.
@@ -130,7 +130,7 @@ Provider ownership:
 - Generated TTS: Rail -> Voice -> Generated TTS Provider.
 - Live voice: Rail -> Voice -> Live Voice.
 - Image generation: Look Studio -> Settings -> Image Provider and Provider tokens.
-- RunPod and debug provider health: Rail -> Advanced.
+- Pirate / Graydient and debug provider health: Look Studio Settings and Rail -> Advanced.
 
 Use `Copy Config JSON` only from the Advanced rail. It is intended to copy a sanitized config with provider keys masked.
 

@@ -233,7 +233,7 @@ async function installChatMock(page) {
 }
 
 async function installProviderMocks(page) {
-  const calls = { tts: 0, generateBase: 0 };
+  const calls = { tts: 0, generateBase: 0, pirateJobs: 0, pirateImports: 0, pirateJobRecord: null, lastPirateJobBody: null };
 
   await page.addInitScript(() => {
     const resolved = () => Promise.resolve();
@@ -261,29 +261,150 @@ async function installProviderMocks(page) {
       return;
     }
     calls.generateBase += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        asset: null,
+        moved: true,
+        reason: "generation_moved_to_chat",
+        detail: "Legacy avatar generation should not be called by the Pirate-only UI.",
+      }),
+    });
+  });
+
+  await page.route("**/api/image/pirate/jobs**", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ jobs: calls.pirateJobRecord ? [calls.pirateJobRecord] : [] }),
+      });
+      return;
+    }
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    calls.pirateJobs += 1;
     const body = route.request().postDataJSON();
+    calls.lastPirateJobBody = body;
+    const now = new Date().toISOString();
+    const modelTokens = Array.from(new Set(String(body?.prompt || "").match(/<[A-Za-z0-9_.-]+(?::[-+]?\d+(?:\.\d+)?)?>/g) || ["<nova3dcg9-xl>"]));
+    const makeSvg = (label, fill) =>
+      `data:image/svg+xml;utf8,${encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="864" height="1152" viewBox="0 0 864 1152"><defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="${fill}"/><stop offset="1" stop-color="#121827"/></linearGradient></defs><rect width="864" height="1152" fill="url(#g)"/><circle cx="432" cy="330" r="150" fill="rgba(255,255,255,.18)"/><rect x="220" y="520" width="424" height="390" rx="96" fill="rgba(255,255,255,.14)"/><text x="432" y="1010" text-anchor="middle" fill="white" font-family="Arial" font-size="54" font-weight="700">${label}</text></svg>`,
+      )}`;
+    calls.pirateJobRecord = {
+      id: "smoke_pirate_job",
+      status: "TELEGRAM_COMPLETE",
+      kind: body?.kind || "base",
+      prompt: body?.prompt || "smoke Pirate prompt",
+      created_at: now,
+      updated_at: now,
+      request: {
+        prompt: body?.prompt || "smoke Pirate prompt",
+        telegram_command: `/render /lpw ${(modelTokens[0] || "<nova3dcg9-xl>")} smoke Pirate prompt /images:${body?.images || 2}`,
+        character_id: body?.character_id || "jane",
+        route: body?.route || "render",
+        style: "semi_real",
+        size: body?.size || "1024x1024",
+        positive_prompt: body?.prompt || "smoke Pirate prompt",
+        negative_prompt: "low quality",
+        model_tokens: modelTokens,
+        tags: body?.tags || ["chat-request", "pirate"],
+        slot: body?.slot || "fullbody",
+        kind: body?.kind || "base",
+        sampler: body?.sampler || "dpm2m",
+        steps: body?.steps || 30,
+        guidance: body?.guidance || 4.5,
+        karras: body?.karras !== false,
+        clipskip: body?.clipskip ?? 2,
+        vae: body?.vae || null,
+        images: body?.images || 2,
+        reference_mode: body?.reference_asset_id ? "telegram_upload_initimage" : "text_only",
+        render_profile: {
+          style: "semi_real",
+          sampler: body?.sampler || "k_euler_a",
+          steps: body?.steps || 50,
+          guidance: body?.guidance || 2,
+          karras: body?.karras !== false,
+          nofix: true,
+          clipskip: body?.clipskip ?? 2,
+          vae: body?.vae || null,
+        },
+        route_summary: {
+          provider: "graydient",
+          route: body?.route || "render",
+          style: "semi_real",
+          model_tokens: modelTokens,
+          sampler: body?.sampler || "k_euler_a",
+          steps: body?.steps || 50,
+          guidance: body?.guidance || 2,
+          karras: body?.karras !== false,
+          nofix: true,
+          clipskip: body?.clipskip ?? 2,
+          vae: body?.vae || null,
+          images: body?.images || 2,
+          size: body?.size || "1024x1024",
+          reference_mode: body?.reference_asset_id ? "telegram_upload_initimage" : "text_only",
+        },
+      },
+      local_record: {
+        assets: [
+          {
+            local_url: makeSvg("Pirate 1", "#a855f7"),
+            width: 864,
+            height: 1152,
+            quality_status: "usable",
+            quality_warnings: [],
+            source: "telegram",
+          },
+          {
+            local_url: makeSvg("Pirate 2", "#06b6d4"),
+            width: 864,
+            height: 1152,
+            quality_status: "usable",
+            quality_warnings: [],
+            source: "telegram",
+          },
+        ],
+      },
+      telegram: { bot_username: "piratediffusion_bot", sent_message_id: 42, sent_at: now },
+    };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(calls.pirateJobRecord),
+    });
+  });
+
+  await page.route("**/api/image/pirate/jobs/*/import", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    calls.pirateImports += 1;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         asset: {
-          id: "smoke_generated_asset",
-          character_id: body?.character_id || "lilly",
+          id: `smoke_import_${calls.pirateImports}`,
+          character_id: "jane",
           kind: "base",
-          provider: "smoke",
-          model: "smoke/mock-image-model",
-          prompt: body?.prompt || "browser smoke image",
-          tags: body?.tags || ["smoke", "portrait"],
-          category: "canonical",
-          slot: body?.slot || "fullbody",
+          provider: "pirate-smoke",
+          model: "graydient:telegram",
+          prompt: "smoke Pirate prompt",
+          tags: ["chat-request", "pirate", "draft"],
+          category: "casual",
+          slot: "fullbody",
           is_primary: false,
-          source_url: "smoke://generated/avatar.webp",
-          local_url: "/generated/avatar/lilly/smoke-generated.webp",
-          local_path: "smoke-generated.webp",
+          source_url: "smoke://pirate/import.png",
+          local_url: "/generated/avatar/jane/smoke-pirate-import.png",
+          local_path: "smoke-pirate-import.png",
           image_usable: true,
           image_status: "ok",
-          expression_variants: {},
-          talk_variants: {},
         },
       }),
     });
@@ -382,6 +503,98 @@ async function runChatComposerSmoke(page) {
   return { replyCount, afterRapidSubmitReplyCount };
 }
 
+async function runPirateImageMenuSmoke(page, mockCalls) {
+  const imageButton = page.getByRole("button", { name: "Create an image" }).last();
+  await imageButton.scrollIntoViewIfNeeded();
+  await imageButton.click();
+  await waitForBodyTextPattern(page, "MODEL\\s*&\\s*FINISH|Model\\s*&\\s*finish", 10000);
+  await waitForBodyTextPattern(page, "EXTRA CONCEPT STACK|Extra concept stack|EXTRA LORA STACK|Extra LoRA stack", 10000);
+  await waitForBodyTextPattern(page, "EXACT COMMAND|Exact command", 10000);
+
+  const menuState = await page.evaluate(() => {
+    const selects = Array.from(document.querySelectorAll("select")).map((select) =>
+      Array.from(select.options).map((option) => option.textContent?.trim() || "")
+    );
+    const flat = selects.flat();
+    return {
+      hasRealVis: flat.includes("RealVis 5"),
+      hasNova3dcg: flat.includes("Nova 3DCG 9"),
+      hasPhotop0rn3: flat.includes("PhotoP0rn 3"),
+      hasWai12: flat.includes("WAI-NSFW Illustrious 12"),
+      hasPrefect5: flat.includes("Prefect Pony 5"),
+      hasHassakuIll12: flat.includes("Hassaku Illustrious 1.2"),
+      hasBrightVae: flat.includes("Bright VAE (SDXL)"),
+      hasEightImages: flat.includes("8 images"),
+      hasPhotoDetailStack: flat.some((label) => label.includes("Photo detail stack")),
+      // 2026-06-10: Lustify/bigASP/BigLust were live-verified and are now
+      // tokened (visible). The still-tokenless research entries must stay hidden.
+      hasLustify: flat.some((label) => /Lustify v7/i.test(label)),
+      tokenlessResearchVisible: flat.some((label) => /Country Western 2\.0|RealVis 5 Lightning|Pony Diffusion V7 base/i.test(label)),
+    };
+  });
+  assert(menuState.hasRealVis, "Pirate image menu should expose confirmed RealVis model option.");
+  assert(menuState.hasNova3dcg, "Pirate image menu should expose confirmed Nova 3DCG 9 model option.");
+  assert(menuState.hasPhotop0rn3, "Pirate image menu should expose confirmed PhotoP0rn 3 model option.");
+  assert(menuState.hasWai12, "Pirate image menu should expose confirmed WAI-NSFW Illustrious 12 model option.");
+  assert(menuState.hasPrefect5, "Pirate image menu should expose confirmed Prefect Pony 5 model option.");
+  assert(menuState.hasHassakuIll12, "Pirate image menu should expose confirmed Hassaku Illustrious 1.2 model option.");
+  assert(menuState.hasBrightVae, "Pirate image menu should expose the Bright SDXL VAE override.");
+  assert(menuState.hasEightImages, "Pirate image menu should allow up to 8 images.");
+  assert(menuState.hasPhotoDetailStack, "Pirate image menu should expose compatible LoRA/helper options.");
+  assert(menuState.hasLustify, "Pirate image menu should expose the live-verified Lustify v7 model option.");
+  assert(!menuState.tokenlessResearchVisible, "Pirate image menu should hide researched concepts without confirmed tokens.");
+
+  async function selectModelByVisibleLabel(label) {
+    await page.locator('select[aria-label="Pirate image model"]').selectOption({ label });
+    await page.waitForTimeout(120);
+  }
+
+  async function readExtraConceptOptions() {
+    return page.evaluate(() => {
+      const helperSelect = document.querySelector('select[aria-label="Pirate helper concept stack"]');
+      return helperSelect ? Array.from(helperSelect.options).map((option) => option.textContent?.trim() || "") : [];
+    });
+  }
+
+  await selectModelByVisibleLabel("Prefect Pony 5");
+  const ponyHelperOptions = await readExtraConceptOptions();
+  assert(ponyHelperOptions.some((label) => label.includes("Anime polish stack")), "Pony models should expose anime-compatible helper tokens.");
+  assert(!ponyHelperOptions.some((label) => label.includes("Photo detail stack")), "Pony models should not offer photo-detail helper tokens.");
+
+  await selectModelByVisibleLabel("NoobAI 1.35 v3");
+  const noobHelperOptions = await readExtraConceptOptions();
+  assert(noobHelperOptions.some((label) => label.includes("NoobAI detailer")), "NoobAI models should expose the NoobAI-specific helper.");
+  assert(!noobHelperOptions.some((label) => label.includes("Photo detail stack")), "NoobAI models should not offer photo-detail helper tokens.");
+
+  await selectModelByVisibleLabel("Nova 3DCG 9");
+
+  await page.getByRole("button", { name: "Generate Pirate image from chat" }).click();
+  await page.waitForTimeout(500);
+  assert(mockCalls.pirateJobs > 0, "Pirate image menu Generate should POST /api/image/pirate/jobs.");
+  assert(mockCalls.lastPirateJobBody?.vae === "GraydientPlatformAPI__bright-vae-xl", "Nova default should send the Bright SDXL VAE override.");
+  assert(mockCalls.lastPirateJobBody?.sampler === "k_euler_a", "Nova default should send Euler A.");
+  assert(mockCalls.lastPirateJobBody?.guidance === 2, "Nova default should send low CFG 2.");
+  await waitForBodyTextPattern(page, "PROMPT\\s+SENT|Prompt\\s+sent", 10000);
+  await waitForBodyText(page, "Ready", 10000);
+  await waitForBodyText(page, "<nova3dcg9-xl>", 10000);
+  await waitForBodyText(page, "VAE bright-vae-xl", 10000);
+  // 2026-06: Karras is a no-op with Euler A, so the Nova profile no longer
+  // emits it — the job card must show plain k_euler_a without "+ Karras".
+  await waitForBodyText(page, "k_euler_a", 10000);
+  const novaShowsKarras = await page.evaluate(() => /k_euler_a \+ Karras/i.test(document.body?.innerText || ""));
+  assert(!novaShowsKarras, "Nova job card should not advertise Karras with Euler A (bot ignores it).");
+  await waitForBodyText(page, "50 steps", 10000);
+  await waitForBodyText(page, "CFG 2", 10000);
+  const imageButtons = page.getByRole("button", { name: /Open Pirate Diffusion result 1/i });
+  await imageButtons.first().waitFor({ state: "visible", timeout: 10000 });
+  await imageButtons.first().click();
+  await waitForBodyTextPattern(page, "GENERATED\\s+IMAGE|Generated\\s+image", 10000);
+  await waitForBodyText(page, "Full-quality image is ready", 10000);
+  await waitForBodyText(page, "Save to library", 10000);
+  await page.getByRole("button", { name: /^Close$/i }).last().click();
+  return { ...menuState, inlineJobCardOpened: true, pirateJobCalls: mockCalls.pirateJobs };
+}
+
 async function acceptAdultGateIfPresent(page) {
   const gateButton = page.locator("button").filter({ hasText: /I\s*AM\s*18\+/i }).first();
   try {
@@ -426,7 +639,7 @@ async function runWardrobeSmoke(page, mockCalls) {
   await waitForBodyTextPattern(page, "Expression Board");
   await waitForBodyTextPattern(page, "Pack state");
   await waitForBodyTextPattern(page, "Next Job Will Send");
-  await waitForBodyTextPattern(page, "Drafts");
+  await waitForBodyTextPattern(page, "Drafts|DRAFT|Base sets");
   await waitForBodyTextPattern(page, "Owned by|Owner unknown|Compatible|Review owner|No looks in this category yet");
   const ownershipChipCount = await page.getByText(/Owned by|Owner unknown|Copied from|Compatible|Review owner/i).count();
   const bodyText = await visibleBodyText(page);
@@ -439,6 +652,18 @@ async function runWardrobeSmoke(page, mockCalls) {
     !bodyText.includes("Lilly's canonical portrait") || /Character:\s*Lilly/i.test(bodyText),
     "Look Studio should not show Lilly's canonical prompt while another character is active.",
   );
+  await page.getByText("Generation Setup", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+  const lookStudioModelSelect = page.locator('select[aria-label="Look Studio Pirate image model"]');
+  await lookStudioModelSelect.waitFor({ state: "visible", timeout: 10000 });
+  const lookStudioModelState = await lookStudioModelSelect.evaluate((select) => ({
+    value: select.value,
+    labels: Array.from(select.options).map((option) => option.textContent?.trim() || ""),
+  }));
+  assert(lookStudioModelState.value === "nova3dcg9", `Look Studio should default to Nova 3DCG 9, saw ${lookStudioModelState.value}.`);
+  assert(lookStudioModelState.labels.includes("Nova 3DCG 9"), "Look Studio model selector should expose Nova 3DCG 9.");
+  assert(lookStudioModelState.labels.includes("PhotoP0rn 3"), "Look Studio model selector should expose PhotoP0rn 3.");
+  const setupText = await page.locator("section").filter({ hasText: "Generation Setup" }).first().innerText();
+  assert(setupText.includes("<nova3dcg9-xl>"), "Look Studio Next Job summary should show the selected Pirate model token.");
   if (bodyText.toLowerCase().includes("look library") || bodyText.toLowerCase().includes("look packs")) {
     await page.waitForFunction(
       () => /(?:^|\n)\s*(?:Saved\s+)?Look Packs\s*(?:\n|$)/i.test(document.body?.innerText || ""),
@@ -515,7 +740,7 @@ async function runCharacterLibrarySmoke(page) {
   const openLibraryButton = page.getByRole("button", { name: /Open Library/i }).first();
   await openLibraryButton.waitFor({ state: "visible", timeout: 10000 });
   await openLibraryButton.click();
-  await waitForBodyText(page, "Character Library", 10000);
+  await waitForBodyText(page, "MY ROSTER", 10000);
   await waitForBodyText(page, "CHARACTERS", 10000);
   await page.getByRole("button", { name: /Edit Dossier/i }).waitFor({ state: "visible", timeout: 10000 });
   await page.getByRole("button", { name: /Edit Dossier/i }).click();
@@ -623,10 +848,12 @@ async function main() {
     );
 
     summary.chat = await runChatComposerSmoke(page);
+    summary.pirateImageMenu = await runPirateImageMenuSmoke(page, mockCalls);
     summary.characterLibrary = await runCharacterLibrarySmoke(page);
     summary.providers = await runProviderSmoke(page, mockCalls);
     summary.renderer = await runRendererSmoke(page, args.skipRendererToggle);
     summary.wardrobe = await runWardrobeSmoke(page, mockCalls);
+    assert(mockCalls.generateBase === 0, `Pirate-only smoke should not call /api/avatar/generate-base; saw ${mockCalls.generateBase}.`);
 
     await page.screenshot({ path: screenshotPath, fullPage: true });
 

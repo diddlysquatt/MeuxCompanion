@@ -138,6 +138,41 @@ class GraydientImageTests(unittest.TestCase):
             self.assertEqual(result["request"]["postprocess_command"], "/download")
             self.assertNotIn("api_key", str(result).lower())
 
+    def test_raw_command_submit_preserves_user_negative_block_but_strips_secrets(self):
+        raw_command = (
+            "/render /lpw <realvis5-xl> Jane in a neon room "
+            "[[low quality, watermark]] /size:1024x1024 /steps:30 /sampler:dpm2m "
+            "sk_1234567890abcdef1234567890abcdef"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(
+                graydient_image,
+                "load_config",
+                return_value={
+                    "graydient": {
+                        "api_key": "",
+                        "result_dir": tmpdir,
+                        "mode": "api",
+                    }
+                },
+            ), patch.object(graydient_image, "load_character", return_value={"id": "jane", "name": "Jane"}):
+                result = graydient_image.submit_pirate_render(
+                    prompt="ignored natural prompt",
+                    character_id="jane",
+                    raw_command=raw_command,
+                    images=2,
+                    auto_send=False,
+                )
+
+        command = result["request"]["telegram_command"]
+        self.assertIn("[[low quality, watermark]]", command)
+        self.assertIn("/sampler:dpm2m", command)
+        self.assertIn("/size:1024x1024", command)
+        self.assertNotIn("sk_123456", command)
+        self.assertIn("[secret omitted]", command)
+        self.assertTrue(result["raw"])
+        self.assertEqual(result["request"]["images"], 2)
+
     def test_sfw_pirate_prompt_softens_adult_visual_notes(self):
         character = {
             "id": "jane",
@@ -215,6 +250,42 @@ class GraydientImageTests(unittest.TestCase):
         self.assertIn("/sampler:k_euler_a", command)
         self.assertIn("/steps:30", command)
         self.assertIn("/guidance:5.5", command)
+        self.assertIn("/clipskip:2", command)
+        self.assertNotIn("/karras", command)
+        self.assertEqual(prompt["render_profile"]["sampler"], "k_euler_a")
+        self.assertFalse(prompt["render_profile"]["karras"])
+
+    def test_western_cartoon2_explicit_defaults_flow_through(self):
+        # Western Cartoon 2.0 (<western-cartoon2-xl>, Event Horizon Cartoon,
+        # Illustrious) ships frontend render defaults of Euler A / 28 steps /
+        # CFG 4 / clipskip 2 (creator range: Euler a, 20-30 steps, CFG 3-5).
+        # The backend has no marker for this token, so the explicit args from
+        # the frontend catalog must win over any inferred profile.
+        character = {
+            "id": "jane",
+            "name": "Jane",
+            "visual_notes": "brunette, expressive eyes",
+            "adult_confirmed": True,
+        }
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
+                character_id="jane",
+                request="<western-cartoon2-xl> expressive cartoon portrait, bold lineart",
+                sampler="k_euler_a",
+                steps=28,
+                guidance=4,
+                karras=False,
+                clipskip=2,
+            )
+
+        command = prompt["telegram_command"]
+        self.assertIn("<western-cartoon2-xl>", command)
+        self.assertIn("/sampler:k_euler_a", command)
+        self.assertIn("/steps:28", command)
+        self.assertIn("/guidance:4", command)
         self.assertIn("/clipskip:2", command)
         self.assertNotIn("/karras", command)
         self.assertEqual(prompt["render_profile"]["sampler"], "k_euler_a")
@@ -380,7 +451,56 @@ class GraydientImageTests(unittest.TestCase):
         self.assertIn("PIE <pony>", command)
         self.assertIn("semi real <pony> <honeycomb> portrait", command)
         self.assertIn("/size:1024x1024", command)
-        self.assertIn("/karras", command)
+        # User-typed render flags are stripped from the positive lane; the model
+        # profile owns Karras. Pony/anime defaults intentionally keep it off.
+        self.assertNotIn("/karras", command)
+
+    def test_pirate_prompt_strips_user_negative_block_and_render_flags_from_positive(self):
+        character = {
+            "id": "jane",
+            "name": "Jane",
+            "avatar_prompt": "confirmed adult brunette, natural expression",
+            "adult_confirmed": True,
+        }
+        noisy_request = (
+            "/render /lpw <realvis5-xl>, full body, garden courtyard, soft daylight "
+            "[[different person, wrong gender, face-only closeup, watermark]] "
+            "/size:512x512 /steps:100 /guidance:13 /sampler:k_euler_a /images:12 /nofix /parser:new /karras"
+        )
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                append_identity=True,
+                character_id="jane",
+                request=noisy_request,
+                route="render",
+                sampler="dpm2m",
+                steps=30,
+                guidance=4.5,
+                karras=True,
+                images=4,
+            )
+
+        command = prompt["telegram_command"]
+        positive = command.split("[[", 1)[0]
+        negative_tail = command.split("[[", 1)[1]
+        self.assertEqual(command.count("[["), 1)
+        self.assertNotIn("/lpw <realvis5-xl>, /size", command)
+        self.assertNotIn("/steps:100", positive)
+        self.assertNotIn("/guidance:13", positive)
+        self.assertNotIn("/sampler:k_euler_a", positive)
+        self.assertNotIn("/images:12", positive)
+        self.assertNotIn("/parser:new", positive)
+        self.assertNotIn("different person", positive)
+        self.assertNotIn("wrong gender", positive)
+        self.assertIn("<realvis5-xl>", positive)
+        self.assertIn("garden courtyard", positive)
+        self.assertIn("/sampler:dpm2m", command)
+        self.assertIn("/steps:30", command)
+        self.assertIn("/guidance:4.5", command)
+        self.assertIn("/images:4", command)
+        self.assertIn("bad anatomy", negative_tail.lower())
 
     def test_pirate_prompt_supports_up_to_eight_images(self):
         character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette"}
@@ -418,7 +538,10 @@ class GraydientImageTests(unittest.TestCase):
             )
 
         command = prompt["telegram_command"]
-        self.assertIn("score_9, score_8_up, score_7_up", command)
+        # Illustrious takes masterpiece/booru quality tags; score_9 prefills are
+        # a Pony-only convention (2026-06 research).
+        self.assertIn("masterpiece, best quality, amazing quality", command)
+        self.assertNotIn("score_9", command)
         self.assertIn("/sampler:k_euler_a", command)
         self.assertIn("/steps:28", command)
         self.assertIn("/guidance:5", command)
@@ -459,6 +582,171 @@ class GraydientImageTests(unittest.TestCase):
         self.assertEqual(prompt["render_profile"]["sampler"], "k_euler")
         self.assertFalse(prompt["render_profile"]["karras"])
 
+    def test_nova3dcg9_uses_bright_vae_and_known_good_defaults(self):
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "adult_confirmed": True}
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="jane",
+                request="<nova3dcg9-xl> adult arcade character, three-quarter pose",
+                nsfw=True,
+                route="render",
+                images=6,
+            )
+
+        command = prompt["telegram_command"]
+        self.assertIn("<nova3dcg9-xl>", command)
+        self.assertIn("/vae:GraydientPlatformAPI__bright-vae-xl", command)
+        self.assertIn("/sampler:k_euler_a", command)
+        self.assertIn("/steps:50", command)
+        self.assertIn("/guidance:2", command)
+        # Karras is only honored by dpm2m/upms/k_euler/heun; with k_euler_a it
+        # is a silent no-op, so the junk flag is no longer emitted.
+        self.assertNotIn("/karras", command)
+        self.assertIn("/nofix", command)
+        self.assertIn("/clipskip:2", command)
+        self.assertIn("/images:6", command)
+        self.assertEqual(prompt["render_profile"]["style"], "semi_real")
+        self.assertEqual(prompt["render_profile"]["vae"], "GraydientPlatformAPI__bright-vae-xl")
+
+    def test_current_wai_hassaku_prefect_tokens_use_confirmed_anime_profile(self):
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "adult_confirmed": True}
+
+        for token in ("<wai-nsfw12-ill-xl>", "<hassaku-ill12-xl>", "<prefect5-xl>"):
+            with self.subTest(token=token), patch.object(
+                graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}
+            ), patch.object(graydient_image, "load_character", return_value=character):
+                prompt = graydient_image.build_pirate_prompt(
+                    character_id="jane",
+                    request=f"{token} studio character portrait",
+                    nsfw=True,
+                    route="render",
+                )
+
+            command = prompt["telegram_command"]
+            self.assertIn(token, command)
+            if token == "<prefect5-xl>":
+                # Prefect Pony keeps the Pony score-tag prefill.
+                self.assertIn("score_9, score_8_up, score_7_up", command)
+            else:
+                # WAI/Hassaku are Illustrious: masterpiece tags, no score tags.
+                self.assertIn("masterpiece, best quality, amazing quality", command)
+                self.assertNotIn("score_9", command)
+            self.assertIn("/sampler:k_euler_a", command)
+            self.assertIn("/steps:30", command)
+            self.assertIn("/guidance:6", command)
+            self.assertIn("/clipskip:2", command)
+            self.assertIn("/nofix", command)
+            self.assertNotIn("/karras", command)
+            self.assertEqual(prompt["render_profile"]["style"], "anime")
+
+    def test_ponyrealism_uses_dpm2m_karras_not_generic_pony_defaults(self):
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "adult_confirmed": True}
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="jane",
+                request="<ponyrealism23ultra-xl> studio character portrait",
+                nsfw=True,
+                route="render",
+            )
+
+        command = prompt["telegram_command"]
+        self.assertIn("<ponyrealism23ultra-xl>", command)
+        self.assertIn("score_9, score_8_up, score_7_up", command)
+        self.assertIn("/sampler:dpm2m", command)
+        self.assertIn("/steps:30", command)
+        self.assertIn("/guidance:6", command)
+        self.assertIn("/karras", command)
+        self.assertIn("/clipskip:2", command)
+        self.assertNotIn("/sampler:k_euler_a", command)
+        self.assertNotIn("/nofix", command)
+
+    def test_cyberrealistic_pony_uses_photoreal_pony_profile(self):
+        # <cyberrealpony18-xl> (live-verified 2026-06-10) is a photoreal Pony
+        # like PonyRealism: score tags + DPM2M Karras, documented at CFG 5.
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "adult_confirmed": True}
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="jane",
+                request="<cyberrealpony18-xl> studio character portrait",
+                nsfw=True,
+                route="render",
+            )
+
+        command = prompt["telegram_command"]
+        self.assertIn("<cyberrealpony18-xl>", command)
+        self.assertIn("score_9, score_8_up, score_7_up", command)
+        self.assertIn("/sampler:dpm2m", command)
+        self.assertIn("/guidance:5", command)
+        self.assertIn("/karras", command)
+        self.assertIn("/clipskip:2", command)
+        self.assertEqual(prompt["render_profile"]["style"], "anime")
+
+    def test_euler_ancestral_profiles_never_emit_karras_junk_flag(self):
+        # Karras is only honored by dpm2m/upms/k_euler/heun. Every profile that
+        # picks k_euler_a must therefore keep karras off (the bot would silently
+        # ignore the flag; we just stop emitting it).
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "adult_confirmed": True}
+
+        for token in ("<nova3dcg9-xl>", "<nova3dcg-illus-xl>", "<photop0rn3-xl>", "<wai-nsfw15-xl>"):
+            with self.subTest(token=token), patch.object(
+                graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}
+            ), patch.object(graydient_image, "load_character", return_value=character):
+                prompt = graydient_image.build_pirate_prompt(
+                    character_id="jane",
+                    request=f"{token} studio character portrait",
+                    nsfw=True,
+                    route="render",
+                )
+
+            self.assertIn("/sampler:k_euler_a", prompt["telegram_command"])
+            self.assertNotIn("/karras", prompt["telegram_command"])
+            self.assertFalse(prompt["render_profile"]["karras"])
+
+    def test_waist_up_framing_does_not_flip_realistic_prompt_to_anime(self):
+        # Regression: the old bare "wai" anime marker substring-matched "waist",
+        # so any waist-up framed realistic prompt landed in the anime lane.
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "adult_confirmed": True}
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="jane",
+                request="<realvis5-xl> candid photo, waist-up framing, natural light",
+                nsfw=False,
+                route="render",
+            )
+
+        self.assertEqual(prompt["render_profile"]["style"], "realistic")
+        self.assertIn("/sampler:dpm2m", prompt["telegram_command"])
+        self.assertNotIn("masterpiece", prompt["telegram_command"].lower())
+
+    def test_invalid_vae_override_is_not_sent(self):
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "confirmed adult brunette", "adult_confirmed": True}
+
+        with patch.object(graydient_image, "load_config", return_value={"graydient": {"api_key": ""}}), patch.object(
+            graydient_image, "load_character", return_value=character
+        ):
+            prompt = graydient_image.build_pirate_prompt(
+                character_id="jane",
+                request="<realvis5-xl> studio portrait",
+                nsfw=True,
+                route="render",
+                vae="bad value /seed:123",
+            )
+
+        self.assertNotIn("/vae:", prompt["telegram_command"])
+        self.assertIsNone(prompt["render_profile"]["vae"])
+
     def test_anime_full_body_prompt_avoids_realistic_and_body_part_conflicts(self):
         character = {
             "id": "jane",
@@ -483,7 +771,10 @@ class GraydientImageTests(unittest.TestCase):
             )
 
         command = prompt["telegram_command"].lower()
-        self.assertTrue(command.startswith("/render /lpw score_9, score_8_up, score_7_up"))
+        # NoobAI eps is Illustrious-family: masterpiece quality tags lead, no
+        # Pony score prefill (score tags are Pony-only per 2026-06 research).
+        self.assertTrue(command.startswith("/render /lpw masterpiece, best quality, amazing quality"))
+        self.assertNotIn("score_9", command)
         # Lean composition hint; the long full-body paragraph + body-part pile are gone.
         self.assertIn("full body", command)
         self.assertIn("head to toe", command)
@@ -536,7 +827,9 @@ class GraydientImageTests(unittest.TestCase):
 
         positive = prompt["positive_prompt"].lower()
         command = prompt["telegram_command"].lower()
-        self.assertTrue(command.startswith("/render /lpw score_9, score_8_up, score_7_up"))
+        # NoobAI v-pred is not a Pony model: masterpiece quality tags, no score_9.
+        self.assertTrue(command.startswith("/render /lpw masterpiece, best quality, amazing quality"))
+        self.assertNotIn("score_9", command)
         # Lean composition hint; auto count tag + the long full-body paragraph are gone.
         self.assertIn("full body", command)
         self.assertNotIn("1girl, solo", command)
@@ -813,6 +1106,68 @@ class GraydientImageTests(unittest.TestCase):
         self.assertEqual(result["id"], "job_123")
         self.assertNotIn("gray_secret", str(result))
 
+    def test_submit_job_records_model_route_summary_for_chat_trust(self):
+        character = {"id": "jane", "name": "Jane", "avatar_prompt": "consistent adult character"}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(
+                graydient_image,
+                "load_config",
+                return_value={
+                    "graydient": {
+                        "api_key": "",
+                        "result_dir": tmpdir,
+                        "telegram": {"enabled": False},
+                    }
+                },
+            ), patch.object(graydient_image, "load_character", return_value=character):
+                result = graydient_image.submit_pirate_render(
+                    prompt="<nova3dcg9-xl> studio character portrait",
+                    character_id="jane",
+                    images=6,
+                    auto_send=False,
+                )
+
+        request = result["request"]
+        self.assertEqual(result["status"], "COMMAND_READY")
+        self.assertEqual(request["route"], "render")
+        self.assertEqual(request["style"], "semi_real")
+        self.assertEqual(request["size"], "1024x1024")
+        self.assertEqual(request["model_tokens"], ["<nova3dcg9-xl>"])
+        self.assertEqual(request["render_profile"]["sampler"], "k_euler_a")
+        self.assertEqual(request["render_profile"]["steps"], 50)
+        self.assertEqual(request["render_profile"]["guidance"], 2.0)
+        self.assertEqual(request["render_profile"]["vae"], graydient_image.GRAYDIENT_BRIGHT_SDXL_VAE)
+        self.assertEqual(request["images"], 6)
+        self.assertEqual(request["reference_mode"], "text_only")
+        self.assertEqual(request["route_summary"]["model_tokens"], ["<nova3dcg9-xl>"])
+        self.assertEqual(request["route_summary"]["vae"], graydient_image.GRAYDIENT_BRIGHT_SDXL_VAE)
+        self.assertEqual(request["route_summary"]["images"], 6)
+
+    def test_raw_command_records_model_tokens_for_visible_job_card(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(
+                graydient_image,
+                "load_config",
+                return_value={
+                    "graydient": {
+                        "api_key": "",
+                        "result_dir": tmpdir,
+                        "telegram": {"enabled": False},
+                    }
+                },
+            ), patch.object(graydient_image, "load_character", return_value={"id": "jane", "name": "Jane"}):
+                result = graydient_image.submit_pirate_render(
+                    prompt="ignored",
+                    character_id="jane",
+                    raw_command="/render /size:1024x1024 <photop0rn3-xl> studio character portrait /images:4",
+                    auto_send=False,
+                )
+
+        request = result["request"]
+        self.assertEqual(request["model_tokens"], ["<photop0rn3-xl>"])
+        self.assertEqual(request["route_summary"]["model_tokens"], ["<photop0rn3-xl>"])
+        self.assertIn("<photop0rn3-xl>", request["telegram_command"])
+
     def test_import_pirate_result_asset_copies_to_character_draft(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             source = Path(tmpdir) / "output.png"
@@ -837,6 +1192,32 @@ class GraydientImageTests(unittest.TestCase):
             self.assertEqual(asset["provider"], "graydient")
             self.assertEqual(asset["asset_role"], "draft_generation")
             self.assertFalse(asset["is_primary"])
+
+    def test_import_pirate_result_asset_preserves_expression_slot_metadata(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source = Path(tmpdir) / "expression.png"
+            Image.new("RGB", (256, 384), color=(190, 140, 180)).save(source)
+            record = {
+                "id": "job_expr",
+                "request": {"prompt": "soft smile talking", "tags": ["pirate", "expression"], "slot": "fullbody", "kind": "expression"},
+                "assets": [{"path": str(source), "source": "graydient"}],
+            }
+            with patch.object(graydient_image, "_read_job_record", return_value=record), patch.object(
+                graydient_image, "_write_job_record", side_effect=lambda value: value
+            ), patch.object(graydient_image, "_asset_root", return_value=Path(tmpdir) / "jane"):
+                asset = graydient_image.import_pirate_result_asset(
+                    job_id="job_expr",
+                    character_id="jane",
+                    kind="expression",
+                    expression_key="soft_smile",
+                    expression_variant_of="jane_base_001",
+                    talk_variant=True,
+                )
+
+        self.assertEqual(asset["kind"], "expression")
+        self.assertEqual(asset["expression_key"], "soft_smile")
+        self.assertEqual(asset["expression_variant_of"], "jane_base_001")
+        self.assertTrue(asset["talk_variant"])
 
     def test_import_pirate_result_prefers_usable_download_over_preview(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1013,6 +1394,40 @@ class GraydientImageTests(unittest.TestCase):
 
         self.assertEqual([record["id"] for record in records], ["pirate_jane"])
         self.assertEqual(len(records[0]["local_record"]["assets"]), 2)
+
+    def test_list_pirate_jobs_prioritizes_active_jobs_before_recent_history(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            jobs = Path(tmpdir) / "jobs"
+            jobs.mkdir()
+            (Path(tmpdir) / "assets").mkdir()
+            records = [
+                {
+                    "id": "pirate_done_recent",
+                    "status": "TELEGRAM_COMPLETE",
+                    "updated_at": "2026-05-28T00:00:03+00:00",
+                    "request": {"character_id": "jane", "telegram_command": "/render done recent"},
+                    "assets": [{"path": str(Path(tmpdir) / "done.jpg"), "local_url": "/generated/pirate/done.jpg"}],
+                },
+                {
+                    "id": "pirate_done_mid",
+                    "status": "TELEGRAM_COMPLETE",
+                    "updated_at": "2026-05-28T00:00:02+00:00",
+                    "request": {"character_id": "jane", "telegram_command": "/render done mid"},
+                },
+                {
+                    "id": "pirate_active_old",
+                    "status": "TELEGRAM_WAITING",
+                    "updated_at": "2026-05-28T00:00:01+00:00",
+                    "request": {"character_id": "jane", "telegram_command": "/render active old"},
+                },
+            ]
+            for record in records:
+                (jobs / f"{record['id']}.json").write_text(json.dumps(record), encoding="utf-8")
+
+            with patch.object(graydient_image, "load_config", return_value={"graydient": {"result_dir": tmpdir}}):
+                listed = graydient_image.list_pirate_jobs(limit=2, character_id="jane")
+
+        self.assertEqual([record["id"] for record in listed], ["pirate_active_old", "pirate_done_recent"])
 
     def test_list_pirate_jobs_infers_legacy_telegram_preview_quality(self):
         with tempfile.TemporaryDirectory() as tmpdir:

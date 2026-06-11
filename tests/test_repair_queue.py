@@ -35,8 +35,8 @@ class RepairQueueTests(unittest.TestCase):
                     "id": "base_001",
                     "character_id": "lilly",
                     "kind": "base",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "base portrait",
                     "tags": ["canonical", "portrait"],
                     "category": "canonical",
@@ -48,8 +48,8 @@ class RepairQueueTests(unittest.TestCase):
                     "id": "hidden_001",
                     "character_id": "lilly",
                     "kind": "base",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "hidden portrait",
                     "tags": ["soft", "portrait"],
                     "category": "soft",
@@ -61,8 +61,8 @@ class RepairQueueTests(unittest.TestCase):
                     "id": "broken_001",
                     "character_id": "lilly",
                     "kind": "base",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "broken portrait",
                     "tags": ["casual", "portrait"],
                     "category": "casual",
@@ -122,3 +122,4 @@ class RepairQueueTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

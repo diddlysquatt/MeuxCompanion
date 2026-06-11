@@ -27,8 +27,8 @@ class AvatarExpressionVariantTests(unittest.TestCase):
                     "id": "base_001",
                     "character_id": "lilly",
                     "kind": "base",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "canonical portrait",
                     "tags": ["canonical", "portrait"],
                     "category": "canonical",
@@ -41,8 +41,8 @@ class AvatarExpressionVariantTests(unittest.TestCase):
                     "id": "smile_001",
                     "character_id": "lilly",
                     "kind": "edit",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "soft smile",
                     "tags": ["expression", "soft_smile"],
                     "slot": "fullbody",
@@ -55,8 +55,8 @@ class AvatarExpressionVariantTests(unittest.TestCase):
                     "id": "smile_talk_001",
                     "character_id": "lilly",
                     "kind": "edit",
-                    "provider": "fal",
-                    "model": "fal-ai/flux/dev",
+                    "provider": "graydient",
+                    "model": "pirate_diffusion",
                     "prompt": "soft smile talking",
                     "tags": ["expression", "soft_smile", "talk"],
                     "slot": "fullbody",
@@ -103,3 +103,4 @@ class AvatarExpressionVariantTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

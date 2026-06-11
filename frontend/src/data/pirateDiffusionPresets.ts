@@ -35,6 +35,7 @@ export interface PirateImageRequestPayload {
   guidance?: number;
   karras?: boolean;
   clipskip?: number;
+  vae?: string;
   /** When set, send this exact command to the studio verbatim (no auto-append). */
   rawCommand?: string;
   /** Opt in to appending the character identity/dossier to the prompt. */
@@ -66,8 +67,8 @@ export const PIRATE_STYLE_PRESETS: PirateStylePreset[] = [
     label: "Realistic",
     route: "render",
     promptPrefix: "photorealistic SDXL single-subject image, one person only, balanced character composition, body language visible, natural skin texture, natural light, detailed environment, consistent identity",
-    searchCommands: ["/concept /search:realvis", "/concept /search:epicrealism", "/concept /search:cyberrealistic"],
-    note: "Use with RealVis, EpicRealism, or CyberRealistic concepts.",
+    searchCommands: ["/concept /search:realvis", "/concept /search:epicrealism", "/concept /search:cyberreal", "/concept /search:lustify", "/concept /search:bigasp"],
+    note: "Use with RealVis, EpicRealism, CyberRealistic, or the Lustify/bigASP NSFW photo concepts (all live-verified 2026-06-10).",
   },
   {
     id: "any2real_photo",
@@ -90,8 +91,8 @@ export const PIRATE_STYLE_PRESETS: PirateStylePreset[] = [
     label: "Anime",
     route: "render",
     promptPrefix: "solo, single character, high quality anime character art, expressive face, clean linework, consistent character design, coherent pose",
-    searchCommands: ["/concept /search:illustrious", "/concept /search:animagine", "/concept /search:noobai"],
-    note: "Use with Illustrious, Animagine, or NoobAI concepts. Defaults to Euler A, 28 steps, CFG 5, no Karras.",
+    searchCommands: ["/concept /search:illustrious", "/concept /search:animagine", "/concept /search:noobai", "/concept /search:wai-nsfw", "/concept /search:oneobsession"],
+    note: "Use with Illustrious, Animagine, NoobAI, WAI, or One Obsession concepts. Defaults to Euler A, 28 steps, CFG 5, no Karras (Karras only works with dpm2m/upms/k_euler/heun).",
   },
   {
     id: "semi_real",

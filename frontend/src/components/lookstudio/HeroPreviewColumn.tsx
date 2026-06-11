@@ -59,20 +59,39 @@ function CoverageBar({
   total: number;
   tone: "rose" | "fuchsia";
 }) {
-  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  // Pack progress reads like film frames filling in on a strip — one cell per
+  // expression, lit amber/rose as each variant lands.
   const fill = tone === "rose"
-    ? "bg-gradient-to-r from-rose-400 to-amber-300"
-    : "bg-gradient-to-r from-fuchsia-400 to-rose-300";
-  const ring = tone === "rose" ? "text-rose-100/85" : "text-fuchsia-100/85";
+    ? "bg-gradient-to-b from-amber-200 to-amber-400 shadow-[0_0_6px_rgba(255,196,110,0.5)]"
+    : "bg-gradient-to-b from-rose-300 to-fuchsia-400 shadow-[0_0_6px_rgba(244,114,182,0.45)]";
+  const ring = tone === "rose" ? "text-amber-100/85" : "text-fuchsia-100/85";
   return (
     <div className="flex items-center gap-2">
       <span className={`w-12 text-[10px] font-semibold uppercase tracking-[0.22em] ${ring}`}>{label}</span>
-      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
-        <div className={`h-full rounded-full ${fill} transition-all duration-300`} style={{ width: `${pct}%` }} />
+      <div
+        className="flex h-2.5 flex-1 items-stretch gap-[3px] rounded-[3px] border border-black/50 bg-[#0c0906] p-[2px]"
+        role="img"
+        aria-label={`${done} of ${total} ${label.toLowerCase()} frames ready`}
+      >
+        {Array.from({ length: Math.max(total, 1) }, (_, index) => (
+          <span
+            key={index}
+            className={`flex-1 rounded-[1.5px] transition-colors duration-300 ${index < done ? fill : "bg-white/10"}`}
+          />
+        ))}
       </div>
       <span className="w-12 shrink-0 text-right text-[10px] tabular-nums text-white/70">
         {done} / {total}
       </span>
+    </div>
+  );
+}
+
+/** Sprocket-hole edge for the expression film strip. Pure decor. */
+function FilmStripEdge() {
+  return (
+    <div aria-hidden className="flex h-[10px] w-full items-center bg-[#0a0703]">
+      <div className="h-[5px] w-full bg-[radial-gradient(circle_at_center,rgba(243,233,210,0.38)_1.5px,transparent_2px)] bg-repeat-x [background-size:11px_5px]" />
     </div>
   );
 }
@@ -152,23 +171,27 @@ export function HeroPreviewColumn({
           <HeroStateChip label="Showing" value={showingLabel} title={selectedReadiness} />
           <HeroStateChip label="Stage" value={stagePreviewState} title="Current stage preview state." />
         </div>
-        <div className="relative mx-auto aspect-[3/4] h-[min(42vh,420px)] max-h-[420px] w-auto max-w-full shrink-0 overflow-hidden rounded-[28px] border border-white/10 bg-[rgba(6,8,14,0.65)] shadow-[0_22px_70px_-34px_rgba(255,94,143,0.65)] lg:h-[min(34vh,360px)] lg:max-h-[360px]">
-          {heroAsset?.local_url ? (
-            <img
-              src={heroAsset.local_url}
-              alt={characterName}
-              className="absolute inset-0 h-full w-full object-cover object-top"
-              draggable={false}
-            />
-          ) : (
-            <div className="grid h-full place-items-center px-4 text-center text-sm text-white/55">
-              Pick a look from the Library on the left, or generate a new one from the Workshop on the right.
-            </div>
-          )}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[rgba(0,0,0,0.85)] via-[rgba(0,0,0,0.2)] to-transparent px-3 py-2">
-            <div className="text-[9px] uppercase tracking-[0.22em] text-white/45">Expression</div>
-            <div className="text-[12px] font-semibold uppercase tracking-[0.18em] text-white">
-              {expressionLabel(selectedExpressionKey)}
+        {/* Lightbox table — the hero print sits on a glowing, tungsten-rimmed surface. */}
+        <div className="relative mx-auto w-full max-w-[480px] rounded-[26px] border border-amber-200/15 bg-[linear-gradient(180deg,rgba(255,196,120,0.12)_0%,rgba(255,170,80,0.05)_42%,rgba(8,5,3,0.5)_100%)] p-3 shadow-[inset_0_0_46px_-14px_rgba(255,182,92,0.35),0_24px_70px_-30px_rgba(0,0,0,0.8)]">
+          <div aria-hidden className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/60 to-transparent" />
+          <div className="relative mx-auto aspect-[3/4] h-[min(42vh,420px)] max-h-[420px] w-auto max-w-full shrink-0 overflow-hidden rounded-[18px] border border-amber-200/20 bg-[rgba(10,7,4,0.7)] shadow-[0_18px_60px_-24px_rgba(255,168,76,0.55),0_0_0_1px_rgba(255,210,150,0.12)] lg:h-[min(34vh,360px)] lg:max-h-[360px]">
+            {heroAsset?.local_url ? (
+              <img
+                src={heroAsset.local_url}
+                alt={characterName}
+                className="absolute inset-0 h-full w-full object-cover object-top"
+                draggable={false}
+              />
+            ) : (
+              <div className="grid h-full place-items-center px-4 text-center text-sm text-white/55">
+                Pick a look from the Library on the left, or generate a new one from the Workshop on the right.
+              </div>
+            )}
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[rgba(0,0,0,0.85)] via-[rgba(0,0,0,0.2)] to-transparent px-3 py-2">
+              <div className="text-[9px] uppercase tracking-[0.22em] text-amber-100/55">Expression</div>
+              <div className="text-[12px] font-semibold uppercase tracking-[0.18em] text-white">
+                {expressionLabel(selectedExpressionKey)}
+              </div>
             </div>
           </div>
         </div>
@@ -197,7 +220,7 @@ export function HeroPreviewColumn({
               onClick={() => onOpenWorkshopFor("expression_pack")}
               title="Open Workshop to build missing face and talking variants for this pack."
               aria-label={`Open Workshop to build missing variants for ${activePack.label}`}
-              className="inline-flex min-h-6 items-center rounded-full px-1 text-rose-200/85 transition hover:text-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+              className="inline-flex min-h-6 items-center rounded-full px-1 text-amber-200/85 transition hover:text-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
             >
               Build pack →
             </button>
@@ -205,66 +228,105 @@ export function HeroPreviewColumn({
           <p className="text-[11px] leading-relaxed text-white/50">{activePack.blurb}</p>
           <CoverageBar label="Faces" done={expressionCoverage.faces} total={expressionCoverage.total} tone="rose" />
           <CoverageBar label="Talk" done={expressionCoverage.talking} total={expressionCoverage.total} tone="fuchsia" />
-          <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            {visibleExpressions.map((expression) => {
-              const hasFace = isUsableAsset(resolveAssetById(expressionRootAsset?.expression_variants?.[expression.id]));
-              const hasTalk = isUsableAsset(resolveAssetById(expressionRootAsset?.talk_variants?.[expression.id]));
-              return (
-                <div
-                  key={`coverage-${expression.id}`}
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = "copy";
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    const assetId = event.dataTransfer.getData("application/x-lilly-avatar-asset") || event.dataTransfer.getData("text/plain");
-                    if (assetId) onAssignExpressionAsset(assetId, expression.id, { talkVariant: event.shiftKey });
-                  }}
-                  className="min-h-10 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2"
-                  title={`${expression.label}: face ${hasFace ? "ready" : "missing"}, talking ${hasTalk ? "ready" : "missing"}. Drop an image here to assign it as a face slot; hold Shift while dropping for talk.`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Horizontal film strip — each expression is a frame on the strip;
+              the selected frame is "circled" in amber like a marked contact print. */}
+          <div className="mt-3 overflow-hidden rounded-[10px] border border-black/60 bg-[#0a0703] shadow-[0_16px_38px_-20px_rgba(0,0,0,0.95)]">
+            <FilmStripEdge />
+            <div className="flex items-stretch gap-1.5 overflow-x-auto px-1.5 py-1.5 scrollbar-thin scrollbar-rose">
+              {visibleExpressions.map((expression) => {
+                const faceAsset = resolveAssetById(expressionRootAsset?.expression_variants?.[expression.id]);
+                const hasFace = isUsableAsset(faceAsset);
+                const hasTalk = isUsableAsset(resolveAssetById(expressionRootAsset?.talk_variants?.[expression.id]));
+                const frameImage = hasFace ? faceAsset : null;
+                const selected = selectedExpressionKey === expression.id;
+                return (
+                  <div
+                    key={`coverage-${expression.id}`}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "copy";
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      const assetId = event.dataTransfer.getData("application/x-lilly-avatar-asset") || event.dataTransfer.getData("text/plain");
+                      if (assetId) onAssignExpressionAsset(assetId, expression.id, { talkVariant: event.shiftKey });
+                    }}
+                    className={`flex w-[110px] shrink-0 flex-col rounded-[6px] border p-1 transition ${
+                      selected
+                        ? "border-amber-300/85 bg-amber-400/[0.07] shadow-[0_0_14px_-3px_rgba(255,196,96,0.6)]"
+                        : "border-[#241a10] bg-[#120d08] hover:border-amber-200/30"
+                    }`}
+                    title={`${expression.label}: face ${hasFace ? "ready" : "missing"}, talking ${hasTalk ? "ready" : "missing"}. Drop an image here to assign it as a face slot; hold Shift while dropping for talk.`}
+                  >
                     <button
                       type="button"
                       onClick={() => {
                         onSelectExpression(expression.id);
                         onPreviewStage(expression.id);
                       }}
-                      className="min-w-0 truncate text-left text-[11px] font-semibold text-white/75 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                      className="block w-full overflow-hidden rounded-[4px] border border-[#e8e0cf]/15 bg-black/50 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70"
                       title={`Preview ${expression.label}.`}
+                      aria-label={`Preview ${expression.label}`}
                     >
+                      {frameImage?.local_url ? (
+                        <img
+                          src={frameImage.local_url}
+                          alt={`${expression.label} expression frame`}
+                          loading="lazy"
+                          decoding="async"
+                          className="aspect-[4/5] w-full object-cover object-top"
+                        />
+                      ) : expressionRootAsset?.local_url ? (
+                        <img
+                          src={expressionRootAsset.local_url}
+                          alt={`${expression.label} placeholder from root portrait`}
+                          loading="lazy"
+                          decoding="async"
+                          className="aspect-[4/5] w-full object-cover object-top opacity-30 saturate-50"
+                        />
+                      ) : (
+                        <span className="grid aspect-[4/5] w-full place-items-center px-1 text-center text-[9px] uppercase tracking-[0.16em] text-white/35">
+                          No frame
+                        </span>
+                      )}
+                    </button>
+                    <div className="mt-1 truncate text-center text-[10px] font-semibold text-white/85" title={expression.label}>
                       {expression.label}
-                    </button>
-                    <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-[9px] font-semibold uppercase tracking-[0.16em] leading-tight">
-                      <span className={hasFace ? "text-emerald-200" : "text-amber-200"}>Face {hasFace ? "Ready" : "Missing"}</span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-center gap-1 text-[8px] font-semibold uppercase tracking-[0.14em] leading-tight">
+                      <span className={hasFace ? "text-emerald-200" : "text-amber-200/85"} title={`Face ${hasFace ? "ready" : "missing"}`}>
+                        Face {hasFace ? "✓" : "—"}
+                      </span>
                       <span className="text-white/25">·</span>
-                      <span className={hasTalk ? "text-emerald-200" : "text-amber-200"}>Talk {hasTalk ? "Ready" : "Missing"}</span>
-                    </span>
+                      <span className={hasTalk ? "text-emerald-200" : "text-amber-200/85"} title={`Talking ${hasTalk ? "ready" : "missing"}`}>
+                        Talk {hasTalk ? "✓" : "—"}
+                      </span>
+                    </div>
+                    <div className="mt-1 grid gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkshopFor("expression_pack", expression.id)}
+                        className="rounded-[4px] border border-amber-300/30 bg-amber-400/10 px-1.5 py-1 text-[8px] font-semibold uppercase tracking-[0.14em] text-amber-100 transition hover:bg-amber-400/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
+                      >
+                        {hasFace && hasTalk ? "Repair" : "Generate"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (expressionRootAsset) onAssignExpressionAsset(expressionRootAsset.id, expression.id, { talkVariant: true });
+                        }}
+                        disabled={!expressionRootAsset}
+                        title="Assign the current root portrait as a talking placeholder for this slot."
+                        className="rounded-[4px] border border-fuchsia-300/25 bg-fuchsia-500/10 px-1.5 py-1 text-[8px] font-semibold uppercase tracking-[0.14em] text-fuchsia-100 transition hover:bg-fuchsia-500/20 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300/60"
+                      >
+                        Mark Talk
+                      </button>
+                    </div>
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onOpenWorkshopFor("expression_pack", expression.id)}
-                      className="rounded-full border border-rose-300/25 bg-rose-500/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-rose-100 transition hover:bg-rose-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
-                    >
-                      {hasFace && hasTalk ? "Repair" : "Generate"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (expressionRootAsset) onAssignExpressionAsset(expressionRootAsset.id, expression.id, { talkVariant: true });
-                      }}
-                      disabled={!expressionRootAsset}
-                      title="Assign the current root portrait as a talking placeholder for this slot."
-                      className="rounded-full border border-fuchsia-300/25 bg-fuchsia-500/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-fuchsia-100 transition hover:bg-fuchsia-500/20 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300/60"
-                    >
-                      Mark Talk
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+            <FilmStripEdge />
           </div>
           <div className="rounded-xl border border-white/8 bg-white/[0.015] px-3 py-2 text-[11px] text-white/58">
             Pack state: {expressionCoverage.faces > 0 || expressionCoverage.talking > 0 ? "draft / active candidates found" : "empty draft"}.
@@ -282,7 +344,7 @@ export function HeroPreviewColumn({
             onClick={() => onOpenWorkshopFor("expression_pack", selectedExpressionKey)}
             title={`Open Workshop to build or repair ${expressionLabel(selectedExpressionKey)} variants.`}
             aria-label={`Open Workshop to build or repair ${expressionLabel(selectedExpressionKey)} variants`}
-            className="ml-2 inline-flex min-h-6 items-center rounded-full px-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-200/85 transition hover:text-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+            className="ml-2 inline-flex min-h-6 items-center rounded-full px-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-200/85 transition hover:text-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
           >
             Open Workshop →
           </button>

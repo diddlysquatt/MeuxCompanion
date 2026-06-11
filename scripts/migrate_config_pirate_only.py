@@ -16,6 +16,8 @@ def main() -> int:
         "avatar.nsfw_default_model": data.get("avatar", {}).get("nsfw_default_model"),
         "has_runpod_section": "runpod" in data,
         "has_avatar_fal_key": "fal_api_key" in data.get("avatar", {}),
+        "tts.provider": data.get("tts", {}).get("provider"),
+        "has_xai_tts_provider": "xai_tts" in data.get("tts_providers", {}),
     }
 
     avatar = data.setdefault("avatar", {})
@@ -35,11 +37,19 @@ def main() -> int:
     data.pop("runpod", None)
     data.pop("replicate", None)
 
+    # xAI realtime/live voice was removed, and the generated xAI TTS provider
+    # is no longer offered in the UI. Keep ElevenLabs/OpenAI/TikTok only.
+    data.get("tts_providers", {}).pop("xai_tts", None)
+    if data.get("tts", {}).get("provider") == "xai_tts":
+        data["tts"]["provider"] = "elevenlabs"
+
     after = {
         "avatar.provider": avatar.get("provider"),
         "avatar.nsfw_default_model": avatar.get("nsfw_default_model"),
         "has_runpod_section": "runpod" in data,
         "has_avatar_fal_key": "fal_api_key" in avatar,
+        "tts.provider": data.get("tts", {}).get("provider"),
+        "has_xai_tts_provider": "xai_tts" in data.get("tts_providers", {}),
     }
 
     CONFIG.write_text(json.dumps(data, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
